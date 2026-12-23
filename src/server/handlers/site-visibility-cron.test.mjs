@@ -356,29 +356,76 @@ test("점검 뒤 시간이 남지 않았으면 새로 연결된 곳은 '남은 �
   assert.equal(checkHomepage.calls.length, 1, "점검은 한 번만");
 });
 
-test("끝에서 목록을 다시 읽지 못한 경우: 연결 전인 곳이 있었으면 한 번 더 부르게 하고, 없었으면 끝난 일을 다시 부르지 않는다", async () => {
-  const failSecondRead = (store) => {
-    let reads = 0;
-    return new Proxy(store, { get: (target, key) => (key === "listProperties"
-      ? async () => { reads += 1; if (reads === 2) throw new StoreError("08006"); return target.listProperties(); }
-      : target[key]) });
-  };
-  // 모두 연결된 곳뿐: 수집·점검이 끝났으면 0 이다(목록을 못 읽었다고 매번 다시 부르지 않는다)
-  const connected = createMemoryStore({ properties: [property("a")] });
-  const done = await runSiteVisibilityCron({ store: failSecondRead(connected), searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS });
+// n 번째부터 m 번째까지의 목록 읽기를 실패시킨다(1 = 크론의 첫 읽기).
+function failReads(store, from, to) {
+  let reads = 0;
+  return new Proxy(store, { get: (target, key) => (key === "listProperties"
+    ? async () => { reads += 1; if (reads >= from && reads <= to) throw new StoreError("08006"); return target.listProperties(); }
+    : target[key]) });
+}
+
+test("끝에서 목록을 한 번 못 읽어도 다시 읽어 정확히 세고, 두 번 다 못 읽으면 한 번 더 부르게 한다", async () => {
+  // 한 번 실패: 다시 읽어 정확히 센다(끝난 일을 다시 부르지 않는다)
+  const once = createMemoryStore({ properties: [property("a")] });
+  const done = await runSiteVisibilityCron({ store: failReads(once, 2, 2), searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS });
   assert.deepEqual({ collected: done.collected, checks: done.checks, remaining: done.remaining }, { collected: 1, checks: 1, remaining: 0 });
-  // 연결 전인 곳이 있었다: 그 사이 연결됐을 수 있으니 한 번 더 부르게 한다. 다시 부르면 이미 한 곳은 바깥에 다시 묻지 않는다.
-  const mixed = createMemoryStore({ properties: [property("a"), property("c", { google_site: null, google_kind: null, state: "perm" })] });
+  // 두 번 다 실패: 무엇이 남았는지 모른다 → 적어도 1. 다시 부르면 이미 한 곳은 바깥에 다시 묻지 않고 0 으로 끝난다.
+  const twice = createMemoryStore({ properties: [property("a")] });
   const searchConsole = fakeSearchConsole();
   const checkHomepage = fakeChecker();
-  const flaky = failSecondRead(mixed);
+  const flaky = failReads(twice, 2, 3);
   const first = await runSiteVisibilityCron({ store: flaky, searchConsole, checkHomepage, nowMs: NOW_MS });
-  assert.deepEqual({ collected: first.collected, checks: first.checks, remaining: first.remaining }, { collected: 1, checks: 2, remaining: 1 });
+  assert.deepEqual({ collected: first.collected, checks: first.checks, remaining: first.remaining }, { collected: 1, checks: 1, remaining: 1 });
   const googleCalls = searchConsole.calls.length;
   const second = await runSiteVisibilityCron({ store: flaky, searchConsole, checkHomepage, nowMs: NOW_MS + 61_000 });
   assert.equal(second.remaining, 0);
   assert.equal(searchConsole.calls.length, googleCalls);
-  assert.equal(checkHomepage.calls.length, 2);
+  assert.equal(checkHomepage.calls.length, 1);
+});
+
+test("도는 사이 멈춤이 풀린 곳: 끝에서 목록을 못 읽어도 그날 빠지지 않는다(한 번 더 부르면 수집·점검한다)", async () => {
+  const P = property("a", { paused: true });
+  const store = createMemoryStore({ properties: [P] });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  // 크론이 첫 목록(멈춘 곳뿐 → 할 일 0)을 읽은 직후 총관리자가 멈춤을 풀었고, 끝의 다시 읽기는 두 번 다 실패했다.
+  let reads = 0;
+  const racing = new Proxy(store, { get: (target, key) => (key === "listProperties"
+    ? async () => {
+      reads += 1;
+      if (reads === 1) { const rows = await target.listProperties(); await target.updateProperty(P.id, { paused: false }); return rows; }
+      if (reads <= 3) throw new StoreError("08006");
+      return target.listProperties();
+    }
+    : target[key]) });
+  const first = await runSiteVisibilityCron({ store: racing, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.deepEqual({ sites: first.sites, collected: first.collected, checks: first.checks, remaining: first.remaining }, { sites: 0, collected: 0, checks: 0, remaining: 1 });
+  const second = await runSiteVisibilityCron({ store: racing, searchConsole, checkHomepage, nowMs: NOW_MS + 61_000 });
+  assert.deepEqual({ collected: second.collected, checks: second.checks, remaining: second.remaining }, { collected: 1, checks: 1, remaining: 0 });
+  // 다시 읽기가 되는 날에는 같은 부름에서 바로 수집하고, 점검은 남은 곳으로 알린다
+  const store2 = createMemoryStore({ properties: [P] });
+  let reads2 = 0;
+  const racing2 = new Proxy(store2, { get: (target, key) => (key === "listProperties"
+    ? async () => {
+      reads2 += 1;
+      const rows = await target.listProperties();
+      if (reads2 === 1) await target.updateProperty(P.id, { paused: false });
+      return rows;
+    }
+    : target[key]) });
+  const same = await runSiteVisibilityCron({ store: racing2, searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS });
+  assert.deepEqual({ collected: same.collected, checks: same.checks, remaining: same.remaining }, { collected: 1, checks: 0, remaining: 1 });
+});
+
+test("구글에 물은 뒤 결과를 저장하지 못한 곳(작업 표를 잃음)은 실패로 알린다 — 조용히 성공으로 끝나지 않는다", async () => {
+  const store = createMemoryStore({ properties: [property("a")] });
+  // 날짜 숫자 저장이 거절된다(도는 사이 다른 실행이 작업 표를 가져간 것과 같은 결과).
+  const refused = new Proxy(store, { get: (target, key) => (key === "applyDaily" ? async () => false : target[key]) });
+  const summary = await runSiteVisibilityCron({ store: refused, searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS });
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.changed, 0);
+  assert.deepEqual(summary.codes, { changed: 1 });
+  assert.equal(summary.collected, 0);
 });
 
 test("바깥에 묻기 전에 취소된 곳(도는 사이 주소가 바뀜)은 실패로 세지 않고, 다시 부르면 새 주소로 한다", async () => {

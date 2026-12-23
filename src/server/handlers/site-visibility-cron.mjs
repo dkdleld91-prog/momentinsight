@@ -36,8 +36,8 @@ const oldestFirst = (key) => (a, b) => String(a[key] || "").localeCompare(String
 const KNOWN_CODES = new Set([
   "google_no_response", "google_unconfigured", "google_site_missing", "google_permission_denied",
   "check_failed", "internal",
-  // deadline: 시작할 시간이 없었음.
-  "deadline",
+  // changed: 바깥에 물은 뒤 결과를 저장하지 못함(도는 사이 주소·구글 속성이 바뀌었거나 작업 표를 잃음). deadline: 시작할 시간이 없었음.
+  "changed", "deadline",
   // busy: 같은 곳을 다른 실행(손으로 누른 수집·점검)이 돌고 있어 이번에는 하지 않음.
   "busy",
 ]);
@@ -79,6 +79,7 @@ export async function runSiteVisibilityCron({
     busy: 0,
     notStarted: 0,
     // 바깥에 묻기 전에 취소된 곳(도는 사이 주소·구글 속성이 바뀜). 실패가 아니며 '남은 곳'으로 다시 한다.
+    // (물은 뒤 저장하지 못한 것은 failed·checkFailed 와 부호 changed 로 센다.)
     changed: 0,
     // 고르는 사이 손으로 누른 실행이 먼저 끝낸 곳(오늘 이미 했으므로 다시 묻지 않음).
     skipped: 0,
@@ -108,6 +109,10 @@ export async function runSiteVisibilityCron({
   // 다시 불러야 하는 곳 수(시간이 모자라 시작 못 함 + 다른 실행이 도는 중 + 시작도 못 함 + 묻기 전에 취소됨).
   let again = 0;
   const collected = new Set(); // 이번 부름에서 수집을 시도한 곳
+  // 'changed' 로 끝난 곳. 끝에서 다시 읽어 가른다: 아직 오늘 할 일로 남아 있으면 묻기 전에 취소된 것(다시 한다),
+  // 남아 있지 않으면 바깥에 물은 뒤 결과를 저장하지 못한 것(실패로 알린다).
+  const changedCollect = new Set();
+  const changedCheck = new Set();
 
   async function collectOne(property) {
     collected.add(property.id);
@@ -122,8 +127,8 @@ export async function runSiteVisibilityCron({
         summary.busy += 1;
         again += 1;
       } else if (result?.code === "changed") {
-        // 구글에 묻기 전에 취소됐다(도는 사이 주소·구글 속성이 바뀜). 실패가 아니다 — 다음 부름에서 새 내용으로 다시 한다.
-        summary.changed += 1;
+        // 도는 사이 주소·구글 속성이 바뀌었거나 작업 표를 잃었다. 묻기 전이면 다시 하고, 물은 뒤면 실패다(끝에서 가른다).
+        changedCollect.add(property.id);
         again += 1;
       } else if (result?.ok) {
         if (result.newDays > 0) summary.collected += 1;
@@ -167,8 +172,7 @@ export async function runSiteVisibilityCron({
         summary.busy += 1;
         again += 1;
       } else if (result?.code === "changed") {
-        // 홈페이지를 열기 전에 취소됐거나(주소가 바뀜) 결과를 버렸다. 실패가 아니다 — 시도 시각이 없으면 다음 부름에서 다시 한다.
-        summary.changed += 1;
+        changedCheck.add(property.id);
         again += 1;
       } else if (result?.ok) summary.checks += 1;
       else {
@@ -183,21 +187,24 @@ export async function runSiteVisibilityCron({
   }
 
   // 끝에서 다시 읽는다. 남은 곳 = 오늘 아직 시도하지 않은 수집·점검의 수.
-  // 다시 읽지 못하면 위에서 센 값을 쓴다. 다만 처음에 연결 전인 곳이 있었으면 그 사이 연결됐을 수 있으니
-  // 적어도 1 로 알려 한 번 더 부르게 한다(다음 부름의 첫 읽기가 판정한다. 이미 시도한 곳은 바깥에 다시 묻지 않는다).
-  const mayHaveNew = active.some((property) => !property.google_site);
-  summary.remaining = collectLeft + checkLeft + again;
+  // 읽기는 한 번 더 시도한다. 그래도 못 읽으면 무엇이 남았는지 모르는 것이므로(그 사이 새로 연결됐거나 멈춤이 풀린 곳이
+  // 있을 수 있다) 위에서 센 값을 쓰되 적어도 1 로 알려 한 번 더 부르게 한다 — 다음 부름의 첫 읽기가 판정하고,
+  // 이미 시도한 곳은 바깥에 다시 묻지 않는다.
   const reread = async () => {
-    try {
-      return await store.listProperties();
-    } catch {
-      return null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        return await store.listProperties();
+      } catch {
+        // 한 번 더
+      }
     }
+    return null;
   };
   let fresh = await reread();
   if (fresh) {
-    // 점검이 도는 사이 처음 연결된 곳(첫 수집이 '수집·점검 중'으로 밀린 곳)은 시간이 남아 있으면 이번 부름에서 바로 수집한다
-    // — 마지막 부름이어도 그날 첫 수집이 빠지지 않는다.
+    // 점검이 도는 사이 처음 연결된 곳(첫 수집이 '수집·점검 중'으로 밀린 곳)이나 멈춤이 풀린 곳은 시간이 남아 있으면
+    // 이번 부름에서 바로 수집한다 — 마지막 부름이어도 그날 첫 수집이 빠지지 않는다.
     const late = collectDueOf(fresh).filter((property) => !collected.has(property.id)).sort(oldestFirst("collect_tried_at"));
     let ran = false;
     for (const property of late) {
@@ -208,8 +215,30 @@ export async function runSiteVisibilityCron({
     }
     if (ran) fresh = await reread();
   }
-  if (fresh) summary.remaining = collectDueOf(fresh).length + checkDueOf(fresh).length;
-  else summary.remaining = Math.max(collectLeft + checkLeft + again, mayHaveNew ? 1 : 0);
+  if (!fresh) {
+    // 가르지 못한 'changed' 는 다시 할 곳으로 둔다.
+    summary.changed += changedCollect.size + changedCheck.size;
+    summary.remaining = Math.max(collectLeft + checkLeft + again, 1);
+    return summary;
+  }
+  const collectStill = new Set(collectDueOf(fresh).map((property) => property.id));
+  const checkStill = new Set(checkDueOf(fresh).map((property) => property.id));
+  for (const id of changedCollect) {
+    if (collectStill.has(id)) summary.changed += 1;
+    else {
+      // 구글에 물었지만(오늘 시도함) 결과를 저장하지 못했다.
+      summary.failed += 1;
+      count(summary.codes, "changed");
+    }
+  }
+  for (const id of changedCheck) {
+    if (checkStill.has(id)) summary.changed += 1;
+    else {
+      summary.checkFailed += 1;
+      count(summary.codes, "changed");
+    }
+  }
+  summary.remaining = collectStill.size + checkStill.size;
   return summary;
 }
 

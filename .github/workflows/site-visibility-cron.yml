@@ -1,0 +1,71 @@
+name: Site Visibility Collect
+
+# '검색·AI 노출'(대표 승인 2026-12-23): 연결된 홈페이지의 구글 검색 숫자를 하루 한 번 받고 홈페이지를 점검한다.
+# 계정 정리 크론과 같은 방식·같은 비밀키로 운영 서버의 한 경로를 부른다. 서버는 한 번에 약 4분까지만 일하고,
+# 남은 곳이 있으면 remaining 으로 알려 준다 — 그때는 여기서 이어서 다시 부른다(최대 6번).
+on:
+  schedule:
+    # KST 06:10 (UTC 21:10) 하루 한 번. 구글 확정 숫자는 2~3일 늦게 나오므로 시각은 급하지 않다.
+    - cron: "10 21 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: site-visibility-collect
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      MI_RANK_CRON_SECRET: ${{ secrets.MI_RANK_CRON_SECRET }}
+    steps:
+      - name: Validate cron secret
+        run: |
+          if [ -z "${MI_RANK_CRON_SECRET:-}" ]; then
+            echo "::error::GitHub Actions secret MI_RANK_CRON_SECRET is missing. Add the same value used in Vercel Production."
+            exit 1
+          fi
+
+      - name: Collect search numbers and check homepages
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const endpoint = "https://insight.momentlabs.co.kr/api/site-visibility-cron";
+          const secret = process.env.MI_RANK_CRON_SECRET;
+          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, checks: 0, checkFailed: 0, remaining: 0 };
+          let configured = true;
+          for (let round = 1; round <= 6; round += 1) {
+            const response = await fetch(endpoint, {
+              method: "POST",
+              headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+              signal: AbortSignal.timeout(290000),
+            });
+            const text = await response.text();
+            let payload = null;
+            try { payload = JSON.parse(text); } catch { payload = null; }
+            if (!response.ok || !payload || payload.ok !== true) {
+              // 실행 기록(GitHub)은 공개된다 — 상태 코드만 남기고 응답 본문은 남기지 않는다.
+              console.error(`site-visibility-cron failed: HTTP ${response.status}`);
+              process.exit(1);
+            }
+            totals.rounds = round;
+            totals.sites = Math.max(totals.sites, Number(payload.sites) || 0);
+            for (const key of ["collected", "noNew", "failed", "checks", "checkFailed"]) totals[key] += Number(payload[key]) || 0;
+            totals.remaining = Number(payload.remaining) || 0;
+            configured = payload.configured !== false;
+            if (!totals.remaining) break;
+          }
+          // 홈페이지 주소·검색어·광고주 이름은 남기지 않는다 — 건수만.
+          console.log(JSON.stringify({ configured, ...totals }));
+          if (!configured && totals.sites > 0) {
+            console.error("Google key is not configured on the server; connected homepages were not collected");
+            process.exit(1);
+          }
+          if (totals.failed > 0 || totals.remaining > 0) {
+            console.error("some homepages were not collected; they are retried on the next run");
+            process.exit(1);
+          }
+          NODE

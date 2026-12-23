@@ -219,6 +219,13 @@ function tsKey(value) {
   return Date.parse(value) * 1000 + (fraction ? Number((fraction[1] + "000000").slice(3, 6)) : 0);
 }
 
+// 시각 칸은 마이크로초까지 견주고(예전과 같다), 그 밖의 칸(uuid·날짜·글자·숫자)은 값 그대로 견준다.
+function compareColumn(a, b) {
+  const isStamp = (value) => /^\d{4}-\d{2}-\d{2}T/.test(String(value));
+  if (isStamp(a) && isStamp(b)) return tsKey(a) - tsKey(b);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function fakeDb(state, { columns = {}, intercept = null } = {}) {
   const calls = [];
   const reply = (status, body, headers = {}) => new Response(body, { status, headers: { "content-type": "application/json", ...headers } });
@@ -261,7 +268,7 @@ function fakeDb(state, { columns = {}, intercept = null } = {}) {
       for (const name of keys) if (!known.includes(name)) return missingColumn(name);
       rows.sort((a, b) => {
         for (const name of keys) {
-          const diff = name === "id" ? a.position - b.position : tsKey(a.row[name]) - tsKey(b.row[name]);
+          const diff = name === "id" ? a.position - b.position : compareColumn(a.row[name], b.row[name]);
           if (diff) return diff;
         }
         return 0;
@@ -736,6 +743,11 @@ const C_BACKED_UP = ["coupang_rank_settings", "coupang_rank_account_limits", "co
 const C_NOT_BACKED_UP = ["coupang_rank_days", "coupang_rank_runs", "coupang_rank_keywords", "coupang_rank_collectors", "coupang_rank_cooldowns"];
 const CSNAP = "coupang_rank_snapshots";
 const C_WARN_TAIL = " — 대표 SQL 실행 뒤에도 보이면 표가 사라진 것";
+// 검색·AI 노출(대표 SQL 20261223120000_site_visibility): 백업할 6개(기본 목록 순서)와 백업하지 않는 1개.
+const V_BACKED_UP = ["site_visibility_properties", "site_visibility_daily", "site_visibility_checks", "ai_answer_logs", "site_visibility_questions", "site_visibility_changes"];
+const V_NOT_BACKED_UP = ["site_visibility_items"];
+const VDAILY = "site_visibility_daily";
+const VQUESTIONS = "site_visibility_questions";
 
 // 운영 PostgREST 가 스키마 캐시에 없는 표에 돌려주는 모양.
 function pgrst205(table) {
@@ -772,15 +784,15 @@ function coupangHistory(n, { offset = 0, endMs = DAY1 - 10 * 60 * 1000 } = {}) {
   return Array.from({ length: n }, (_, index) => coupangSnapshotRow(offset + index, endMs - (n - 1 - index) * 6 * 60 * 1000));
 }
 
-test("C 표 목록: 기본 목록 끝에 백업할 4개, 백업하지 않는 5개는 없음, 스냅숏은 증분, 선택 표 = 백업할 4개", () => {
+test("C 표 목록: 기본 목록 끝에 백업할 4개, 백업하지 않는 5개는 없음, 스냅숏은 증분, 선택 표 = 백업할 C 4개 + 검색·AI 노출 6개", () => {
   assert.deepEqual(DEFAULT_TABLES.slice(-4), C_BACKED_UP);
   assert.equal(DEFAULT_TABLES.filter((table) => table.startsWith("coupang_")).length, 4);
   for (const table of C_NOT_BACKED_UP) assert.ok(!DEFAULT_TABLES.includes(table), `${table} 는 백업하지 않는다`);
   assert.equal(new Set(DEFAULT_TABLES).size, DEFAULT_TABLES.length, "중복 없음");
   assert.deepEqual(INCREMENTAL_TABLES, ["naver_rank_snapshots", "naver_place_rank_snapshots", CSNAP]);
-  assert.deepEqual([...OPTIONAL_TABLES].sort(), [...C_BACKED_UP].sort());
+  assert.deepEqual([...OPTIONAL_TABLES].sort(), [...C_BACKED_UP, ...V_BACKED_UP].sort());
   // 기존 표는 선택 표가 아니다(없으면 지금처럼 실패)
-  assert.ok(DEFAULT_TABLES.filter((table) => !table.startsWith("coupang_")).every((table) => !OPTIONAL_TABLES.has(table)));
+  assert.ok(DEFAULT_TABLES.filter((table) => !table.startsWith("coupang_") && !V_BACKED_UP.includes(table)).every((table) => !OPTIONAL_TABLES.has(table)));
 });
 
 test("운영 공지(site_notices)도 매일 백업한다 — 점검 2026-11-02 F03, 선택 표가 아니라 없으면 실패", () => {
@@ -801,15 +813,16 @@ test("표 없음 판정: 404 또는 본문의 PGRST205·42P01 만 — 5xx·열 �
   assert.equal(isMissingTableError(null), false);
 });
 
-test("대표 SQL 실행 전: 기본 목록 그대로 돌리면 C 표 4개는 건너뜀(실패 아님)·경고 한 줄, 백업하지 않는 C 표는 요청조차 없다", async () => {
+test("대표 SQL 실행 전: 기본 목록 그대로 돌리면 선택 표 10개(검색·AI 노출 6 + C 4)는 건너뜀(실패 아님)·경고 한 줄, 백업하지 않는 표는 요청조차 없다", async () => {
   const outDir = tmpDir();
   const state = Object.fromEntries(DEFAULT_TABLES.filter((table) => !OPTIONAL_TABLES.has(table)).map((table) => [table, []]));
   state.clients = byId([{ id: uuidFrom("c1"), name: "광고주", created_at: stamp(DAY1 - DAY_MS) }]);
-  const db = fakeDb(state, { intercept: (call) => (call.table.startsWith("coupang_") ? pgrst205(call.table) : null) });
+  const skippedTables = [...V_BACKED_UP, ...C_BACKED_UP]; // 기본 목록 순서
+  const db = fakeDb(state, { intercept: (call) => (skippedTables.includes(call.table) ? pgrst205(call.table) : null) });
   const lines = [];
   const { folder, manifest } = await runExport({ baseUrl: BASE, key: KEY, outDir, fetchImpl: db.impl, nowMs: DAY1, keep: 14, log: (line) => lines.push(line), sleep: async () => {} });
   assert.deepEqual(manifest.errors, [], "건너뜀은 errors 에 넣지 않는다(종료 코드 0)");
-  for (const table of C_BACKED_UP) {
+  for (const table of skippedTables) {
     const entry = manifest.tables[table];
     assert.equal(entry.rows, null);
     assert.equal(entry.skipped, "table_missing");
@@ -823,9 +836,9 @@ test("대표 SQL 실행 전: 기본 목록 그대로 돌리면 C 표 4개는 건
   assert.equal(manifest.tables[CSNAP].method, "full");
   assert.equal(manifest.tables[CSNAP].fullRefresh, "no_full_found");
   assert.equal(manifest.tables.clients.rows, 1, "다른 표는 그대로 백업");
-  for (const table of C_NOT_BACKED_UP) assert.equal(db.calls.filter((call) => call.table === table).length, 0, `${table} 요청 없음`);
+  for (const table of [...C_NOT_BACKED_UP, ...V_NOT_BACKED_UP]) assert.equal(db.calls.filter((call) => call.table === table).length, 0, `${table} 요청 없음`);
   const warns = lines.filter((line) => line.startsWith("WARN "));
-  assert.deepEqual(warns, [`WARN 선택 표 4개 건너뜀: ${C_BACKED_UP.join(", ")}${C_WARN_TAIL}`]);
+  assert.deepEqual(warns, [`WARN 선택 표 10개 건너뜀: ${skippedTables.join(", ")}${C_WARN_TAIL}`]);
   assert.equal(lines.at(-1), warns[0], "경고는 끝에 한 줄");
   const saved = JSON.parse(fs.readFileSync(path.join(folder, "manifest.json"), "utf8"));
   assert.equal(saved.tables[CSNAP].skipped, "table_missing");
@@ -906,6 +919,220 @@ test("대표 SQL 실행 뒤 표가 사라지면 백업은 성공으로 끝나지
   assert.equal(entry.fallbackReason, "incremental_http_404");
   assert.equal(entry.base, path.basename(day1.folder));
   assert.deepEqual(lines.filter((line) => line.startsWith("WARN ")), [`WARN 선택 표 1개 건너뜀: ${CSNAP}${C_WARN_TAIL}`]);
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+// ─── 검색·AI 노출 표(대표 SQL 20261223120000_site_visibility): 선택 표 6개 · 매일 통째 · 기본 키 정렬 ──────────
+
+const dailyKey = (row) => `${row.property_id} ${row.day} ${row.scope}`;
+const byKey = (rows, keyOf) => rows.slice().sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0));
+
+// 날짜별 숫자 count 줄: 홈페이지 propertyCount 곳 × 날짜 × 범위 2개. 기본 키 = (property_id, day, scope), id·created_at 없음.
+function visibilityDailyRows(count, propertyCount = 5) {
+  const rows = [];
+  for (let index = 0; rows.length < count; index += 1) {
+    const day = new Date(Date.UTC(2026, 0, 1) + Math.floor(index / propertyCount) * DAY_MS).toISOString().slice(0, 10);
+    for (const scope of ["all", "ai"]) {
+      if (rows.length === count) break;
+      rows.push({
+        property_id: uuidFrom(`v-property-${index % propertyCount}`), day, scope,
+        impressions: index * 3 + 7, clicks: index % 11, position: scope === "ai" ? null : 12.3456, fetched_at: stamp(DAY1 - index * 1000),
+      });
+    }
+  }
+  return rows;
+}
+
+// 마이그레이션의 열 순서와 같은 모양. 홈페이지 주소·질문은 예시 값만 쓴다(공개 저장소).
+function visibilityState() {
+  const [first, second] = [uuidFrom("v-property-0"), uuidFrom("v-property-1")];
+  const property = (id, host, clientId, label) => ({
+    id, client_id: clientId, label, site_host: host, google_site: `sc-domain:${host}`, google_kind: "domain", state: "ok",
+    error_code: null, error_since: null, is_public: false, paused: false, consent_by: null, consent_at: null,
+    data_from: "2026-09-01", final_through: "2026-12-20", collected_at: stamp(DAY1 - 3600000), collect_tried_at: stamp(DAY1 - 3600000),
+    items_at: null, checked_at: null, ai_seen: true, connect_tried: true, created_at: stamp(DAY1 - 30 * DAY_MS), updated_at: stamp(DAY1 - 3600000),
+  });
+  const asked = (seed, propertyId, ai) => ({
+    id: uuidFrom(`v-asked-${seed}`), property_id: propertyId, asked_on: "2026-12-21", ai, question: `예시 질문 ${seed}`,
+    named: seed % 2 === 0, cited: false, cite_url: "", method: "manual", created_at: stamp(DAY1 - seed * 60000), updated_at: stamp(DAY1 - seed * 60000),
+  });
+  return {
+    site_visibility_properties: byId([property(first, "www.example.com", null, "우리 홈페이지"), property(second, "shop.example.org", uuidFrom("c1"), "")]),
+    // 표 안의 자리 순서가 기본 키 순서와 다르게(뒤집어) 넣어 둔다.
+    [VDAILY]: byKey(visibilityDailyRows(40, 2), dailyKey).reverse(),
+    site_visibility_checks: byId(["sitemap", "robots", "https"].map((itemKey, index) => ({
+      id: uuidFrom(`v-check-${itemKey}`), property_id: first, item_key: itemKey, status: index ? "ok" : "bad", code: index ? "" : "missing",
+      where_label: "", count: null, first_seen: "2026-12-01", last_seen: "2026-12-20", plan_date: null, excluded: false, excluded_by: null, excluded_at: null,
+    }))),
+    ai_answer_logs: byId([asked(1, first, "chatgpt"), asked(2, first, "perplexity"), asked(3, second, "gemini"), asked(4, second, "naver")]),
+    [VQUESTIONS]: [3, 1, 2].map((position) => ({ property_id: first, position, question: `예시 질문 ${position}` }))
+      .concat([{ property_id: second, position: 1, question: "예시 질문 1" }]),
+    site_visibility_changes: byId([1, 2].map((seed) => ({
+      id: uuidFrom(`v-change-${seed}`), property_id: first, work_date: `2026-12-1${seed}`, title: `예시 작업 ${seed}`, url: "https://www.example.com/",
+      is_public: true, done: seed === 1, scheduled: null, created_at: stamp(DAY1 - seed * DAY_MS), updated_at: stamp(DAY1 - seed * DAY_MS),
+    }))),
+  };
+}
+// 백업 파일에 담겨야 하는 순서: id 가 있는 표는 id 순(넣어 둔 순서), 기본 키만 있는 두 표는 기본 키 순.
+function visibilityExpected(state, table) {
+  if (table === VDAILY) return byKey(state[table], dailyKey);
+  if (table === VQUESTIONS) return byKey(state[table], (row) => `${row.property_id} ${row.position}`);
+  return state[table];
+}
+
+test("검색·AI 노출 ① 표 목록: 백업할 6개는 운영 공지 뒤·C 표 앞, 모두 선택 표이고 증분이 아니다 · site_visibility_items 는 백업하지 않는다", () => {
+  const at = DEFAULT_TABLES.indexOf("site_notices") + 1;
+  assert.deepEqual(DEFAULT_TABLES.slice(at, at + V_BACKED_UP.length), V_BACKED_UP);
+  assert.equal(DEFAULT_TABLES[at + V_BACKED_UP.length], C_BACKED_UP[0], "새 표 바로 뒤가 C 표 — C 표 4개가 목록 끝이라는 뜻은 그대로");
+  for (const table of V_BACKED_UP) {
+    assert.ok(OPTIONAL_TABLES.has(table), `${table} 는 선택 표(대표 SQL 실행 전에는 건너뜀)`);
+    assert.ok(!INCREMENTAL_TABLES.includes(table), `${table} 는 줄이 고쳐지는 표라 통째로 받는다`);
+  }
+  for (const table of V_NOT_BACKED_UP) {
+    assert.ok(!DEFAULT_TABLES.includes(table), `${table} 는 백업하지 않는다`);
+    assert.ok(!OPTIONAL_TABLES.has(table));
+  }
+  // 대표 SQL 이 만드는 표 = 백업할 6개 + 백업하지 않는 1개. SQL 에 표가 더해지면 백업할지 여기서 정하게 된다.
+  // 정렬에 쓰는 기본 키도 SQL 과 같아야 한다(아래 ③·④ 의 요청 정렬과 짝).
+  const sql = fs.readFileSync(new URL("../supabase/migrations/20261223120000_site_visibility.sql", import.meta.url), "utf8");
+  const created = [...sql.matchAll(/create table if not exists public\.(\w+)/g)].map((match) => match[1]);
+  assert.deepEqual(created.sort(), [...V_BACKED_UP, ...V_NOT_BACKED_UP].sort());
+  const primaryKeyOf = (table) => new RegExp(`create table if not exists public\\.${table} \\([^;]*?primary key \\(([^)]*)\\)`).exec(sql)?.[1];
+  assert.equal(primaryKeyOf(VDAILY), "property_id, day, scope");
+  assert.equal(primaryKeyOf(VQUESTIONS), "property_id, position");
+});
+
+test("검색·AI 노출 ② 대표 SQL 실행 전: 새 표 6개만 건너뜀(실패 아님)·경고에 이름이 나오고, 다른 표(C 표 포함)는 그대로 백업된다", async () => {
+  const outDir = tmpDir();
+  const present = DEFAULT_TABLES.filter((table) => !V_BACKED_UP.includes(table));
+  const state = Object.fromEntries(present.map((table) => [table, []]));
+  state.clients = byId([{ id: uuidFrom("c1"), name: "광고주", created_at: stamp(DAY1 - DAY_MS) }]);
+  state.coupang_rank_settings = [{ id: 1, enabled: false, window_mode: "offscreen", updated_at: stamp(DAY1) }];
+  state[CSNAP] = byId(coupangHistory(30));
+  const db = fakeDb(state, { intercept: (call) => (V_BACKED_UP.includes(call.table) ? pgrst205(call.table) : null) });
+  const lines = [];
+  const { folder, manifest } = await runExport({ baseUrl: BASE, key: KEY, outDir, fetchImpl: db.impl, nowMs: DAY1, keep: 14, log: (line) => lines.push(line), sleep: async () => {} });
+  assert.deepEqual(manifest.errors, [], "건너뜀은 errors 에 넣지 않는다(종료 코드 0)");
+  for (const table of V_BACKED_UP) {
+    const entry = manifest.tables[table];
+    assert.equal(entry.rows, null);
+    assert.equal(entry.skipped, "table_missing");
+    assert.equal(entry.error, undefined);
+    assert.equal(entry.method, "full");
+    assert.equal(entry.requests, 1, `${table}: 404 는 다시 시도하지 않고 다른 정렬로 다시 묻지도 않는다`);
+    assert.ok(!fs.existsSync(path.join(folder, `${table}.json.gz`)));
+    assert.ok(lines.includes(`${table}: 표 없음 → 건너뜀(대표 SQL 실행 전)`));
+  }
+  for (const table of V_NOT_BACKED_UP) assert.equal(db.calls.filter((call) => call.table === table).length, 0, `${table} 요청 없음`);
+  // 없는 표가 목록 가운데 끼어도 뒤에 오는 C 표까지 끝까지 받는다.
+  for (const table of present) assert.equal(manifest.tables[table].rows, state[table].length, table);
+  assert.equal(manifest.tables.clients.rows, 1);
+  assert.deepEqual(JSON.parse(readGz(path.join(folder, `${CSNAP}.json.gz`))), state[CSNAP]);
+  const warns = lines.filter((line) => line.startsWith("WARN "));
+  assert.deepEqual(warns, [`WARN 선택 표 6개 건너뜀: ${V_BACKED_UP.join(", ")}${C_WARN_TAIL}`]);
+  assert.equal(lines.at(-1), warns[0], "경고는 끝에 한 줄");
+  assert.equal(backupState(outDir, path.basename(folder)), "complete", "건너뛴 선택 표가 있어도 그날 백업은 멀쩡한 백업으로 센다(정리에서 밀리지 않는다)");
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+test("검색·AI 노출 ③ 대표 SQL 실행 뒤: 여섯 표의 줄이 그대로 백업되고 경고가 없다 · 줄이 고쳐져도 매일 통째로 받아 따라간다", async () => {
+  const outDir = tmpDir();
+  const db = fakeDb({ clients: [], ...visibilityState() });
+  const tables = ["clients", ...V_BACKED_UP];
+  const lines = [];
+  const day1 = await backup(db, outDir, DAY1, { tables, log: (line) => lines.push(line) });
+  assert.deepEqual(day1.manifest.errors, []);
+  assert.equal(lines.filter((line) => line.startsWith("WARN ")).length, 0, "표가 다 있으면 경고 없음");
+  for (const table of V_BACKED_UP) {
+    const entry = day1.manifest.tables[table];
+    assert.ok(db.state[table].length > 0);
+    assert.deepEqual(JSON.parse(readGz(path.join(day1.folder, `${table}.json.gz`))), visibilityExpected(db.state, table), table);
+    assert.equal(entry.rows, db.state[table].length);
+    assert.equal(entry.reportedTotal, db.state[table].length);
+    assert.equal(entry.method, "full");
+    assert.equal(entry.skipped, undefined);
+  }
+  // id 가 있는 네 표는 id 순, 기본 키만 있는 두 표는 기본 키 순으로 한 번씩 묻는다. 백업하지 않는 표는 묻지 않는다.
+  assert.deepEqual(Object.fromEntries(V_BACKED_UP.map((table) => [table, db.calls.filter((call) => call.table === table).map((call) => call.order)])), {
+    site_visibility_properties: ["id.asc"],
+    [VDAILY]: ["property_id.asc,day.asc,scope.asc"],
+    site_visibility_checks: ["id.asc"],
+    ai_answer_logs: ["id.asc"],
+    [VQUESTIONS]: ["property_id.asc,position.asc"],
+    site_visibility_changes: ["id.asc"],
+  });
+  for (const table of V_NOT_BACKED_UP) assert.equal(db.calls.filter((call) => call.table === table).length, 0, `${table} 요청 없음`);
+  // 이튿날: 옛 줄이 고쳐진다(구글이 지난 날짜 숫자를 바로잡음 · 같은 질문을 다시 저장). 증분이 아니라 통째로 받으므로 그대로 담긴다.
+  db.state[VDAILY] = db.state[VDAILY].map((row, index) => (index === 7 ? { ...row, impressions: row.impressions + 5, fetched_at: stamp(DAY1 + 3600000) } : row));
+  db.state.ai_answer_logs = db.state.ai_answer_logs.map((row, index) => (index === 0 ? { ...row, cited: true, cite_url: "https://www.example.com/", updated_at: stamp(DAY1 + 3600000) } : row));
+  const day2 = await backup(db, outDir, DAY1 + DAY_MS, { tables });
+  assert.deepEqual(day2.manifest.errors, []);
+  for (const table of V_BACKED_UP) {
+    assert.equal(day2.manifest.tables[table].method, "full", `${table}: 증분 아님`);
+    assert.equal(day2.manifest.tables[table].base, undefined);
+    assert.deepEqual(JSON.parse(readGz(path.join(day2.folder, `${table}.json.gz`))), visibilityExpected(db.state, table), table);
+  }
+  assert.notEqual(readGz(path.join(day2.folder, `${VDAILY}.json.gz`)), readGz(path.join(day1.folder, `${VDAILY}.json.gz`)), "고쳐진 줄이 새 백업에 담긴다");
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+test("검색·AI 노출 ④ 날짜별 숫자 2,500줄을 1,000줄씩 나눠 받아도 빠짐·겹침이 없다 — id·created_at 이 없어 기본 키(property_id, day, scope)로 정렬해 받는다", async () => {
+  const outDir = tmpDir();
+  const sorted = byKey(visibilityDailyRows(2500), dailyKey);
+  // 표 안의 자리 순서는 기본 키 순서와 다르다(뒤섞어 둔다).
+  const heap = byKey(sorted, (row) => uuidFrom(dailyKey(row)));
+  // 정렬 없이 물으면 요청마다 줄 순서가 달라지는 서버. Postgres 는 정렬 없는 조회의 순서를 지켜 주지 않고,
+  // 매일 고쳐 쓰는 표는 고친 줄의 자리가 바뀐다 — 그 일을 크게 흉내 낸다(요청마다 700줄씩 밀림).
+  let turns = 0;
+  const db = fakeDb({ [VDAILY]: heap }, {
+    intercept: (call) => {
+      if (call.table !== VDAILY || call.order) return null;
+      turns += 1;
+      const moved = heap.slice(turns * 700).concat(heap.slice(0, turns * 700));
+      const [from, to] = call.range.split("-").map(Number);
+      return new Response(JSON.stringify(moved.slice(from, to + 1)), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  const { folder, manifest } = await backup(db, outDir, DAY1, { tables: [VDAILY] });
+  assert.deepEqual(manifest.errors, []);
+  const saved = JSON.parse(readGz(path.join(folder, `${VDAILY}.json.gz`)));
+  assert.equal(saved.length, 2500);
+  assert.equal(new Set(saved.map(dailyKey)).size, 2500, "겹친 줄 없음");
+  assert.deepEqual(saved, sorted, "빠진 줄 없음 · 기본 키 순서 그대로");
+  assert.equal(manifest.tables[VDAILY].rows, 2500);
+  assert.equal(manifest.tables[VDAILY].reportedTotal, 2500);
+  // 세 쪽 모두 같은 기본 키 정렬로 묻는다. id·created_at 을 먼저 찔러 보는 요청(400)도, 정렬 없는 요청도 없다.
+  assert.deepEqual(db.calls.map((call) => [call.order, call.range, call.count]), [
+    ["property_id.asc,day.asc,scope.asc", "0-999", true],
+    ["property_id.asc,day.asc,scope.asc", "1000-1999", false],
+    ["property_id.asc,day.asc,scope.asc", "2000-2999", false],
+  ]);
+  // 대조: 같은 서버에 정렬 없이 세 쪽을 물으면 줄 수는 2,500 으로 같아 보여도 300줄이 겹치고 300줄이 빠진다.
+  const unordered = [];
+  for (const range of ["0-999", "1000-1999", "2000-2999"]) {
+    const response = await db.impl(`${BASE}/rest/v1/${VDAILY}?select=*`, { headers: { range } });
+    unordered.push(...await response.json());
+  }
+  assert.equal(unordered.length, 2500);
+  assert.equal(new Set(unordered.map(dailyKey)).size, 2200, "정렬 없이 나눠 받으면 겹침·빠짐이 생긴다 — 그래서 이 표는 정렬 없이 받지 않는다");
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+test("검색·AI 노출: 기본 키 정렬 칸이 사라지면 정렬 없이 받지 않고 그 표만 실패로 남긴다(건너뜀 아님 · 다른 표는 그대로)", async () => {
+  const outDir = tmpDir();
+  const db = fakeDb({
+    clients: byId([{ id: uuidFrom("c1"), created_at: stamp(DAY1) }]),
+    [VDAILY]: visibilityDailyRows(4).map(({ scope, ...rest }) => rest),
+  });
+  const lines = [];
+  const { manifest } = await backup(db, outDir, DAY1, { tables: [VDAILY, "clients"], log: (line) => lines.push(line) });
+  assert.equal(manifest.tables.clients.rows, 1);
+  assert.equal(manifest.errors.length, 1);
+  assert.match(manifest.errors[0], /^site_visibility_daily: HTTP 400 .*scope does not exist/);
+  assert.equal(manifest.tables[VDAILY].rows, null);
+  assert.equal(manifest.tables[VDAILY].skipped, undefined, "표는 있는데 칸이 없는 것은 건너뜀이 아니다");
+  assert.equal(lines.filter((line) => line.startsWith("WARN ")).length, 0);
+  assert.deepEqual(db.calls.filter((call) => call.table === VDAILY).map((call) => call.order), ["property_id.asc,day.asc,scope.asc"], "400 은 다시 시도하지 않고, 정렬 없는 요청으로 넘어가지도 않는다");
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 

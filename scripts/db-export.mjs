@@ -14,7 +14,7 @@
 // 결과:
 //   <out>/<YYYY-MM-DD_HHmm>/<table>.json.gz + manifest.json(표별 행 수·소요·오류·받은 바이트·방식). 폴더는 --keep 개까지만 남기고, 넘치면 실패한 백업부터 지운다.
 //   표 하나라도 실패하면 exit 1 (launchd 로그에서 바로 보이게). 단 선택 표(OPTIONAL_TABLES)가 아직 없으면
-//   실패가 아니라 '건너뜀'으로 적고, 끝에 WARN 한 줄을 남긴다(대표 SQL 실행 전 · C 30일 순위, 명세 v3 §10.1).
+//   실패가 아니라 '건너뜀'으로 적고, 끝에 WARN 한 줄을 남긴다(대표 SQL 실행 전 · C 30일 순위, 명세 v3 §10.1 · 검색·AI 노출).
 // 증분(Supabase 전송량 절감, 2026-09-25):
 //   스냅숏 표(INCREMENTAL_TABLES)는 줄이 추가만 되고 고쳐지지 않는다(삭제는 추적기 삭제·보관 기간 정리 때뿐).
 //   그래서 표마다 '마지막으로 성공한 백업 파일'을 기준으로 새 줄만 받아 합치고, 지워진 줄은 id 목록으로 빼고,
@@ -54,6 +54,14 @@ export const DEFAULT_TABLES = [
   "audit_logs",
   // 운영 공지(한 줄짜리 표, 대표 SQL 20260918050000). 점검 2026-11-02 F03 에서 백업 누락 확인.
   "site_notices",
+  // 검색·AI 노출(홈페이지가 구글 검색·AI 답변에 나온 기록). 줄이 고쳐지는 표라 증분 없이 매일 통째로 받는다.
+  // 대표 SQL(20261223120000_site_visibility) 실행 전에는 표가 없어 건너뛴다.
+  "site_visibility_properties",
+  "site_visibility_daily",
+  "site_visibility_checks",
+  "ai_answer_logs",
+  "site_visibility_questions",
+  "site_visibility_changes",
   // C 30일 순위(쿠팡, 명세 v3 §10.1). 대표 SQL(20261017090000_coupang_rank_tracking) 실행 전에는 표가 없어 건너뛴다.
   "coupang_rank_settings",
   "coupang_rank_account_limits",
@@ -67,6 +75,7 @@ export const DEFAULT_TABLES = [
 //   coupang_rank_collectors  연결 코드 해시·마지막 claim 답
 //   coupang_rank_cooldowns   쉬기 기록(90일)
 //   coupang_rank_manual_claims  ① 지금 확인 1회용 요청(토큰 해시·60일, 대표 SQL 20261018090000)
+// 백업하지 않는 검색·AI 노출 표: site_visibility_items(많이 나온 검색어·쪽 — 주 1회 구글에서 통째로 다시 받는 목록).
 // 감사 기록은 최근 90일만(오래된 것은 이전 백업에 있다).
 export const AUDIT_LOG_DAYS = 90;
 export const PAGE_SIZE = 1000;
@@ -77,7 +86,12 @@ export const BACKUP_DIR_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{4}$/;
 export const INCREMENTAL_TABLES = ["naver_rank_snapshots", "naver_place_rank_snapshots", "coupang_rank_snapshots"];
 // 대표 SQL 실행 전에는 표가 없다. 이 표들은 404(PGRST205)·42P01 이면 실패가 아니라 '건너뜀'으로 적는다.
 // 건너뜀은 영구 규칙이라 SQL 실행 뒤 표가 사라져도 백업이 성공으로 끝난다 → 끝에 WARN 한 줄로 드러낸다(낮음 8).
-export const OPTIONAL_TABLES = new Set(["coupang_rank_settings", "coupang_rank_account_limits", "coupang_rank_trackers", "coupang_rank_snapshots"]);
+export const OPTIONAL_TABLES = new Set([
+  "coupang_rank_settings", "coupang_rank_account_limits", "coupang_rank_trackers", "coupang_rank_snapshots",
+  // 검색·AI 노출(대표 SQL 20261223120000_site_visibility)
+  "site_visibility_properties", "site_visibility_daily", "site_visibility_checks",
+  "ai_answer_logs", "site_visibility_questions", "site_visibility_changes",
+]);
 // 기준 파일의 created_at 최댓값보다 이만큼 앞부터 다시 받는다(늦게 커밋된 트랜잭션·시계 차이 여유).
 export const INCREMENTAL_OVERLAP_MS = 2 * 60 * 60 * 1000;
 // 증분은 전날 파일 위에 이어 쌓는다. 옛 줄의 내용이 바뀌는 길(비밀키 전용 관리자 API PATCH — 부르는 화면은 없음)이 하나 있어,
@@ -89,6 +103,14 @@ export const REQUEST_TIMEOUT_MS = 120_000;
 export const RETRY_DELAYS_MS = [5_000, 30_000];
 // id·created_at 이 둘 다 없는 표(정렬 없이 받는다 — 예전과 같다). 여기 없는 표는 id → created_at → 정렬 없음 순서로 시도한다.
 const UNORDERED_TABLES = new Set(["login_identities", "trial_keyword_quota"]);
+// id·created_at 이 없지만 기본 키로 정렬해 받는 표. 정렬 없이 1,000줄씩 나눠 받으면 쪽 사이에 줄이 빠지거나 겹칠 수 있다
+// (Postgres 는 정렬 없는 조회의 순서를 지켜 주지 않고, 줄을 고치면 그 줄의 자리가 바뀐다 — site_visibility_daily 는 매일
+// 고쳐 쓰는 표이고 30곳 × 2범위 × 1년이면 2만 줄을 넘는다). 기본 키 전체로 정렬하면 같은 값이 없어 순서가 하나로 정해진다.
+// 이 칸이 사라지면(400·42703) 정렬 없이 받지 않고 그 표를 실패로 남긴다 — 조용히 줄이 빠지는 것보다 드러나는 편이 낫다.
+const PRIMARY_KEY_ORDER = new Map([
+  ["site_visibility_daily", ["property_id", "day", "scope"]],
+  ["site_visibility_questions", ["property_id", "position"]],
+]);
 
 export function parseEnvFile(text) {
   const out = {};
@@ -208,18 +230,20 @@ function tableFilters(table, nowMs) {
 }
 
 // 표 하나를 통째로 받는다. 처음부터 정렬해서 받는다(id → created_at → 없음). 정렬 없이 넘기면 페이지 사이에 행이 밀릴 수 있다.
+// PRIMARY_KEY_ORDER 에 있는 표는 그 기본 키 순서로만 받는다(다른 정렬로 넘어가지 않는다).
 // 예전에는 정렬 없는 첫 페이지를 받아 열 이름을 본 뒤 버리고 처음부터 다시 받아, 첫 1,000줄을 두 번 받았다.
 export async function exportTable({ baseUrl, key, table, fetchImpl = fetch, nowMs = Date.now(), pageSize = PAGE_SIZE, client = null }) {
   const rest = client || createRestClient({ baseUrl, key, fetchImpl });
   const query = ["select=*"].concat(tableFilters(table, nowMs)).join("&");
-  const orderColumns = UNORDERED_TABLES.has(table) ? [""] : ["id", "created_at", ""];
+  const keyOrder = PRIMARY_KEY_ORDER.get(table);
+  const orderColumns = keyOrder ? [keyOrder.join(",")] : UNORDERED_TABLES.has(table) ? [""] : ["id", "created_at", ""];
   for (const column of orderColumns) {
     try {
-      const order = column ? `&order=${column}.asc` : "";
+      const order = column ? `&order=${column.split(",").map((name) => `${name}.asc`).join(",")}` : "";
       const result = await fetchAllPages(rest, `${table}?${query}${order}`, pageSize, { count: true });
       return { table, rows: result.rows, total: result.total, order: column || null };
     } catch (error) {
-      if (column && isUndefinedColumnError(error)) continue;
+      if (column && !keyOrder && isUndefinedColumnError(error)) continue;
       throw error;
     }
   }

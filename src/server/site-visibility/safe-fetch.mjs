@@ -502,7 +502,8 @@ export function createPinnedFetch({ requestImpl = https.request } = {}) {
  * @param {string} [options.userAgent]
  * @returns {{ get(url: string, once?: { timeoutMs?: number }): Promise<object>, readonly requests: number, readonly domain: string }}
  *   get → { ok, status, url(마지막으로 요청한 주소), contentType, text, reason,
- *           robotsTag(X-Robots-Tag, 다듬은 값), challenge(봇 확인 화면 머리글), redirected }
+ *           robotsTag(X-Robots-Tag, 다듬은 값), challenge(봇 확인 화면 머리글), redirected,
+ *           maybePage(not_html 인데 화면일 수는 있는 종류) }
  */
 export function createSafeFetcher(options = {}) {
   const {
@@ -551,6 +552,7 @@ export function createSafeFetcher(options = {}) {
       robotsTag: "",
       challenge: false,
       redirected: false,
+      maybePage: false,
       ...fields,
     };
   }
@@ -619,6 +621,8 @@ export function createSafeFetcher(options = {}) {
           status,
           url: lastUrl,
           contentType: READABLE_TYPES.has(contentType) ? contentType : "",
+          // 읽지 않는 종류지만 화면일 수는 있는 것(종류를 안 적었거나 xhtml). 그림·파일과 구분하려고 둔다.
+          maybePage: contentType === "" || contentType === "application/xhtml+xml",
           robotsTag: cleanRobotsTag(headerOf(response, "x-robots-tag")),
           challenge: headerOf(response, "cf-mitigated").trim().toLowerCase() === "challenge",
           redirected: hops > 0,

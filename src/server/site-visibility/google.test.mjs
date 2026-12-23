@@ -62,9 +62,16 @@ function fakeGoogle({ days = FULL.days, aiDays = FULL.aiDays, final = FINAL, ite
 const caught = async (promise) => { try { await promise; } catch (error) { return error; } return assert.fail("오류가 나야 합니다"); };
 const week = { site: SITE, start: "2026-12-13", end: FINAL };
 
-test("열쇠: 글자 그대로와 base64 로 싼 것을 모두 받고, 없거나 모양이 틀리면 configured 가 false 다", async () => {
+test("열쇠: 글자 그대로와 base64 로 싼 것을 모두 받고, 없거나 모양이 틀리면 configured 가 false 다. 밖으로 내는 것은 서비스 계정 주소(account)뿐이다", async () => {
   const good = [KEY, `  ${KEY}\n`, Buffer.from(KEY).toString("base64"), JSON.stringify(account({ private_key: account().private_key.replaceAll("\n", "\\n") }))];
-  for (const credentials of good) assert.equal(createSearchConsole({ credentials }).configured, true);
+  for (const credentials of good) {
+    const google = createSearchConsole({ credentials });
+    assert.deepEqual([google.configured, google.account], [true, "sample-reader@sample-project.iam.gserviceaccount.com"]);
+    // 서치콘솔에 사용자로 더할 주소만 싣는다. 비밀 열쇠·열쇠 번호는 어떤 방법으로 들여다봐도 나오지 않는다.
+    assert.deepEqual(Object.keys(google), ["configured", "account", "listSites", "queryDaily", "queryItems"]);
+    const seen = `${JSON.stringify(google)}${inspect(google, { depth: 9, showHidden: true })}`;
+    for (const secret of ["PRIVATE KEY", "private_key", account().private_key_id, account().private_key.split("\n")[1]]) assert.equal(seen.includes(secret), false);
+  }
   const small = generateKeyPairSync("rsa", { modulusLength: 1024 }).privateKey.export({ type: "pkcs8", format: "pem" });
   const ec = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" });
   const bad = [undefined, null, "", "   ", "x", "{}", "[]", "null", KEY.slice(0, -20), Buffer.from("x").toString("base64"), ...[
@@ -73,14 +80,14 @@ test("열쇠: 글자 그대로와 base64 로 싼 것을 모두 받고, 없거나
   for (const credentials of bad) {
     let calls = 0;
     const google = createSearchConsole({ credentials, fetchImpl: async () => { calls += 1; return reply(200, {}); } });
-    assert.equal(google.configured, false);
+    assert.deepEqual([google.configured, google.account], [false, ""]);
     for (const call of [google.listSites(), google.queryDaily({ ...week, scope: "all" }), google.queryItems({ ...week, kind: "query" })]) {
       const error = await caught(call);
       assert.equal(error.code, "not_configured"); assert.ok(error instanceof SearchConsoleError); assert.ok(!inspect(error).includes("SECRET-VALUE"));
     }
     assert.equal(calls, 0);
   }
-  assert.equal(createSearchConsole().configured, false);
+  assert.deepEqual([createSearchConsole().configured, createSearchConsole().account], [false, ""]);
 });
 
 test("토큰: RS256 으로 서명하고 읽기 범위만 청하며, 열쇠 파일의 token_uri 는 믿지 않는다", async () => {
@@ -110,11 +117,11 @@ test("토큰: 만료 5분 전까지 다시 쓰고, 그 뒤와 구글이 거절�
   assert.equal((await caught(google.listSites())).code, "auth_failed"); await google.listSites(); assert.equal(state.tokens, 4);
 });
 
-test("사이트 목록: 도메인과 https 주소만 정리해 돌려주고, 모르는 모양과 권한은 옮기지 않는다", async () => {
+test("사이트 목록: 도메인과 https·http 주소만 정리해 돌려주고, 모르는 모양과 권한은 옮기지 않는다", async () => {
   const entry = (siteUrl, permissionLevel = "siteRestrictedUser") => ({ siteUrl, permissionLevel });
   const { google } = fakeGoogle({ sites: [
     entry("sc-domain:example-a.co.kr", "siteOwner"), entry(SITE), entry("https://example-b.com/Shop/%EA%B0%80/", "siteFullUser"), entry("https://example-c.com/", "siteUnverifiedUser"), entry("https://example-d.com/", "새 권한"),
-    entry("http://example-e.com/"), entry("sc-creator-profile:tiktok.com/user/x"), entry("https://a@example-f.com/"), entry("https://example-g.com/?k=1"), entry("https://example-h.com"), entry("이상한 글"), entry(7), null,
+    entry("http://example-e.com/"), entry("ftp://example-e.com/"), entry("sc-creator-profile:tiktok.com/user/x"), entry("https://a@example-f.com/"), entry("https://example-g.com/?k=1"), entry("https://example-h.com"), entry("이상한 글"), entry(7), null,
   ] });
   assert.deepEqual(await google.listSites(), [
     { site: "sc-domain:example-a.co.kr", kind: "domain", host: "example-a.co.kr", permission: "owner" },
@@ -122,6 +129,7 @@ test("사이트 목록: 도메인과 https 주소만 정리해 돌려주고, 모
     { site: "https://example-b.com/Shop/%EA%B0%80/", kind: "prefix", host: "example-b.com", permission: "full" },
     { site: "https://example-c.com/", kind: "prefix", host: "example-c.com", permission: "unverified" },
     { site: "https://example-d.com/", kind: "prefix", host: "example-d.com", permission: "unknown" },
+    { site: "http://example-e.com/", kind: "prefix", host: "example-e.com", permission: "restricted" }, // http 로만 등록한 홈페이지도 있다
   ]);
   assert.deepEqual(await fakeGoogle().google.listSites(), []);
 });
@@ -158,7 +166,7 @@ test("AI: 자료가 시작된 날보다 앞은 묻지 않는다", async () => {
   assert.equal(queries().length, count + 2, "확정일만 묻고 숫자는 묻지 않는다");
 });
 
-test("확정일: 확정 줄과 구글이 알린 미확정 시작일 중 이른 쪽, 모르면 null 이고 줄도 돌려주지 않는다", async () => {
+test("확정일: 마지막 확정 줄까지(알린 날보다 앞일 때만), 두 답이 어긋나거나 모르면 null 이고 줄도 돌려주지 않는다", async () => {
   // 확정일 찾는 조회(12-08 부터)의 답만 바꾼다. [확정 줄의 날들, 확정 답의 미확정 시작일, 최근 줄의 날들, 최근 답의 미확정 시작일]
   const row = (day) => ({ keys: [day], impressions: 5, clicks: 0, position: 3 });
   const ask = async ([finalDays, finalFirst, recentDays, recentFirst], days = {}) => {
@@ -175,11 +183,13 @@ test("확정일: 확정 줄과 구글이 알린 미확정 시작일 중 이른 �
     return result.finalThrough;
   };
   let name = "";
-  const unsure = { "최근 줄이 알린 날보다 앞": 1, "최근 줄이 있는데 알림 없음": 1, "그때 확정 답이 다른 날을 알림": 1, "확정 줄인데 스스로 미확정": 1, "확정 줄이 오늘": 1, "미확정 시작일이 조회 전": 1, "미확정 시작일이 미래": 1 };
-  const told = { "확정은 비었고 최근 줄은 알린 날부터": "2026-12-20", "둘이 맞음": "2026-12-20", "구글이 더 이르게 알림": "2026-12-18", "확정 줄이 더 이름": "2026-12-20", "둘 다 비었고 알려 줌": "2026-12-20", "둘 다 비었는데 두 답이 다름": "2026-12-16" };
+  const unsure = { "최근 답이 알린 날에 확정 줄이 있음": 1, "최근 답이 알린 날 뒤에 확정 줄이 있음": 1, "최근 줄이 알린 날보다 앞": 1, "최근 줄이 있는데 알림 없음": 1, "그때 확정 답이 다른 날을 알림": 1, "확정 줄인데 스스로 미확정": 1, "확정 줄이 오늘": 1, "미확정 시작일이 조회 전": 1, "미확정 시작일이 미래": 1 };
+  const told = { "확정은 비었고 최근 줄은 알린 날부터": "2026-12-20", "둘이 맞음": "2026-12-20", "알린 날 바로 앞까지 확정 줄": "2026-12-19", "확정 줄이 더 이름": "2026-12-20", "둘 다 비었고 알려 줌": "2026-12-20", "둘 다 비었는데 두 답이 다름": "2026-12-16" };
   const old = fill("2026-11-01", "2026-11-30", numbers(5, 0));
   for (const [label, replies, want, days] of [
-    ["둘이 맞음", [[18, 19], null, [18, 19, 20], 20], "2026-12-19"], ["구글이 더 이르게 알림", [[18, 19], null, [18, 19], 18], "2026-12-17"], ["확정 줄이 더 이름", [[10], null, [10], 20], "2026-12-10"], ["알려 주지 않음", [[19], null, [19, 20], null], "2026-12-19"],
+    ["둘이 맞음", [[18, 19], null, [18, 19, 20], 20], "2026-12-19"], ["알린 날 바로 앞까지 확정 줄", [[17, 18], null, [17, 18], 19], "2026-12-18"],
+    // 두 답이 어긋난다: 한쪽이 '집계 중'이라고 알린 날이나 그 뒤에 확정 줄이 있다 → 전날을 확정일로 잡지 않고 모름
+    ["최근 답이 알린 날에 확정 줄이 있음", [[17, 18], null, [17, 18], 18], null], ["최근 답이 알린 날 뒤에 확정 줄이 있음", [[18, 19], null, [18, 19], 18], null], ["확정 줄이 더 이름", [[10], null, [10], 20], "2026-12-10"], ["알려 주지 않음", [[19], null, [19, 20], null], "2026-12-19"],
     ["둘 다 비었고 알려 줌", [[], null, [], 20], "2026-12-19"], ["둘 다 비었는데 두 답이 다름", [[], 16, [], 20], "2026-12-15"], ["둘 다 비고 지난 자료 있음", [[], null, [], null], "2026-11-30", old],
     ["아무것도 없음", [[], null, [], null], null], ["확정은 비었고 최근 줄은 알린 날부터", [[], null, [20, 21], 20], "2026-12-19", old], ["최근 줄이 알린 날보다 앞", [[], null, [18, 20], 20], null, old], ["최근 줄이 있는데 알림 없음", [[], null, [20], null], null, old], ["그때 확정 답이 다른 날을 알림", [[], 16, [15, 20], 20], null, old],
     ["확정 줄인데 스스로 미확정", [[18, 19], 19, [18, 19], 20], null], ["확정 줄이 오늘", [[22], null, [22], null], null], ["미확정 시작일이 조회 전", [[19], null, [19], "01"], null], ["미확정 시작일이 미래", [[19], null, [19], 25], null],
@@ -253,6 +263,30 @@ test("이상한 답은 어느 조회에 오든 통과시키지 않는다", async
   const { google, fail } = fakeGoogle(); fail({ on: "token", give: () => reply(200, { access_token: 7 }) }); assert.equal((await caught(google.listSites())).code, "bad_response");
 });
 
+test("끝 시각(deadlineMs): 지났으면 보내지 않고, 남은 시간만 기다리며, 다시 물을 시간이 없으면 다시 묻지 않는다", async () => {
+  // 이미 지난 끝 시각: 구글에 보내지 않는다(세 함수 모두)
+  const past = fakeGoogle({ sites: [{ siteUrl: SITE, permissionLevel: "siteOwner" }] });
+  for (const call of [() => past.google.listSites({ deadlineMs: NOW }), () => past.google.queryDaily({ ...week, scope: "all", deadlineMs: NOW - 1 }), () => past.google.queryItems({ ...week, kind: "query", deadlineMs: NOW })]) {
+    assert.equal((await caught(call())).code, "timeout");
+  }
+  assert.equal(past.calls.length, 0);
+  // 끝 시각이 넉넉하면 평소와 같다
+  assert.equal((await past.google.listSites({ deadlineMs: NOW + 60_000 })).length, 1);
+  assert.equal((await past.google.queryDaily({ ...week, scope: "all", deadlineMs: NOW + 60_000 })).finalThrough, FINAL);
+  // 다시 묻기(1초 뒤)는 끝 시각 안에 들어갈 때만
+  for (const [left, calls, waits] of [[500, 2, []], [1000, 2, []], [1001, 3, [1000]]]) {
+    const { google, fail, state } = fakeGoogle({ sites: [{ siteUrl: SITE, permissionLevel: "siteOwner" }] });
+    fail({ give: () => reply(503, "x") });
+    const result = await google.listSites({ deadlineMs: NOW + left }).catch((error) => error.code);
+    assert.deepEqual([Array.isArray(result) ? "ok" : result, state.calls.length, state.waits], [waits.length ? "ok" : "network", calls, waits], `남은 ${left}ms`);
+  }
+  // 요청 하나의 제한(15초)보다 끝 시각이 가까우면 남은 시간만 기다린다
+  const hanging = createSearchConsole({ credentials: KEY, now: () => NOW, fetchImpl: () => new Promise(() => {}) });
+  const started = Date.now();
+  assert.equal((await caught(hanging.listSites({ deadlineMs: NOW + 30 }))).code, "timeout");
+  assert.ok(Date.now() - started < 5000, "15초를 다 기다리지 않는다");
+});
+
 test("오류 부호: 상황마다 하나이고, 429 와 5xx 만 한 번 더 묻는다", async () => {
   const drop = () => { throw new TypeError("fetch failed"); };
   for (const [name, steps, code, waits] of [
@@ -267,7 +301,7 @@ test("오류 부호: 상황마다 하나이고, 429 와 5xx 만 한 번 더 묻�
   for (const status of [429, 500, 503]) { const { google, fail, state } = fakeGoogle({ sites: [{ siteUrl: SITE, permissionLevel: "siteOwner" }] }); fail({ give: () => reply(status, "x") }); assert.equal((await google.listSites()).length, 1); assert.deepEqual(state.waits, [1000]); }
   // 구글에 묻기 전에 막는 것
   const { google, calls } = fakeGoogle();
-  for (const site of [undefined, "example-a.co.kr", "http://example-a.co.kr/", "https://example-a.co.kr"]) assert.equal((await caught(google.queryDaily({ ...week, site, scope: "all" }))).code, "not_found");
+  for (const site of [undefined, "example-a.co.kr", "ftp://example-a.co.kr/", "http://example-a.co.kr", "https://example-a.co.kr"]) assert.equal((await caught(google.queryDaily({ ...week, site, scope: "all" }))).code, "not_found");
   for (const over of [{ start: "12-13" }, { end: "2026-02-30" }, { start: "2026-12-20" }, { scope: "x" }]) assert.ok(await caught(google.queryDaily({ ...week, scope: "all", ...over })) instanceof TypeError);
   for (const over of [{ kind: "ai_query" }, { kind: "toString" }, { limit: 0 }, { limit: "5" }]) assert.ok(await caught(google.queryItems({ ...week, kind: "query", ...over })) instanceof TypeError);
   assert.equal(calls.length, 0);
@@ -316,7 +350,8 @@ test("수집까지 이어서: 노출이 드문 사이트도 기간이 멈추지 
   const ID = "00000001-0000-4000-8000-000000000001";
   const DAY_MS = 86400000;
   const fresh = () => createMemoryStore({ properties: [{ id: ID, site_host: "www.example-a.co.kr", google_site: SITE, google_kind: "prefix", state: "ok", paused: false, final_through: null, data_from: null, items_at: null, ai_seen: false, ai_collected_at: null, created_at: "2026-12-01T00:00:00.000Z" }] });
-  const run = async (store, fake) => collectProperty({ store, searchConsole: fake.google, property: await store.getProperty(ID), todayKst: new Date(fake.state.now + 9 * 3600000).toISOString().slice(0, 10), nowMs: fake.state.now });
+  // 끝 시각(deadlineMs)은 수집과 구글 모듈이 같은 시계로 재야 한다. 시험은 둘 다 가짜 시계를 쓴다(운영은 둘 다 Date.now).
+  const run = async (store, fake) => collectProperty({ store, searchConsole: fake.google, property: await store.getProperty(ID), todayKst: new Date(fake.state.now + 9 * 3600000).toISOString().slice(0, 10), nowMs: fake.state.now, clock: () => fake.state.now });
   const allDays = async (store) => (await store.loadSiteRows([ID]))[ID].daily.filter((row) => row.scope === "all").map((row) => row.day).sort();
   const quiet = fill("2026-11-01", "2026-12-14", numbers(5, 0)); // 12-15 부터(최근 5일 넘게) 노출 없음
 

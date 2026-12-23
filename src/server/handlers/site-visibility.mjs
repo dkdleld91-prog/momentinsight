@@ -19,6 +19,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const HOST_LABEL = /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u;
 const LOG_DAYS = 365; // 기록 날짜는 오늘까지·1년 전까지
 export const RECHECK_BUDGET_MS = 90_000;
+export const RETRY_GAP_MS = 60_000; // [다시 수집]·[다시 점검]을 이어서 누를 수 있는 간격
 const AI_CODES = Object.freeze(Object.fromEntries(Object.entries(AI_LABELS).map(([code, label]) => [label, code])));
 
 const TEXT = Object.freeze({
@@ -96,7 +97,9 @@ export function checkAddress(raw, others = []) {
       return registered && (host === registered || host.endsWith(`.${registered}`) || registered.endsWith(`.${host}`));
     });
     if (match) return { error: `${match.name}에 이미 등록된 홈페이지입니다.` };
-    const site = (url.host + (url.pathname === "/" ? "" : url.pathname)).toLowerCase();
+    // 1단계는 홈페이지 첫 주소만 다룬다: 뒤에 붙은 경로·물음표·#·포트는 버리고 호스트만 저장한다
+    // (대소문자가 섞인 경로가 저장·구글 연결·점검에 섞이지 않게). www 는 적은 대로 둔다.
+    const site = url.hostname.toLowerCase().replace(/\.+$/u, "");
     if (site.length < 4 || site.length > 253) throw new Error("address");
     return { site };
   } catch {
@@ -122,26 +125,36 @@ export function workHref(site, raw) {
   }
 }
 
+// 숫자를 볼 수 있는 속성 가운데 1단계가 다루는 것만: 도메인 속성(sc-domain:)과 첫 주소("/")의 주소 접두어 속성.
+// 하위 경로 속성(https://host/a/)은 홈페이지 전체의 숫자가 아니라서 고르지 않는다.
+function usableEntries(entries) {
+  return (Array.isArray(entries) ? entries : []).filter((entry) => {
+    if (!entry || entry.permission === "unverified" || typeof entry.site !== "string" || typeof entry.host !== "string") return false;
+    if (entry.kind === "domain") return entry.site === `sc-domain:${entry.host}`;
+    return entry.kind === "prefix" && (entry.site === `https://${entry.host}/` || entry.site === `http://${entry.host}/`);
+  });
+}
+
 /**
  * 구글에 등록된 속성 목록에서 적은 주소와 맞는 것을 찾는다.
- * - 도메인 속성이 그 주소를 덮으면 ok, 주소 접두어 속성의 호스트가 같으면 ok
- * - 호스트가 www 유무만 다르면 mismatch, 없으면 perm. 숫자를 볼 수 없는 권한(unverified)은 없는 것으로 본다.
+ * - 도메인 속성이 그 주소를 덮으면 ok, 첫 주소("/")의 접두어 속성의 호스트가 같으면 ok. 순서: 도메인 → https → http.
+ * - 호스트가 www 유무만 다른 접두어 속성만 있으면 mismatch, 없으면 perm. 숫자를 볼 수 없는 권한(unverified)은 없는 것으로 본다.
  * - current: 이미 연결해 쓰던 속성. 여전히 맞으면 그것을 계속 쓴다(속성이 바뀌면 숫자가 세는 범위가 달라진다).
  */
 export function findGoogleSite(host, entries, current = null) {
-  const usable = (Array.isArray(entries) ? entries : []).filter((entry) => entry && entry.permission !== "unverified"
-    && typeof entry.site === "string" && typeof entry.host === "string" && (entry.kind === "domain" || entry.kind === "prefix"));
-  const shortest = (list, key) => [...list].sort((a, b) => a[key].length - b[key].length)[0];
+  const usable = usableEntries(entries);
+  const shortest = (list) => [...list].sort((a, b) => a.host.length - b.host.length)[0];
+  const httpsFirst = (list) => list.find((entry) => entry.site.startsWith("https://")) ?? list[0];
   const domains = usable.filter((entry) => entry.kind === "domain" && (host === entry.host || host.endsWith(`.${entry.host}`)));
   const prefixes = usable.filter((entry) => entry.kind === "prefix");
   const same = prefixes.filter((entry) => entry.host === host);
   const kept = current ? [...domains, ...same].find((entry) => entry.site === current) : null;
   if (kept) return { result: "ok", entry: kept };
-  if (domains.length) return { result: "ok", entry: shortest(domains, "host") };
-  if (same.length) return { result: "ok", entry: shortest(same, "site") };
+  if (domains.length) return { result: "ok", entry: shortest(domains) };
+  if (same.length) return { result: "ok", entry: httpsFirst(same) };
   const bare = (name) => name.replace(/^www\./u, "");
   const near = prefixes.filter((entry) => bare(entry.host) === bare(host));
-  if (near.length) return { result: "mismatch", entry: shortest(near, "site") };
+  if (near.length) return { result: "mismatch", entry: httpsFirst(near) };
   return { result: "perm", entry: null };
 }
 
@@ -250,13 +263,22 @@ function addable(advertisers, properties) {
     .sort((a, b) => a.name.localeCompare(b.name, "ko"));
 }
 
+// '연결 방법' 창에 보여 줄 구글 설정. account 는 서치콘솔에 사용자로 더할 서비스 계정 주소다(총관리자 전용 응답).
+// 주소 모양일 때만 싣고, 설정 전이면 "" 다. 열쇠의 다른 값은 구글 모듈이 내주지 않는다.
+const SERVICE_ACCOUNT = /^[^@\s]{1,64}@[^@\s]{1,180}\.gserviceaccount\.com$/u;
+function googleSetup(searchConsole) {
+  const configured = searchConsole?.configured === true;
+  const account = configured && typeof searchConsole.account === "string" && SERVICE_ACCOUNT.test(searchConsole.account) ? searchConsole.account : "";
+  return { configured, account };
+}
+
 async function listAll(env) {
   const [properties, advertisers, searchConsole] = await Promise.all([env.store.listProperties(), env.store.listAdvertisers(), env.searchConsole()]);
   return {
     ok: true,
     today: env.todayKst,
     ais: [...AIS],
-    google: { configured: searchConsole?.configured === true },
+    google: googleSetup(searchConsole),
     stage: { publicEnabled: false },
     advertisers: addable(advertisers, properties),
     sites: await buildSites(env, properties, advertisers),
@@ -305,8 +327,11 @@ async function connect(env, property, adopt) {
   if (property.paused === true) throw new Reject(409, TEXT.paused);
   const tried = { connect_tried: true };
   const searchConsole = await env.searchConsole();
+  // 열쇠가 없는 서버(또는 열쇠가 거절됨): 연결 전인 곳은 확인했다는 표시만, 이미 연결된 곳은 수집과 같은 길로 적는다
+  // (시도한 시각·'구글 연결 설정 전'). 구글에는 묻지 않는다.
   const unconfigured = async () => {
     await env.store.updateProperty(property.id, tried);
+    if (property.google_site) await collectProperty({ store: env.store, searchConsole: NOT_CONFIGURED, property, todayKst: env.todayKst, nowMs: env.nowMs });
     return { result: "unconfigured", message: "구글 연결 설정 전입니다." };
   };
   if (searchConsole?.configured !== true) return unconfigured();
@@ -320,34 +345,52 @@ async function connect(env, property, adopt) {
     await env.store.updateProperty(property.id, tried);
     return { result: "error", message: ERROR_REASONS[code] };
   }
-  const found = findGoogleSite(siteHostname(property.site_host), entries, property.google_site);
+  let found = findGoogleSite(siteHostname(property.site_host), entries, property.google_site);
+  // 이미 숫자를 받은 곳은 쓰던 속성만 인정한다. 그 속성이 목록에서 사라졌으면 다른 속성으로 바꾸지 않는다
+  // (속성이 바뀌면 세는 범위가 달라져 쌓인 숫자와 섞인다). 다시 나타나면 다음 확인·수집에서 회복한다.
+  if (property.google_site && property.data_from && found.entry?.site !== property.google_site) found = { result: "perm", entry: null };
+  // 연결돼 있던 곳을 다시 확인했는데 쓸 속성이 없으면 저장 상태도 '권한 필요'로 돌린다. 구글 속성 값과 쌓인 숫자는 그대로 둔다.
+  const lost = property.google_site
+    ? { ...tried, state: "perm", error_code: "google_site_missing", error_since: isDay(property.error_since) ? property.error_since : env.todayKst }
+    : tried;
   if (found.result === "perm") {
-    await env.store.updateProperty(property.id, tried);
+    await env.store.updateProperty(property.id, lost);
     if (adopt) throw new Reject(409, "구글에 등록된 주소를 찾지 못했습니다.");
     return { result: "perm", message: "아직 구글 권한이 없습니다" };
   }
   if (found.result === "mismatch" && !adopt) {
-    await env.store.updateProperty(property.id, tried);
+    await env.store.updateProperty(property.id, lost);
     return { result: "mismatch", googleSite: found.entry.host, message: "구글에 등록된 주소와 다릅니다" };
   }
+  // 숫자를 받은 적 없는 곳이 다른 속성으로 바뀌면 어디까지 읽었는지를 비운다 — 새 속성은 처음부터(90일치) 읽는다.
+  // (옛 속성의 확정일이 남아 있으면 새 속성을 최근 7일만 읽게 된다.)
+  const switched = Boolean(property.google_site) && found.entry.site !== property.google_site;
+  // 목록에서 찾았다고 오류 표시(error_code·error_since)를 미리 지우지 않는다. 실제 수집이 성공했을 때 수집이 지운다.
   const connected = await env.store.updateProperty(property.id, {
     ...tried,
     ...(found.result === "mismatch" ? { site_host: found.entry.host } : {}),
     google_site: found.entry.site,
     google_kind: found.entry.kind,
     state: "ok",
-    error_code: null,
-    error_since: null,
+    ...(switched ? { final_through: null, ai_final_through: null, collected_at: null, ai_collected_at: null, items_at: null } : {}),
   });
+  if (!connected) throw new Reject(404, TEXT.missing); // 확인하는 사이 지워졌다
   const collected = await collectProperty({ store: env.store, searchConsole, property: connected, todayKst: env.todayKst, nowMs: env.nowMs });
   if (collected.code === "google_permission_denied") return { result: "perm", message: "아직 구글 권한이 없습니다" };
   if (!collected.ok) return { result: "ok", message: "연결했습니다. 첫 수집은 하지 못했습니다." };
   return { result: "ok", message: collected.noFinal ? "연결했습니다. 구글에 확정된 숫자가 아직 없습니다." : "연결했습니다." };
 }
 
+// 방금(60초 안) 시도했는가. 겹쳐 누르거나 정기 실행 직후에 누른 것은 구글·홈페이지에 다시 묻지 않는다.
+function justTried(value, nowMs) {
+  const gap = nowMs - Date.parse(String(value ?? ""));
+  return gap >= 0 && gap < RETRY_GAP_MS;
+}
+
 async function recollect(env, property) {
   if (property.paused === true) throw new Reject(409, TEXT.paused);
   if (!property.google_site) throw new Reject(409, "먼저 구글 연결을 확인해 주세요.");
+  if (justTried(property.collect_tried_at, env.nowMs)) throw new Reject(409, "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.");
   const collected = await collectProperty({ store: env.store, searchConsole: await env.searchConsole(), property, todayKst: env.todayKst, nowMs: env.nowMs });
   const site = await siteOf(env, property.id);
   if (!collected.ok) {
@@ -360,6 +403,7 @@ async function recollect(env, property) {
 
 async function recheck(env, property) {
   if (property.paused === true) throw new Reject(409, TEXT.paused);
+  if (justTried(property.check_tried_at, env.nowMs)) throw new Reject(409, "방금 점검했습니다. 1분 뒤 다시 눌러 주세요.");
   const checkHomepage = await env.checkHomepage();
   // 점검 한 곳이 기본값으로 1~2분 걸린다. 예산을 넘으면 점검 모듈이 못 읽은 쪽을 '확인 못 함'으로 남긴다(화면은 130초까지 기다린다).
   // 전송 방법(fetchImpl)은 넘기지 않는다: 점검 모듈의 기본 전송이 확인한 IP 로만 붙는다.
@@ -455,8 +499,9 @@ async function saveLogs(env, property, body) {
     if (!rows.has(`${pair.ai}\n${pair.question}`)) pairs.set(`${pair.ai}\n${pair.question}`, pair);
   }
   if (!rows.size && !pairs.size) throw new Reject(400, "물어본 질문을 골라 주세요");
-  const gone = pairs.size ? await env.store.deleteLogs(property.id, body.date, [...pairs.values()]) : [];
+  // 새 기록을 먼저 저장하고 지우기는 나중에 한다. 어느 쪽이든 실패하면 오류로 답한다 — 다시 누르면 같은 결과가 된다(잃는 기록이 없다).
   await env.store.upsertLogs([...rows.values()]);
+  const gone = pairs.size ? await env.store.deleteLogs(property.id, body.date, [...pairs.values()]) : [];
   const day = `${body.date.slice(5, 7)}.${body.date.slice(8)}`;
   const tally = (list) => Object.keys(AI_LABELS)
     .map((code) => [AI_LABELS[code], list.filter((row) => row.ai === code).length])
@@ -495,8 +540,20 @@ async function act(env, body) {
       if (property.google_site || property.final_through) throw new Reject(409, "연결했던 홈페이지는 주소를 고칠 수 없습니다. 기록을 지우고 다시 추가해 주세요.");
       const checked = checkAddress(body.site, (await otherSites(env, property.id)).others);
       if (checked.error) throw new Reject(400, checked.error);
-      // 주소가 바뀌면 연결 확인을 처음부터 다시 한다.
-      if (checked.site !== property.site_host) await env.store.updateProperty(property.id, { site_host: checked.site, connect_tried: false });
+      if (checked.site !== property.site_host) {
+        // 호스트가 실제로 바뀌면(www 만 다른 것은 같은 홈페이지다) 옛 주소의 점검 결과와 받아 둔 목록을 지운다 —
+        // 옛 주소의 판정이 새 주소에 남지 않게. 작업 기록·AI 기록·질문은 광고주의 것이라 남긴다.
+        // 순서: 점검·목록 시각을 비움 → 지움 → 주소를 바꿈. 중간에 실패해도 '옛 판정이 새 주소에 붙은' 상태는 생기지 않고,
+        // 남는 것은 '옛 주소 · 아직 점검 안 함'이다(다음 점검이 다시 채운다).
+        const moved = siteDomain(checked.site) !== siteDomain(property.site_host);
+        if (moved) {
+          await env.store.updateProperty(property.id, { checked_at: null, check_tried_at: null, items_at: null });
+          await env.store.clearChecks(property.id);
+          await env.store.clearItems(property.id);
+        }
+        // 주소가 바뀌면 연결 확인을 처음부터 다시 한다.
+        await env.store.updateProperty(property.id, { site_host: checked.site, connect_tried: false });
+      }
       return withSite({ message: "주소를 고쳤습니다." });
     }
     case "recollect":

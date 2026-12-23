@@ -33,7 +33,7 @@ function request(method, body, { role, ownerCode, path = "/api/site-visibility",
 const googleError = (code) => Object.assign(new Error(`구글이 보낸 글 ${code} ${SECRET}`), { name: "SearchConsoleError", code });
 
 // 명세 4장 모양의 가짜 구글. final: 구글이 확정이라고 알린 마지막 날(그다음 날부터 '집계 중'). null 이면 답의 앞뒤가 안 맞아 모르는 경우.
-function fakeGoogle({ sites = [], configured = true, listError = null, daily = {}, final = "2026-12-20", dailyError = null } = {}) {
+function fakeGoogle({ sites = [], configured = true, listError = null, daily = {}, ai = {}, final = "2026-12-20", dailyError = null } = {}) {
   const calls = [];
   return {
     calls,
@@ -48,8 +48,9 @@ function fakeGoogle({ sites = [], configured = true, listError = null, daily = {
       if (dailyError) throw dailyError;
       const googleToday = "2026-12-22";
       if (!final) return { rows: [], finalThrough: null, firstIncomplete: null, googleToday, unsure: true };
-      const days = scope === "ai" ? [] : Object.keys(daily).filter((day) => day <= final).sort();
-      const rows = days.filter((day) => day >= start && day <= end).map((day) => ({ day, impressions: daily[day], clicks: 0, position: 5 }));
+      const data = scope === "ai" ? ai : daily;
+      const days = Object.keys(data).filter((day) => day <= final).sort();
+      const rows = days.filter((day) => day >= start && day <= end).map((day) => ({ day, impressions: data[day], clicks: 0, ...(scope === "ai" ? {} : { position: 5 }) }));
       const firstIncomplete = new Date(Date.parse(`${final}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
       return { rows, finalThrough: days.at(-1) ?? final, firstIncomplete, googleToday, unsure: false };
     },
@@ -61,6 +62,8 @@ function fakeGoogle({ sites = [], configured = true, listError = null, daily = {
 }
 const domainEntry = (host, permission = "restricted") => ({ site: `sc-domain:${host}`, kind: "domain", host, permission });
 const prefixEntry = (host, path = "/", permission = "full") => ({ site: `https://${host}${path}`, kind: "prefix", host, permission });
+const httpEntry = (host, path = "/", permission = "full") => ({ site: `http://${host}${path}`, kind: "prefix", host, permission });
+const MINUTE = 61_000; // [다시 수집]·[다시 점검]은 60초 안에 이어 누르면 막힌다. 시험에서 이어 누를 때 이만큼 뒤로 민다.
 
 function harness(seed = sampleSeed(), extra = {}) {
   const store = createMemoryStore(seed);
@@ -107,7 +110,7 @@ test("GET: 목업의 clients 와 같은 모양으로 6곳을 돌려준다(점검
   const { status, body } = await call("GET");
   assert.equal(status, 200);
   assert.deepEqual(Object.keys(body), ["ok", "today", "ais", "google", "stage", "advertisers", "sites"]);
-  assert.deepEqual([body.ok, body.today, body.google, body.stage], [true, SAMPLE_TODAY, { configured: true }, { publicEnabled: false }]);
+  assert.deepEqual([body.ok, body.today, body.google, body.stage], [true, SAMPLE_TODAY, { configured: true, account: "" }, { publicEnabled: false }]);
   assert.deepEqual(body.ais, ["챗GPT", "퍼플렉시티", "제미나이", "네이버 AI 브리핑"]);
   assert.deepEqual(body.advertisers, [{ id: "00000002-0000-4000-8000-000000000091", name: "예시 광고주 가" }, { id: "00000002-0000-4000-8000-000000000093", name: "예시 광고주 하" }],
     "홈페이지가 이미 있는 6곳과 멈춤·보관 상태는 빠진다");
@@ -147,7 +150,7 @@ test("구글 열쇠가 없거나 모양이 다르면 configured:false 이고, �
       else process.env.MI_GSC_SERVICE_ACCOUNT = value;
       const { call, post } = harness(sampleSeed(), { searchConsole: undefined }); // 주입 없이: 진짜 구글 모듈을 불러온다(요청은 나가지 않는다)
       const listed = await call("GET");
-      assert.deepEqual([listed.status, listed.body.google], [200, { configured: false }]);
+      assert.deepEqual([listed.status, listed.body.google], [200, { configured: false, account: "" }]);
       const connected = await post({ action: "connect", id: D });
       assert.deepEqual([connected.status, connected.body.ok, connected.body.result, connected.body.message], [200, true, "unconfigured", "구글 연결 설정 전입니다."]);
       assert.deepEqual([connected.body.site.state, connected.body.site.tried], ["perm", true]);
@@ -202,9 +205,15 @@ test("주소 검사: 다른 광고주가 쓰는 주소(같은 도메인·www·�
     "file:///etc/passwd", "-bad.example", "bad-.example", "exa_mple.co.kr", `${"a".repeat(290)}.example-c.co.kr`, "a.b"]) {
     assert.deepEqual(checkAddress(raw, others), { error: "홈페이지 주소를 확인해 주세요." }, String(raw));
   }
-  // 통과: 적은 주소를 소문자로, 경로는 남긴다(목업과 같다). 물음표·샵 뒤는 버린다.
-  assert.deepEqual(checkAddress("  https://WWW.Example-C.co.kr/Shop/?a=1#top ", others), { site: "www.example-c.co.kr/shop/" });
-  assert.deepEqual(checkAddress("example-c.co.kr", others), { site: "example-c.co.kr" });
+  // 통과: 1단계는 홈페이지 첫 주소만 다룬다. 뒤에 붙은 경로·물음표·#·포트는 버리고 호스트만(소문자) 남긴다. www 는 적은 대로.
+  for (const [raw, site] of [
+    ["  https://WWW.Example-C.co.kr/Shop/?a=1#top ", "www.example-c.co.kr"],
+    ["Example-C.co.kr/Shop/Item", "example-c.co.kr"],
+    ["http://example-c.co.kr:8080/a?b=1", "example-c.co.kr"],
+    ["example-c.co.kr./", "example-c.co.kr"],
+    ["shop.example-c.co.kr/#/Cart", "shop.example-c.co.kr"],
+    ["example-c.co.kr", "example-c.co.kr"],
+  ]) assert.deepEqual(checkAddress(raw, others), { site }, raw);
   assert.equal(LIMITS.address, 300);
 });
 
@@ -240,7 +249,7 @@ test("add: 광고주 홈페이지는 동의가 있어야 넣고, 우리 홈페�
   const ownRow = await store.getProperty(own.body.site.id);
   assert.deepEqual([ownRow.consent_by, ownRow.consent_at, ownRow.label], [null, null, "우리 홈페이지"]);
 
-  const added = await post({ action: "add", clientId: G, site: "Example-G.co.kr", consent: true });
+  const added = await post({ action: "add", clientId: G, site: "Example-G.co.kr/Shop/Item?id=1#Top", consent: true }); // 경로가 붙어 와도 호스트만 저장한다
   assert.deepEqual([added.status, added.body.site.name, added.body.site.site, added.body.site.clientId], [200, "예시 광고주 G", "example-g.co.kr", G]);
   const row = await store.getProperty(added.body.site.id);
   assert.deepEqual([row.consent_by, row.consent_at, row.state, row.is_public], ["owner", new Date(SAMPLE_NOW_MS).toISOString(), "perm", false]);
@@ -267,7 +276,7 @@ test("address: 연결한 적 없는 '권한 필요' 홈페이지만 주소를 �
   assert.deepEqual([lost.status, (await store.getProperty(E)).site_host], [409, "example-e.co.kr"]);
 });
 
-test("구글 속성 고르기: 도메인 속성이 덮으면 ok, 접두어는 호스트가 같아야 ok, www 만 다르면 mismatch", () => {
+test("구글 속성 고르기: 도메인 속성이 덮으면 ok, 첫 주소(/)의 접두어는 호스트가 같아야 ok, www 만 다르면 mismatch, 하위 경로 속성은 고르지 않는다", () => {
   const pick = (host, entries) => {
     const { result, entry } = findGoogleSite(host, entries);
     return [result, entry?.site ?? null];
@@ -288,6 +297,27 @@ test("구글 속성 고르기: 도메인 속성이 덮으면 ok, 접두어는 �
   assert.equal(findGoogleSite("example-d.co.kr", both, "https://www.example-d.co.kr/").entry.site, "sc-domain:example-d.co.kr", "쓰던 속성이 없어졌으면 새로 고른다");
   assert.equal(findGoogleSite("example-d.co.kr", both, "sc-domain:example-a.co.kr").entry.site, "sc-domain:example-d.co.kr");
   assert.deepEqual(pick("example-d.co.kr", [null, {}, { site: 1, host: 2, kind: "domain" }]), ["perm", null]);
+
+  // 1단계는 홈페이지 첫 주소만: 하위 경로 속성(https://host/a/)은 홈페이지 전체의 숫자가 아니라서 절대 고르지 않는다
+  assert.deepEqual(pick("example-d.co.kr", [prefixEntry("example-d.co.kr", "/blog/")]), ["perm", null]);
+  assert.deepEqual(pick("example-d.co.kr", [prefixEntry("example-d.co.kr", "/blog/"), httpEntry("example-d.co.kr", "/shop/")]), ["perm", null]);
+  assert.deepEqual(pick("example-d.co.kr", [prefixEntry("www.example-d.co.kr", "/shop/")]), ["perm", null], "www 만 다른 하위 경로 속성도 '주소 다름'으로 권하지 않는다");
+  assert.deepEqual(pick("example-d.co.kr", [prefixEntry("example-d.co.kr", "/blog/"), prefixEntry("www.example-d.co.kr")]), ["mismatch", "https://www.example-d.co.kr/"]);
+  // 쓰던 속성이 하위 경로 속성이었어도 그것을 이어 쓰지 않는다
+  assert.equal(findGoogleSite("example-d.co.kr", [prefixEntry("example-d.co.kr", "/blog/"), prefixEntry("example-d.co.kr")], "https://example-d.co.kr/blog/").entry.site, "https://example-d.co.kr/");
+  assert.deepEqual(findGoogleSite("example-d.co.kr", [prefixEntry("example-d.co.kr", "/blog/")], "https://example-d.co.kr/blog/"), { result: "perm", entry: null });
+  // 고르는 순서: 도메인 → https 접두어 → http 접두어 (목록에 적힌 순서와 상관없다)
+  const three = [httpEntry("example-d.co.kr"), prefixEntry("example-d.co.kr"), domainEntry("example-d.co.kr")];
+  assert.deepEqual(pick("example-d.co.kr", three), ["ok", "sc-domain:example-d.co.kr"]);
+  assert.deepEqual(pick("example-d.co.kr", three.slice(0, 2)), ["ok", "https://example-d.co.kr/"]);
+  assert.deepEqual(pick("example-d.co.kr", three.slice(0, 1)), ["ok", "http://example-d.co.kr/"]);
+  assert.deepEqual(pick("www.example-d.co.kr", [httpEntry("www.example-d.co.kr"), prefixEntry("www.example-d.co.kr")]), ["ok", "https://www.example-d.co.kr/"]);
+  assert.deepEqual(pick("example-d.co.kr", [httpEntry("www.example-d.co.kr")]), ["mismatch", "http://www.example-d.co.kr/"]);
+  assert.deepEqual(pick("example-d.co.kr", [httpEntry("www.example-d.co.kr"), prefixEntry("www.example-d.co.kr")]), ["mismatch", "https://www.example-d.co.kr/"]);
+  assert.equal(findGoogleSite("example-d.co.kr", three, "http://example-d.co.kr/").entry.site, "http://example-d.co.kr/", "쓰던 http 속성이 그대로 있으면 이어 쓴다");
+  // 주소와 호스트가 서로 안 맞는 줄은 믿지 않는다
+  assert.deepEqual(pick("example-d.co.kr", [{ site: "https://example-a.co.kr/", kind: "prefix", host: "example-d.co.kr", permission: "full" },
+    { site: "sc-domain:example-a.co.kr", kind: "domain", host: "example-d.co.kr", permission: "full" }, { site: "ftp://example-d.co.kr/", kind: "prefix", host: "example-d.co.kr", permission: "full" }]), ["perm", null]);
 });
 
 test("connect: 권한 없음 → 주소 다름 → 구글 주소로 바꾸기(match) → 첫 수집까지", async () => {
@@ -327,12 +357,16 @@ test("connect: 도메인 속성이면 바로 연결하고, 구글이 답하지 �
   // 목록에는 있는데 숫자를 볼 권한이 없음
   const denied = await post({ action: "connect", id: D }, { searchConsole: fakeGoogle({ sites: [domainEntry("example-d.co.kr", "unknown")], dailyError: googleError("permission_denied") }) });
   assert.deepEqual([denied.body.result, denied.body.site.state, denied.body.site.err], ["perm", "perm", "구글 권한 없음 · 12월 23일부터"]);
-  for (const [code, result, message] of [["timeout", "error", "구글 응답 없음"], ["quota", "error", "구글 응답 없음"], ["permission_denied", "error", "구글 권한 없음"],
-    ["auth_failed", "unconfigured", "구글 연결 설정 전입니다."], ["not_configured", "unconfigured", "구글 연결 설정 전입니다."]]) {
-    const failed = await post({ action: "connect", id: B }, { searchConsole: fakeGoogle({ listError: googleError(code) }) });
-    assert.deepEqual([failed.status, failed.body.ok, failed.body.result, failed.body.message, failed.body.site.state], [200, true, result, message, "ok"], code);
+  // 목록을 받지 못함: 구글이 잠깐 답하지 않은 것은 상태를 바꾸지 않는다. 열쇠가 거절된 것은 수집과 같은 길('구글 연결 설정 전')로 적는다.
+  for (const [code, result, message, state, err] of [["timeout", "error", "구글 응답 없음", "ok", ""], ["quota", "error", "구글 응답 없음", "ok", ""], ["permission_denied", "error", "구글 권한 없음", "ok", ""],
+    ["auth_failed", "unconfigured", "구글 연결 설정 전입니다.", "error", "구글 연결 설정 전 · 12월 23일부터"], ["not_configured", "unconfigured", "구글 연결 설정 전입니다.", "error", "구글 연결 설정 전 · 12월 23일부터"]]) {
+    const google = fakeGoogle({ listError: googleError(code) });
+    const failed = await post({ action: "connect", id: B }, { searchConsole: google });
+    assert.deepEqual([failed.status, failed.body.ok, failed.body.result, failed.body.message, failed.body.site.state, failed.body.site.err], [200, true, result, message, state, err], code);
+    assert.deepEqual(google.calls, ["listSites"], code);
     assert.equal(failed.text.includes(SECRET) || failed.text.includes("구글이 보낸 글"), false, code);
   }
+  assert.deepEqual([(await store.getProperty(B)).error_code, (await store.getProperty(B)).final_through], ["google_unconfigured", "2026-12-20"]);
   await store.updateProperty(B, { paused: true });
   assert.equal((await post({ action: "connect", id: B })).status, 409);
 });
@@ -357,12 +391,26 @@ test("응답에 열쇠·구글 원문·DB 가 준 글이 없다", async () => {
 test("recollect: 새로 확정된 날 수를 알리고, 실패하면 기록을 그대로 둔 채 어디까지 있는지 알린다", async () => {
   const { post, store, rows } = harness();
   const before = (await rows(A)).daily.length;
-  const fresh = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle({ final: "2026-12-21", daily: { "2026-12-21": 50 } }) });
+  // 구글은 다시 읽는 구간(지난 확정일에서 거슬러 7일째부터)의 줄을 그대로 다시 준다 — 받아 둔 줄로 가짜 답을 만든다
+  const stored = async (scope) => Object.fromEntries((await rows(A)).daily.filter((row) => row.scope === scope).map((row) => [row.day, row.impressions]));
+  const answer = { final: "2026-12-21", daily: { ...(await stored("all")), "2026-12-21": 50 }, ai: await stored("ai") };
+  const fresh = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle(answer) });
   assert.deepEqual([fresh.status, fresh.body.ok, fresh.body.collected, fresh.body.message], [200, true, true, "새로 확정된 숫자 1일치를 가져왔습니다."]);
   assert.deepEqual([fresh.body.site.cur.at(-1), fresh.body.site.run], [{ d: "2026-12-21", imp: 50, clk: 0, ai: 0, aic: 0, pos: 5 }, "오늘 09:00"]);
   assert.equal((await rows(A)).daily.length, before + 1);
-  const nothing = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle({ final: "2026-12-21", daily: { "2026-12-21": 50 } }) });
-  assert.deepEqual([nothing.body.message, (await rows(A)).daily.length], ["새로 확정된 숫자가 없습니다.", before + 1]);
+  // 60초 안에 이어 누르면 구글에 묻지 않는다
+  const tooSoon = fakeGoogle(answer);
+  for (const gap of [0, 59_999]) {
+    const blocked = await post({ action: "recollect", id: A }, { searchConsole: tooSoon, nowMs: SAMPLE_NOW_MS + gap });
+    assert.deepEqual([blocked.status, blocked.body], [409, { ok: false, message: "방금 수집했습니다. 1분 뒤 다시 눌러 주세요." }], `${gap}ms 뒤`);
+  }
+  assert.deepEqual(tooSoon.calls, []);
+  const nothing = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle(answer), nowMs: SAMPLE_NOW_MS + 60_000 });
+  assert.deepEqual([nothing.status, nothing.body.message, (await rows(A)).daily.length], [200, "새로 확정된 숫자가 없습니다.", before + 1]);
+  // 정기 실행이 방금 시도한 곳도 같다(실패한 시도여도 시도한 시각으로 막는다)
+  await store.updateProperty(B, { collect_tried_at: new Date(SAMPLE_NOW_MS - 30_000).toISOString() });
+  assert.equal((await post({ action: "recollect", id: B }, { searchConsole: tooSoon })).status, 409);
+  assert.deepEqual(tooSoon.calls, []);
   // 멈춰 있던 곳이 또 실패: 12-15 까지의 기록은 그대로
   const kept = (await rows(E)).daily.length;
   const failed = await post({ action: "recollect", id: E }, { searchConsole: fakeGoogle({ dailyError: googleError("network") }) });
@@ -617,7 +665,13 @@ test("점검 항목 제외·복원과 다시 점검", async () => {
   assert.equal(RECHECK_BUDGET_MS, 90_000);
   assert.deepEqual(rechecked.body.site.checks.bad[0], { k: "큰 제목", t: "큰 제목이 3개", where: "첫 화면", since: "2026-12-14", fix: "하나만 남기고 본문 글자로 바꾸기", p: "첫 화면 제목 정리", plan: "2026-12-28" });
   assert.deepEqual(rechecked.body.site.checks.unknown, [{ k: "사이트맵", t: "사이트맵 확인 못 함", where: "", since: "2026-12-22", fix: "홈페이지 설정이 점검을 막음 · 직접 열어 확인", p: "구글에 주는 페이지 목록" }]);
-  const fixed = await post({ action: "recheck", id: A }, { checkHomepage: async () => ({ pages: [], findings: findings() }) });
+  // 60초 안에 이어 누르면 홈페이지에 다시 접속하지 않는다
+  const noCheck = async () => { throw new Error("이어 눌렀는데 점검을 불렀다"); };
+  for (const gap of [0, 59_999]) {
+    const blocked = await post({ action: "recheck", id: A }, { checkHomepage: noCheck, nowMs: SAMPLE_NOW_MS + gap });
+    assert.deepEqual([blocked.status, blocked.body], [409, { ok: false, message: "방금 점검했습니다. 1분 뒤 다시 눌러 주세요." }], `${gap}ms 뒤`);
+  }
+  const fixed = await post({ action: "recheck", id: A }, { checkHomepage: async () => ({ pages: [], findings: findings() }), nowMs: SAMPLE_NOW_MS + 60_000 });
   assert.deepEqual([fixed.body.message, fixed.body.site.checks.bad, fixed.body.site.checks.ok.length], ["다시 점검했습니다. 달라진 항목 3개.", [], 7]);
   const restored = await post({ action: "check-restore", id: A, key: "큰 제목" });
   assert.deepEqual([restored.body.message, restored.body.site.excluded], ["큰 제목 항목을 복원했습니다.", ["접속"]]);
@@ -626,10 +680,18 @@ test("점검 항목 제외·복원과 다시 점검", async () => {
   const before = (await post({ action: "recheck", id: E }, { checkHomepage: async () => { throw new Error("<html>홈페이지에서 온 글</html>"); } }));
   assert.deepEqual([before.status, before.body.ok, before.body.message], [200, false, "점검하지 못했습니다. 잠시 뒤 다시 시도해 주세요."]);
   assert.deepEqual([before.body.site.checks.bad.length, before.body.site.checkRun, before.text.includes("<html>")], [3, "오늘 06:24", false]);
-  const partial = await post({ action: "recheck", id: E }, { checkHomepage: async () => ({ findings: findings().slice(0, 6) }) });
+  // 점검하지 못한 시도도 '방금 시도함'으로 남는다(이어 누르면 막는다). 점검한 시각과 지난 판정은 그대로다.
+  assert.deepEqual([(await store.getProperty(E)).check_tried_at, (await store.getProperty(E)).checked_at], [new Date(SAMPLE_NOW_MS).toISOString(), "2026-12-23T06:24:00+09:00"]);
+  assert.equal((await post({ action: "recheck", id: E }, { checkHomepage: noCheck, nowMs: SAMPLE_NOW_MS + 30_000 })).status, 409);
+  const partial = await post({ action: "recheck", id: E }, { checkHomepage: async () => ({ findings: findings().slice(0, 6) }), nowMs: SAMPLE_NOW_MS + MINUTE });
   assert.deepEqual([partial.body.ok, partial.body.site.checks.bad.length], [false, 3]);
+  // 점검 모듈이 내부 오류를 알리며 돌려준 결과(전부 '확인 못 함' + error)는 저장하지 않는다
+  const broken = await post({ action: "recheck", id: E }, { nowMs: SAMPLE_NOW_MS + 2 * MINUTE,
+    checkHomepage: async () => ({ pages: [], requests: 0, findings: CHECK_KEYS.map((key) => ({ key, status: "unknown", code: "", where: "", count: null, reason: "unreadable" })), error: "internal" }) });
+  assert.deepEqual([broken.status, broken.body.ok, broken.body.message], [200, false, "점검하지 못했습니다. 잠시 뒤 다시 시도해 주세요."]);
+  assert.deepEqual([broken.body.site.checks.bad.length, broken.body.site.checks.ok.length, broken.body.site.checks.unknown.length, broken.body.site.checkRun], [3, 4, 0, "오늘 06:24"]);
   // 오늘은 전부 '확인 못 함'(홈페이지가 안 열림): 어제의 '고칠 것' 3개와 처음 발견일은 그대로, 정상이던 4개만 '확인 못 함'이 된다
-  const down = await post({ action: "recheck", id: E }, { checkHomepage: async () => ({ pages: [], findings: CHECK_KEYS.map((key) => ({ key, status: "unknown", code: "", where: "", count: null, reason: "connect" })) }) });
+  const down = await post({ action: "recheck", id: E }, { nowMs: SAMPLE_NOW_MS + 3 * MINUTE, checkHomepage: async () => ({ pages: [], findings: CHECK_KEYS.map((key) => ({ key, status: "unknown", code: "", where: "", count: null, reason: "connect" })) }) });
   assert.deepEqual([down.body.ok, down.body.message, down.body.site.checks.ok], [true, "다시 점검했습니다. 달라진 항목 4개.", []]);
   assert.deepEqual(down.body.site.checks.bad.map((item) => [item.k, item.since]), [["접속", "2026-12-19"], ["제목", "2026-12-11"], ["자주 묻는 질문", "2026-12-11"]]);
   assert.deepEqual(down.body.site.checks.unknown.map((item) => item.k), ["검색 허용", "큰 제목", "검색용 정보", "사이트맵"]);
@@ -653,4 +715,209 @@ test("표를 만들기 전이면 409 '준비 전'으로 답하고, 다른 DB 오
   const response = await handleSiteVisibilityRequest(request("GET"), {}, { store: broken("42703"), nowMs: SAMPLE_NOW_MS });
   assert.equal(response.status, 500);
   assert.deepEqual(await response.json(), { ok: false, message: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." });
+});
+
+// ───────── 배포 전 검수에서 더한 규칙
+
+test("구글 설정: 서치콘솔에 사용자로 더할 서비스 계정 주소(account)만 싣고, 설정 전이면 \"\" 이며, 비밀 열쇠는 응답 어디에도 없다", async () => {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }); // 돌릴 때마다 새로 만들고 저장하지 않는다
+  const keyId = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+  const key = JSON.stringify({ type: "service_account", client_email: "example@example-project.iam.gserviceaccount.com", private_key: pem, private_key_id: keyId });
+  const before = process.env.MI_GSC_SERVICE_ACCOUNT;
+  try {
+    process.env.MI_GSC_SERVICE_ACCOUNT = key;
+    const { call } = harness(sampleSeed(), { searchConsole: undefined }); // 진짜 구글 모듈(목록 조회는 구글에 묻지 않는다)
+    const listed = await call("GET");
+    assert.deepEqual([listed.status, listed.body.google], [200, { configured: true, account: "example@example-project.iam.gserviceaccount.com" }]);
+    for (const secret of ["private_key", "PRIVATE KEY", keyId, pem.split("\n")[1]]) assert.equal(listed.text.includes(secret), false, secret.slice(0, 12));
+    delete process.env.MI_GSC_SERVICE_ACCOUNT;
+    assert.deepEqual((await harness(sampleSeed(), { searchConsole: undefined }).call("GET")).body.google, { configured: false, account: "" });
+  } finally {
+    if (before === undefined) delete process.env.MI_GSC_SERVICE_ACCOUNT;
+    else process.env.MI_GSC_SERVICE_ACCOUNT = before;
+  }
+  // 구글 모듈이 주는 값이 주소 모양이 아니면 싣지 않는다. 설정 전이면 값이 있어도 "" 다.
+  const shown = async (searchConsole) => (await harness(sampleSeed(), { searchConsole }).call("GET")).body.google;
+  assert.deepEqual(await shown({ ...fakeGoogle(), account: "example@example-project.iam.gserviceaccount.com" }), { configured: true, account: "example@example-project.iam.gserviceaccount.com" });
+  for (const account of [undefined, null, 7, "", "주소가 아닌 글", "example@example.com", "a b@example-project.iam.gserviceaccount.com", { private_key: SECRET }, `-----BEGIN PRIVATE KEY----- ${SECRET}`]) {
+    assert.deepEqual(await shown({ ...fakeGoogle(), account }), { configured: true, account: "" }, String(account));
+  }
+  assert.deepEqual(await shown({ ...fakeGoogle({ configured: false }), account: "example@example-project.iam.gserviceaccount.com" }), { configured: false, account: "" });
+});
+
+test("열쇠가 없는 서버: [다시 수집]·[연결 확인]은 500 이 아니라 '구글 연결 설정 전'으로 답하고, 시도한 시각과 상태를 그 길대로 남긴다", async () => {
+  const none = { configured: false }; // 함수가 하나도 없는 객체(핸들러의 기본값과 같다)
+  const { post, store, rows } = harness(sampleSeed(), { searchConsole: none });
+  const kept = (await rows(A)).daily.length;
+  const again = await post({ action: "recollect", id: A });
+  assert.deepEqual([again.status, again.body.ok, again.body.collected, again.body.message], [200, true, false, "수집 못 함 · 12월 20일까지의 기록을 유지합니다."]);
+  assert.deepEqual([again.body.site.state, again.body.site.err, (await rows(A)).daily.length], ["error", "구글 연결 설정 전 · 12월 23일부터", kept]);
+  let saved = await store.getProperty(A);
+  assert.deepEqual([saved.error_code, saved.error_since, saved.collect_tried_at, saved.final_through, saved.collected_at],
+    ["google_unconfigured", SAMPLE_TODAY, new Date(SAMPLE_NOW_MS).toISOString(), "2026-12-20", "2026-12-23T06:10:00+09:00"]);
+  // 이미 연결된 곳의 [연결 확인]도 같은 길
+  const checked = await post({ action: "connect", id: B });
+  assert.deepEqual([checked.status, checked.body.ok, checked.body.result, checked.body.message], [200, true, "unconfigured", "구글 연결 설정 전입니다."]);
+  assert.deepEqual([checked.body.site.state, checked.body.site.err], ["error", "구글 연결 설정 전 · 12월 23일부터"]);
+  saved = await store.getProperty(B);
+  assert.deepEqual([saved.error_code, saved.collect_tried_at, saved.google_site, saved.final_through], ["google_unconfigured", new Date(SAMPLE_NOW_MS).toISOString(), "sc-domain:example-b.co.kr", "2026-12-20"]);
+  // 연결 전인 곳은 확인했다는 표시만 남는다
+  const first = await post({ action: "connect", id: D });
+  assert.deepEqual([first.status, first.body.result, first.body.site.state, first.body.site.tried, first.body.site.err], [200, "unconfigured", "perm", true, ""]);
+  assert.deepEqual([(await store.getProperty(D)).error_code, (await store.getProperty(D)).collect_tried_at], [null, null]);
+  // 열쇠를 넣은 뒤 수집이 되면 오류 표시가 풀린다
+  const stored = Object.fromEntries((await rows(A)).daily.filter((row) => row.scope === "all").map((row) => [row.day, row.impressions]));
+  const fixed = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle({ daily: stored }), nowMs: SAMPLE_NOW_MS + MINUTE });
+  assert.deepEqual([fixed.body.collected, fixed.body.site.state, fixed.body.site.err, (await store.getProperty(A)).error_code], [true, "ok", "", null]);
+});
+
+test("connect: 숫자를 받은 곳은 쓰던 구글 속성이 목록에서 사라져도 다른 속성으로 바꾸지 않고 '권한 필요'로 둔다. 다시 나타나면 회복한다", async () => {
+  const { post, store, rows } = harness();
+  const kept = (await rows(A)).daily.length;
+  // 쓰던 도메인 속성은 사라지고 같은 호스트의 접두어 속성만 남았다 → 바꾸면 세는 범위가 달라진다
+  const other = fakeGoogle({ sites: [prefixEntry("example-a.co.kr"), prefixEntry("www.example-a.co.kr")], daily: { "2026-12-20": 1 } });
+  const lost = await post({ action: "connect", id: A }, { searchConsole: other });
+  assert.deepEqual([lost.status, lost.body.ok, lost.body.result, lost.body.message], [200, true, "perm", "아직 구글 권한이 없습니다"]);
+  assert.deepEqual([lost.body.site.state, lost.body.site.err, lost.body.site.googleSite, lost.body.site.sum.cur.imp], ["perm", "주소 다름 · 12월 23일부터", "sc-domain:example-a.co.kr", 1240]);
+  assert.deepEqual(other.calls, ["listSites"], "숫자를 읽지 않는다");
+  let saved = await store.getProperty(A);
+  assert.deepEqual([saved.state, saved.error_code, saved.error_since, saved.google_site, saved.google_kind, saved.final_through, (await rows(A)).daily.length],
+    ["perm", "google_site_missing", SAMPLE_TODAY, "sc-domain:example-a.co.kr", "domain", "2026-12-20", kept]);
+  // '구글에 등록된 주소로 바꾸기'로도 바꾸지 못한다. 주소도 고치지 못한다(쌓인 숫자가 옛 속성의 것이다).
+  const forced = await post({ action: "match", id: A }, { searchConsole: other });
+  assert.deepEqual([forced.status, forced.body.message, (await store.getProperty(A)).google_site], [409, "구글에 등록된 주소를 찾지 못했습니다.", "sc-domain:example-a.co.kr"]);
+  assert.equal((await post({ action: "address", id: A, site: "example-new.co.kr" })).status, 409);
+  // 며칠 이어져도 처음 사라진 날을 유지한다
+  await post({ action: "connect", id: A }, { searchConsole: fakeGoogle({ sites: [] }), nowMs: SAMPLE_NOW_MS + 86_400_000 });
+  assert.equal((await store.getProperty(A)).error_since, SAMPLE_TODAY);
+  // 다시 나타남: 같은 속성으로 이어서 수집하고, 수집이 성공했을 때 오류 표시가 풀린다
+  const stored = Object.fromEntries((await rows(A)).daily.filter((row) => row.scope === "all").map((row) => [row.day, row.impressions]));
+  const back = fakeGoogle({ sites: [prefixEntry("example-a.co.kr"), domainEntry("example-a.co.kr")], daily: stored });
+  const again = await post({ action: "connect", id: A }, { searchConsole: back });
+  assert.deepEqual([again.body.result, again.body.message, again.body.site.state, again.body.site.err, again.body.site.googleSite], ["ok", "연결했습니다.", "ok", "", "sc-domain:example-a.co.kr"]);
+  saved = await store.getProperty(A);
+  assert.deepEqual([saved.error_code, saved.error_since, saved.google_site], [null, null, "sc-domain:example-a.co.kr"]);
+  // 확인을 누르지 않아도 정기 수집·[다시 수집]이 성공하면 회복한다
+  await store.updateProperty(A, { state: "perm", error_code: "google_site_missing", error_since: "2026-12-21" });
+  const collected = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle({ daily: stored }), nowMs: SAMPLE_NOW_MS + MINUTE });
+  assert.deepEqual([collected.body.collected, collected.body.site.state, collected.body.site.err], [true, "ok", ""]);
+
+  // 숫자를 받은 적 없는 곳은 새로 고른다(연결만 됐고 자료 첫 날이 없다)
+  const first = await post({ action: "connect", id: D }, { searchConsole: fakeGoogle({ sites: [domainEntry("example-d.co.kr")], final: null }) });
+  assert.deepEqual([first.body.result, (await store.getProperty(D)).google_site, (await store.getProperty(D)).data_from], ["ok", "sc-domain:example-d.co.kr", null]);
+  // 줄이 하나도 없던 속성이라 확정일만 잡혀 있다(12-20). 다른 속성으로 바뀌면 그것을 비워 새 속성을 처음부터(90일치) 읽는다.
+  await post({ action: "recollect", id: D }, { searchConsole: fakeGoogle(), nowMs: SAMPLE_NOW_MS + MINUTE });
+  assert.deepEqual([(await store.getProperty(D)).final_through, (await store.getProperty(D)).ai_final_through, (await store.getProperty(D)).data_from], ["2026-12-20", "2026-12-20", null]);
+  const starts = [];
+  const httpOnly = fakeGoogle({ sites: [httpEntry("example-d.co.kr"), prefixEntry("example-d.co.kr", "/blog/")], final: null });
+  const moved = await post({ action: "connect", id: D }, { searchConsole: { ...httpOnly, queryDaily: async (asked) => { starts.push([asked.site, asked.scope, asked.start]); return httpOnly.queryDaily(asked); } } });
+  assert.deepEqual([moved.body.result, (await store.getProperty(D)).google_site, (await store.getProperty(D)).google_kind, moved.body.site.kind], ["ok", "http://example-d.co.kr/", "prefix", "주소 하나"]);
+  assert.deepEqual(starts, [["http://example-d.co.kr/", "all", "2026-09-22"]]);
+  assert.deepEqual([(await store.getProperty(D)).final_through, (await store.getProperty(D)).ai_final_through, (await store.getProperty(D)).items_at], [null, null, null]);
+  // 같은 속성을 다시 확인한 것은 '바뀐 것'이 아니다: 읽은 곳을 비우지 않는다
+  await post({ action: "recollect", id: D }, { searchConsole: fakeGoogle(), nowMs: SAMPLE_NOW_MS + 2 * MINUTE });
+  await post({ action: "connect", id: D }, { searchConsole: fakeGoogle({ sites: [httpEntry("example-d.co.kr")], final: null }) });
+  assert.equal((await store.getProperty(D)).final_through, "2026-12-20");
+  // 연결돼 있던 곳인데 쓸 속성이 하나도 없다: 응답뿐 아니라 저장 상태도 '권한 필요'. 구글 속성 값은 지우지 않는다.
+  const gone = await post({ action: "connect", id: D }, { searchConsole: fakeGoogle({ sites: [prefixEntry("example-d.co.kr", "/blog/"), domainEntry("example-d.co.kr", "unverified")] }) });
+  assert.deepEqual([gone.body.result, gone.body.site.state, gone.body.site.err], ["perm", "perm", "주소 다름 · 12월 23일부터"]);
+  saved = await store.getProperty(D);
+  assert.deepEqual([saved.state, saved.error_code, saved.error_since, saved.google_site], ["perm", "google_site_missing", SAMPLE_TODAY, "http://example-d.co.kr/"]);
+  // www 만 다른 속성만 남았으면 '주소 다름'으로 알리고(저장 상태는 권한 필요), 구글 주소로 바꾸면 다시 연결된다
+  const www = fakeGoogle({ sites: [prefixEntry("www.example-d.co.kr")], daily: { "2026-12-20": 9 } });
+  const differs = await post({ action: "connect", id: D }, { searchConsole: www });
+  assert.deepEqual([differs.body.result, differs.body.googleSite, (await store.getProperty(D)).state, (await store.getProperty(D)).google_site], ["mismatch", "www.example-d.co.kr", "perm", "http://example-d.co.kr/"]);
+  const matched = await post({ action: "match", id: D }, { searchConsole: www });
+  assert.deepEqual([matched.body.result, matched.body.site.site, matched.body.site.googleSite, matched.body.site.state, matched.body.site.err], ["ok", "www.example-d.co.kr", "https://www.example-d.co.kr/", "new", ""]);
+  // 처음 연결하는 곳(연결한 적 없음)의 '권한 없음'은 오류 표시를 남기지 않는다
+  const never = await post({ action: "connect", id: (await post({ action: "add", clientId: null, site: "example-own.co.kr" })).body.site.id }, { searchConsole: fakeGoogle({ sites: [] }) });
+  assert.deepEqual([never.body.result, never.body.site.state, never.body.site.err], ["perm", "perm", ""]);
+});
+
+test("connect: 목록에서 찾았다고 오류 표시를 미리 지우지 않는다 — 처음 실패한 날은 수집이 성공할 때까지 이어진다", async () => {
+  const { post, store, rows } = harness();
+  // E 는 12-19 부터 '구글 응답 없음'. 목록에는 있지만 숫자를 읽다가 또 실패했다.
+  const sites = [domainEntry("example-e.co.kr")];
+  const half = await post({ action: "connect", id: E }, { searchConsole: fakeGoogle({ sites, dailyError: googleError("timeout") }) });
+  assert.deepEqual([half.body.result, half.body.message, half.body.site.state, half.body.site.err], ["ok", "연결했습니다. 첫 수집은 하지 못했습니다.", "error", "구글 응답 없음 · 12월 19일부터"]);
+  assert.deepEqual([(await store.getProperty(E)).error_code, (await store.getProperty(E)).error_since], ["google_no_response", "2026-12-19"]);
+  // 구글 답의 앞뒤가 안 맞아 확정일을 모르는 날도(수집 성공이 아니다) 지우지 않는다
+  await post({ action: "connect", id: E }, { searchConsole: fakeGoogle({ sites, final: null }), nowMs: SAMPLE_NOW_MS + MINUTE });
+  assert.deepEqual([(await store.getProperty(E)).error_code, (await store.getProperty(E)).error_since], ["google_no_response", "2026-12-19"]);
+  // 수집이 성공하면 그때 지운다
+  const stored = Object.fromEntries((await rows(E)).daily.filter((row) => row.scope === "all").map((row) => [row.day, row.impressions]));
+  const ok = await post({ action: "connect", id: E }, { searchConsole: fakeGoogle({ sites, daily: stored }), nowMs: SAMPLE_NOW_MS + 2 * MINUTE });
+  assert.deepEqual([ok.body.result, ok.body.site.state, ok.body.site.err], ["ok", "ok", ""]);
+  assert.deepEqual([(await store.getProperty(E)).error_code, (await store.getProperty(E)).error_since, (await store.getProperty(E)).final_through], [null, null, "2026-12-20"]);
+});
+
+test("address: 호스트가 실제로 바뀌면 옛 주소의 점검 결과와 받아 둔 목록을 지우고, www 만 다르면 아무것도 지우지 않는다", async () => {
+  const { post, store, rows } = harness();
+  await store.replaceItems(D, "query", [{ name: "옛 주소의 검색어", impressions: 3, clicks: 0, position: 4, range_start: "2026-11-23", range_end: "2026-12-20" }]);
+  await store.updateProperty(D, { items_at: "2026-12-22T06:00:00+09:00" });
+  await store.saveWork(D, { work_date: "2026-12-20", title: "첫 화면 문구 정리", url: "", is_public: true, done: true, scheduled: null });
+  await store.upsertLogs([{ property_id: D, asked_on: "2026-12-22", ai: "chatgpt", question: "맞춤 가구 추천", named: true, cited: false, cite_url: "", method: "manual" }]);
+  const count = async () => Object.fromEntries(Object.entries(await rows(D)).map(([name, list]) => [name, list.length]));
+  const before = await count();
+  assert.deepEqual([before.checks, before.items, before.changes, before.logs, before.questions], [7, 1, 1, 1, 5]);
+  // www 만 붙임: 같은 홈페이지다
+  const www = await post({ action: "address", id: D, site: "https://WWW.example-d.co.kr/Shop?x=1" });
+  assert.deepEqual([www.status, www.body.site.site, www.body.site.checkRun, await count()], [200, "www.example-d.co.kr", "오늘 06:23", before]);
+  assert.deepEqual([(await store.getProperty(D)).items_at, (await store.getProperty(D)).check_tried_at], ["2026-12-22T06:00:00+09:00", "2026-12-23T06:23:00+09:00"]);
+  // 다른 호스트: 점검 결과·목록만 지운다. 작업 기록·AI 기록·질문은 남는다.
+  const moved = await post({ action: "address", id: D, site: "example-new.co.kr/About" });
+  assert.deepEqual([moved.status, moved.body.message, moved.body.site.site, moved.body.site.checkRun, moved.body.site.checks, moved.body.site.queries],
+    [200, "주소를 고쳤습니다.", "example-new.co.kr", "", { bad: [], unknown: [], ok: [] }, []]);
+  assert.deepEqual(await count(), { ...before, checks: 0, items: 0 });
+  const saved = await store.getProperty(D);
+  assert.deepEqual([saved.site_host, saved.checked_at, saved.check_tried_at, saved.items_at, saved.connect_tried], ["example-new.co.kr", null, null, null, false]);
+  // 하위 주소로 바꾸는 것도 다른 호스트다
+  await store.upsertChecks(CHECK_KEYS.map((key) => ({ property_id: D, item_key: key, status: "ok", code: "", where_label: "", count: null, first_seen: SAMPLE_TODAY, last_seen: SAMPLE_TODAY })));
+  await post({ action: "address", id: D, site: "shop.example-new.co.kr" });
+  assert.equal((await count()).checks, 0);
+  // 지우다 실패하면 주소를 바꾸지 않는다(옛 판정이 새 주소에 붙지 않는다)
+  await store.upsertChecks(CHECK_KEYS.map((key) => ({ property_id: D, item_key: key, status: "ok", code: "", where_label: "", count: null, first_seen: SAMPLE_TODAY, last_seen: SAMPLE_TODAY })));
+  const failing = new Proxy(store, { get: (target, name) => (name === "clearChecks" ? async () => { throw new StoreError("57014"); } : target[name]) });
+  const failed = await post({ action: "address", id: D, site: "example-other.co.kr" }, { store: failing });
+  assert.deepEqual([failed.status, failed.body, (await store.getProperty(D)).site_host, (await count()).checks], [500, { ok: false, message: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." }, "shop.example-new.co.kr", 7]);
+  // 다시 누르면 끝까지 간다
+  const retried = await post({ action: "address", id: D, site: "example-other.co.kr" });
+  assert.deepEqual([retried.status, retried.body.site.site, (await count()).checks], [200, "example-other.co.kr", 0]);
+  // 연결을 확인하는 사이 지워진 곳은 500 이 아니라 '찾을 수 없음'
+  const vanishing = new Proxy(store, { get: (target, name) => (name === "updateProperty" ? async () => null : target[name]) });
+  const vanished = await post({ action: "connect", id: D }, { store: vanishing, searchConsole: fakeGoogle({ sites: [domainEntry("example-other.co.kr")] }) });
+  assert.deepEqual([vanished.status, vanished.body], [404, { ok: false, message: "홈페이지를 찾을 수 없습니다." }]);
+});
+
+test("logs-save · questions-save: 새 기록을 먼저 저장하고 지우기는 나중에 한다. 어느 쪽이 실패해도 오류로 답하고 다시 누르면 같은 결과가 된다", async () => {
+  const { post, store, rows } = harness();
+  const order = [];
+  const watch = (broken = null) => new Proxy(store, { get: (target, name) => (typeof target[name] !== "function" ? target[name] : async (...args) => {
+    if (["upsertLogs", "deleteLogs", "saveQuestions"].includes(name)) order.push(name);
+    if (name === broken) throw new StoreError("57014");
+    return target[name](...args);
+  }) });
+  const q = "맞춤 원목 식탁 잘하는 곳";
+  const today = async () => (await rows(A)).logs.filter((log) => log.asked_on === SAMPLE_TODAY).map((log) => `${log.ai}:${log.question}:${log.named}`).sort();
+  await post({ action: "logs-save", id: A, date: SAMPLE_TODAY, entries: [{ ai: "제미나이", q, name: 1 }] });
+  const start = await today();
+  const body = { action: "logs-save", id: A, date: SAMPLE_TODAY, entries: [{ ai: "챗GPT", q, name: 1 }], removed: [{ ai: "제미나이", q }] };
+  // 지우기가 실패: 새 기록은 이미 저장돼 있고(잃은 것이 없다), 응답은 오류다
+  const half = await post(body, { store: watch("deleteLogs") });
+  assert.deepEqual([half.status, half.body, order.splice(0)], [500, { ok: false, message: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." }, ["upsertLogs", "deleteLogs"]]);
+  assert.deepEqual(await today(), [...start, `chatgpt:${q}:true`].sort());
+  // 다시 누르면 같은 결과로 끝난다
+  const done = await post(body, { store: watch() });
+  assert.deepEqual([done.status, done.body.saved, done.body.removed, order.splice(0)], [200, 1, 1, ["upsertLogs", "deleteLogs"]]);
+  const end = await today();
+  assert.deepEqual(end, [...start.filter((line) => !line.startsWith("gemini:")), `chatgpt:${q}:true`].sort());
+  assert.deepEqual([(await post(body, { store: watch() })).status, await today()], [200, end], "한 번 더 눌러도 그대로");
+  order.splice(0);
+  // 저장이 실패하면 지우지 않는다
+  const none = await post({ ...body, entries: [{ ai: "퍼플렉시티", q, name: 0 }], removed: [{ ai: "챗GPT", q }] }, { store: watch("upsertLogs") });
+  assert.deepEqual([none.status, order.splice(0), await today()], [500, ["upsertLogs"], end]);
+  // 질문 저장이 실패하면 오류로 답한다(저장소는 새 자리를 먼저 쓰고 남는 뒷자리를 나중에 지운다 — store 시험)
+  const asked = await post({ action: "questions-save", id: A, questions: ["새 질문 하나"] }, { store: watch("saveQuestions") });
+  assert.deepEqual([asked.status, asked.body, (await rows(A)).questions.length], [500, { ok: false, message: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." }, 5]);
 });

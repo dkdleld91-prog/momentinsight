@@ -14,6 +14,15 @@
  *      (/sitemap_index.xml, /sitemap-index.xml)를 한 번씩만 더 묻는다. 색인 파일이면 한 단계만.
  *   4) 첫 화면의 링크와 사이트맵에서 고른 쪽 — 첫 화면까지 합쳐 maxPages 쪽.
  *
+ * 어느 쪽을 보고 판정하나
+ * - 접속·큰 제목·검색용 정보: 첫 화면만. 첫 화면을 읽었으면 판정한다.
+ * - 검색 허용: robots.txt 의 구글봇 규칙을 첫 화면 주소에 맞춰 본 것 + 첫 화면의 차단 표시.
+ * - 제목·자주 묻는 질문: 읽은 쪽 모두. 읽으려던 쪽(첫 화면 빼고 maxPages - 1 쪽까지) 가운데 하나라도
+ *   읽지 못했으면(시간 초과·오류·시간 예산·요청 수 상한) 읽은 쪽에 문제가 없어도 '정상'이라고 하지 않는다.
+ *   읽은 쪽에서 문제가 나왔으면 그대로 '고칠 것'이다. 없는 쪽(404·410)·로그인 쪽(401)·그림이나 파일·
+ *   다른 홈페이지로 넘어가는 쪽·robots.txt 가 막은 쪽은 볼 화면이 없는 것이라 '읽지 못함'으로 세지 않는다.
+ * - 사이트맵: robots.txt 와 사이트맵 자리들.
+ *
  * 한계 (이 점검이 보지 못하는 것)
  * - 휴대폰 화면 깨짐·글자 크기·속도: 실제 브라우저가 있어야 해서 보지 않는다.
  * - 자바스크립트로만 그리는 사이트: 서버가 준 HTML 만 읽는다. 본문 글이 거의 없으면
@@ -33,7 +42,8 @@
  *   그 밖의 이름으로 만들어 서치콘솔에만 낸 사이트맵은 찾지 못한다.
  * - 자주 묻는 질문: 검색용 글의 질문이 화면에 하나도 없을 때만 '다름'이라고 한다. 질문 목록을
  *   나중에 불러오는 화면이면 실제로는 맞는데도 '다름'으로 보일 수 있다.
- * - 읽는 쪽 수가 적다(기본 10). '같은 제목'은 읽은 쪽 안에서만 센다.
+ * - 읽는 쪽 수가 적다(기본 10). '같은 제목'은 읽은 쪽 안에서만 센다. 메뉴나 사이트맵이 바뀌어
+ *   어제 읽은 쪽이 오늘 읽을 쪽에서 빠지면, 그 쪽에 있던 문제는 오늘 보이지 않는다.
  * - 한 쪽 1MB, 한 번 8초를 넘으면 읽지 않는다.
  *
  * 바깥 요청 규칙은 전부 safe-fetch.mjs 가 지킨다(https·등록 도메인·사설 주소 차단 등).
@@ -694,13 +704,6 @@ export function robotsAllows(rules, pathWithQuery) {
   return bestLength < 0 ? true : allowed;
 }
 
-// 'all' = 전체를 막고 여는 규칙이 하나도 없다. 'partial' = 전체를 막았지만 일부를 연다.
-function blockLevel(rules) {
-  const blocksAll = rules.some((rule) => !rule.allow && ["/", "/*", "*"].includes(rule.path.replace(/\*+/g, "*")));
-  if (!blocksAll) return "none";
-  return rules.some((rule) => rule.allow && rule.path) ? "partial" : "all";
-}
-
 /* ───────────── 판정에 쓰는 작은 것들 ───────────── */
 
 const finding = (key, status, code, where = "", count = null, reason = null) => ({ key, status, code, where, count, reason });
@@ -794,6 +797,9 @@ function oddScreen(doc) {
   return "";
 }
 
+// 읽지 못했지만 '볼 화면이 없다'는 것이 분명한 실패. 이런 쪽은 '읽지 못한 쪽'으로 세지 않는다.
+const NO_SCREEN = new Set(["http_404", "http_410", "http_401", "redirect_out", "disallowed"]);
+
 const SKIP_EXTENSION =
   /\.(jpe?g|png|gif|webp|svg|ico|bmp|avif|pdf|zip|rar|7z|gz|tgz|hwpx?|docx?|xlsx?|pptx?|csv|mp4|mov|avi|wmv|mp3|wav|css|js|mjs|json|xml|txt|rss|atom|woff2?|ttf|otf|eot|apk|exe|dmg)$/i;
 // 로그인 뒤 화면·회원 화면·약관. 검색에 내보낼 쪽이 아니라서 고르지 않는다.
@@ -852,7 +858,7 @@ function readSitemap(text) {
 
 /* ───────────── 판정 ───────────── */
 
-function titleVerdict(pages, home) {
+function titleVerdict(pages, home, unread) {
   const key = "제목";
   // 첫 화면을 제대로 읽지 못했으면 다른 쪽만 보고 '정상'이라고 하지 않는다.
   if (home.thin) return unknown(key, "script");
@@ -882,6 +888,12 @@ function titleVerdict(pages, home) {
     if (distinct.length >= 3 && (!most || distinct.length > most.length)) most = distinct;
   }
   if (most) return bad(key, "title_duplicate", whereOf(most), most.length);
+  // 읽으려던 쪽을 다 읽지 못했다. 읽은 쪽이 멀쩡해도 '정상'이라고 하지 않는다.
+  if (unread) return unknown(key, unread);
+  // 본문이 거의 없는 쪽에 제목이 없다: 나중에 넣는 것일 수 있어 없다고도 있다고도 하지 않는다.
+  if (pages.some((page) => page.doc && page.doc.isDocument && page.thin && !page.noindex && !page.doc.title)) {
+    return unknown(key, "script");
+  }
   return good(key);
 }
 
@@ -919,7 +931,7 @@ function orgVerdict(home) {
   return bad(key, "org_missing", HOME_NAME);
 }
 
-function faqVerdict(pages, home) {
+function faqVerdict(pages, home, unread) {
   const key = "자주 묻는 질문";
   let doubt = "";
   let differs = null; // 질문이 화면에 하나도 없는 쪽
@@ -953,6 +965,8 @@ function faqVerdict(pages, home) {
   if (differs) return bad(key, "faq_mismatch", differs.name);
   if (doubt) return unknown(key, doubt);
   if (home.thin) return unknown(key, "script");
+  // 읽지 못한 쪽에 검색용 글이 있을 수 있다. 읽은 쪽에 없다고 '문제없음'이라 하지 않는다.
+  if (unread) return unknown(key, unread);
   return good(key);
 }
 
@@ -1084,14 +1098,23 @@ async function runCheck(options) {
   const google = robots ? rulesFor(robots, "googlebot") : { rules: [], delay: 0 };
   const allowedForUs = (url) => robotsAllows(ours.rules, `${url.pathname}${url.search}`);
   allowHop = allowedForUs;
-  const googleBlock = blockLevel(google.rules);
+  // 구글봇 묶음(없으면 `*` 묶음)의 규칙을 주소에 실제로 맞춰 본다(가장 긴 규칙, 같으면 허용, `*`·`$`).
+  const googleAllows = (path) => robotsAllows(google.rules, path);
+  const robotsHost = (() => {
+    try {
+      return new URL(robotsGot.url).hostname;
+    } catch {
+      return host;
+    }
+  })();
   if (ours.delay * 1000 > interval) {
     // 홈페이지가 더 천천히 오라고 적어 두었다. 그만큼 쉬고, 쉬는 시간 합이 늘지 않게 읽는 수를 줄인다.
     const slower = Math.min(ours.delay * 1000, MAX_CRAWL_DELAY_MS);
     getCap = Math.max(3, Math.min(requestCap, Math.floor(((maxPages + 1) * intervalMs) / slower) + 1));
     interval = slower;
   }
-  if (googleBlock === "all") verdicts.set("검색 허용", bad("검색 허용", "noindex", "robots.txt"));
+  // 첫 화면 주소("/")가 구글봇에게 막혀 있다. 첫 화면을 읽지 못하고 끝나도 이 판정은 남는다.
+  if (!googleAllows("/")) verdicts.set("검색 허용", bad("검색 허용", "noindex", "robots.txt"));
 
   /* 2) 첫 화면 */
   const homeUrl = new URL(`${origin}/`);
@@ -1134,13 +1157,24 @@ async function runCheck(options) {
   pages.push(home);
 
   /* 검색 허용 */
-  if (!verdicts.has("검색 허용")) {
-    if (headerNoindex(homeGot.robotsTag) || home.noindex) {
-      verdicts.set("검색 허용", bad("검색 허용", "noindex", HOME_NAME));
-    } else if (googleBlock === "partial" && !robotsAllows(google.rules, "/")) {
-      verdicts.set("검색 허용", unknown("검색 허용", "manual"));
+  {
+    const key = "검색 허용";
+    const finalPath = `${homeFinal.pathname}${homeFinal.search}`;
+    if (homeFinal.hostname !== robotsHost) {
+      // 첫 화면이 다른 호스트(예: www)로 넘어갔는데 우리는 그쪽 robots.txt 를 읽지 않았다.
+      if (headerNoindex(homeGot.robotsTag) || home.noindex) verdicts.set(key, bad(key, "noindex", HOME_NAME));
+      else verdicts.set(key, unknown(key, "manual"));
+    } else if (!googleAllows(finalPath)) {
+      verdicts.set(key, bad(key, "noindex", "robots.txt")); // 구글봇이 도착하는 첫 화면 주소가 막혀 있다
+    } else if (headerNoindex(homeGot.robotsTag) || home.noindex) {
+      verdicts.set(key, bad(key, "noindex", HOME_NAME));
+    } else if (!googleAllows("/")) {
+      verdicts.set(key, unknown(key, "manual")); // "/" 는 막혔는데 넘어간 주소는 열려 있다: 사람이 본다
+    } else if (robotsRefused) {
+      // robots.txt 를 거절당했다(401·403 등). 구글봇에게 무엇을 주는지 모른다.
+      verdicts.set(key, unknown(key, unknownReasonOf(robotsGot.reason)));
     } else {
-      verdicts.set("검색 허용", good("검색 허용"));
+      verdicts.set(key, good(key));
     }
   }
 
@@ -1239,16 +1273,21 @@ async function runCheck(options) {
   for (const url of sitemapUrls) consider(url, "", false);
 
   /* 5) 쪽 읽기 */
+  const queue = tiers.flat();
+  const planned = Math.min(Math.max(0, maxPages - 1), queue.length); // 읽으려던 쪽 수(첫 화면 빼고)
+  let unread = ""; // 읽으려던 쪽 가운데 읽지 못한 것이 있으면 그 까닭(첫 번째 것)
   let fetchedPages = 1;
   let failuresInRow = 0;
-  for (const candidate of tiers.flat()) {
+  for (const candidate of queue) {
     if (fetchedPages >= maxPages || !canRequest()) break;
     const got = await politeGet(candidate.url.href);
     if (got.reason === "budget") break;
     fetchedPages += 1;
     const screen = got.text && got.contentType === "text/html" ? safeReadHtml(got.text) : null;
     const doc = got.ok ? screen : null;
-    const failed = (reason) => {
+    // sure = 볼 화면이 없다는 것이 분명하다(없는 쪽·로그인 쪽·그림이나 파일·밖으로 넘어감·robots 가 막음).
+    const failed = (reason, sure = false) => {
+      if (!sure) unread ||= reason;
       pages.push({ url: candidate.url.href, name: nameOfPage(candidate.url, candidate.anchorText, null, ""), ok: false, reason, doc: null });
     };
     if (got.reason === "http_403" || got.reason === "http_429" || looksBlocked(got, screen)) {
@@ -1256,14 +1295,15 @@ async function runCheck(options) {
       break; // 막기 시작했다. 더 두드리지 않는다.
     }
     if (!got.ok) {
-      failed(unknownReasonOf(got.reason));
+      failed(unknownReasonOf(got.reason), NO_SCREEN.has(got.reason) || (got.reason === "not_html" && !got.maybePage));
       failuresInRow += ["timeout", "http_5xx", "network", "dns", "tls"].includes(got.reason) ? 1 : 0;
       if (failuresInRow >= 2) break; // 홈페이지가 힘들어한다. 그만 읽는다.
       continue;
     }
     failuresInRow = 0;
     if (!doc) {
-      failed("unreadable");
+      // 글(text/plain)·xml 로 답했으면 화면이 아니다. html 인데 읽다 실패했으면 읽지 못한 것이다.
+      failed("unreadable", got.contentType !== "text/html");
       continue;
     }
     const odd = oddScreen(doc);
@@ -1281,11 +1321,13 @@ async function runCheck(options) {
     }
     pages.push(makePage(finalUrl, doc, candidate.anchorText, homeDoc.title));
   }
+  // 시간 예산·요청 수 상한·중간에 멈춤으로 열어 보지도 못한 쪽이 남았다.
+  if (fetchedPages - 1 < planned) unread ||= "skipped";
 
   /* 6) 판정 */
-  verdicts.set("제목", titleVerdict(pages, home));
+  verdicts.set("제목", titleVerdict(pages, home, unread));
   verdicts.set("큰 제목", h1Verdict(home));
   verdicts.set("검색용 정보", orgVerdict(home));
-  verdicts.set("자주 묻는 질문", faqVerdict(pages, home));
+  verdicts.set("자주 묻는 질문", faqVerdict(pages, home, unread));
   return finish("unreadable");
 }

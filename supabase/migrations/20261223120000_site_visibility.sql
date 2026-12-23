@@ -32,6 +32,8 @@ create table if not exists public.site_visibility_properties (
   check_tried_at timestamptz,
   ai_seen boolean not null default false,
   ai_collected_at timestamptz,
+  -- AI 숫자를 빠짐없이 받은 마지막 날. 전체 숫자(final_through)보다 뒤처지면 AI 는 '아직 받지 못함'으로 보인다.
+  ai_final_through date,
   connect_tried boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),

@@ -40,6 +40,21 @@ export class StoreError extends Error {
 const SETUP_MISSING_CODES = new Set(["42P01", "PGRST205"]);
 export const isSetupMissing = (error) => error instanceof StoreError && SETUP_MISSING_CODES.has(error.code);
 
+const DELETE_CHUNK = 100;
+const RAISABLE = new Set(["final_through", "ai_final_through"]);
+const DAY = /^\d{4}-\d{2}-\d{2}$/u;
+
+// 조건 글에 끼워 넣는 값이라 모양을 먼저 본다(부르는 쪽 실수).
+function checkRaise(column, day) {
+  if (!RAISABLE.has(column) || typeof day !== "string" || !DAY.test(day)) throw new TypeError("raiseDay: 칸 이름이나 날짜가 맞지 않습니다.");
+}
+
+// 저장된 날 가운데 이번 답에 없는 날
+function staleDays(stored, rows) {
+  const keep = new Set(rows.map((row) => row.day));
+  return stored.map((row) => row.day).filter((day) => !keep.has(day));
+}
+
 const emptyRows = () => ({ daily: [], items: [], checks: [], changes: [], questions: [], logs: [] });
 
 function groupRows(propertyIds, lists) {
@@ -109,9 +124,24 @@ export function createSupabaseStore(supabaseAdmin) {
       return groupRows(propertyIds, { daily, items, checks, changes, questions, logs });
     },
 
-    // 같은 날·같은 범위는 덮어쓴다(줄이 늘지 않는다).
-    async upsertDaily(rows) {
+    // 다시 읽은 확정 구간 [start, end] 를 바꿔 끼운다: 새 줄을 덮어쓴 뒤, 이번 답에 없는 날의 옛 줄을 지운다
+    // (그날은 줄이 없다 = 노출 0). 같은 날은 덮어쓰므로 줄이 늘지 않는다. 구간 밖의 줄은 건드리지 않는다.
+    async replaceDailyRange(propertyId, scope, start, end, rows) {
       if (rows.length) await run(from(TABLES.daily).upsert(rows, { onConflict: CONFLICT.daily }));
+      const own = () => from(TABLES.daily);
+      const stored = await readAll(() => own().select("day").eq("property_id", propertyId).eq("scope", scope).gte("day", start).lte("day", end).order("day"));
+      const stale = staleDays(stored, rows);
+      for (let index = 0; index < stale.length; index += DELETE_CHUNK) {
+        // eslint-disable-next-line no-await-in-loop
+        await run(own().delete().eq("property_id", propertyId).eq("scope", scope).in("day", stale.slice(index, index + DELETE_CHUNK)));
+      }
+      return stale.length;
+    },
+    // 확정일은 DB 에서도 뒤로 가지 않는다: 값이 없거나 더 이른 날일 때만 올린다(늦게 끝난 옛 실행이 덮지 못한다). 올렸으면 true.
+    async raiseDay(id, column, day) {
+      checkRaise(column, day);
+      const rows = await run(from(TABLES.properties).update({ [column]: day }).eq("id", id).or(`${column}.is.null,${column}.lt.${day}`).select("id"));
+      return (rows ?? []).length > 0;
     },
     // 한 종류를 통째로 바꾼다: 먼저 덮어쓰고 남는 꼬리를 지운다(중간에 실패해도 목록이 비지 않는다).
     async replaceItems(propertyId, kind, rows) {
@@ -126,6 +156,13 @@ export function createSupabaseStore(supabaseAdmin) {
     async setCheckExcluded(propertyId, key, patch) {
       const rows = await run(from(TABLES.checks).update(patch).eq("property_id", propertyId).eq("item_key", key).select("id"));
       return (rows ?? []).length > 0;
+    },
+    // 주소가 바뀐 홈페이지: 옛 주소의 점검 결과와 받아 둔 목록을 지운다(작업·기록·질문은 남긴다).
+    async clearChecks(propertyId) {
+      await run(from(TABLES.checks).delete().eq("property_id", propertyId));
+    },
+    async clearItems(propertyId) {
+      await run(from(TABLES.items).delete().eq("property_id", propertyId));
     },
 
     async getWork(propertyId, workId) {
@@ -207,7 +244,8 @@ export function createMemoryStore(seed = {}) {
       const created = {
         id: randomUUID(), client_id: null, label: "", google_site: null, google_kind: null, state: "perm", error_code: null,
         error_since: null, is_public: false, paused: false, consent_by: null, consent_at: null, data_from: null, final_through: null,
-        collected_at: null, collect_tried_at: null, items_at: null, checked_at: null, ai_seen: false, ai_collected_at: null, connect_tried: false,
+        collected_at: null, collect_tried_at: null, items_at: null, checked_at: null, check_tried_at: null, ai_seen: false, ai_collected_at: null,
+        ai_final_through: null, connect_tried: false,
         created_at: now(), updated_at: now(), ...copy(row),
       };
       db.properties.push(created);
@@ -240,8 +278,18 @@ export function createMemoryStore(seed = {}) {
       }));
     },
 
-    async upsertDaily(rows) {
+    async replaceDailyRange(propertyId, scope, start, end, rows) {
       upsert("daily", rows, ["property_id", "day", "scope"]);
+      const inRange = (row) => row.property_id === propertyId && row.scope === scope && row.day >= start && row.day <= end;
+      const stale = new Set(staleDays(db.daily.filter(inRange), rows));
+      return remove("daily", (row) => !(inRange(row) && stale.has(row.day))).length;
+    },
+    async raiseDay(id, column, day) {
+      checkRaise(column, day);
+      const found = db.properties.find((row) => row.id === id);
+      if (!found || (found[column] && found[column] >= day)) return false;
+      Object.assign(found, { [column]: day, updated_at: now() });
+      return true;
     },
     async replaceItems(propertyId, kind, rows) {
       const ranked = rows.map((row, index) => ({ ...row, property_id: propertyId, kind, rank: index + 1 }));
@@ -257,6 +305,12 @@ export function createMemoryStore(seed = {}) {
       const found = db.checks.find((row) => row.property_id === propertyId && row.item_key === key);
       if (found) Object.assign(found, copy(patch));
       return Boolean(found);
+    },
+    async clearChecks(propertyId) {
+      remove("checks", (row) => row.property_id !== propertyId);
+    },
+    async clearItems(propertyId) {
+      remove("items", (row) => row.property_id !== propertyId);
     },
 
     async getWork(propertyId, workId) {

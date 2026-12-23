@@ -84,8 +84,10 @@ export function sampleSeed() {
       collect_tried_at: fact.collected,
       items_at: fact.collected,
       checked_at: fact.checked,
+      check_tried_at: fact.checked,
       ai_seen: [...site.prev, ...site.cur].some((row) => row.ai > 0),
       ai_collected_at: fact.collected, // 연결된 곳은 AI 조회도 받은 적이 있다(c 는 받았지만 줄이 없는 곳)
+      ai_final_through: fact.final, // AI 도 확정 마지막 날까지 받았다
       connect_tried: Boolean(fact.kind),
       created_at: stamp(index),
       updated_at: stamp(index),

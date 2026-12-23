@@ -1,7 +1,7 @@
 name: Site Visibility Collect
 
 # '검색·AI 노출'(대표 승인 2026-12-23): 연결된 홈페이지의 구글 검색 숫자를 하루 한 번 받고 홈페이지를 점검한다.
-# 계정 정리 크론과 같은 방식·같은 비밀키로 운영 서버의 한 경로를 부른다. 서버는 한 번에 약 4분까지만 일하고,
+# 계정 정리 크론과 같은 방식·같은 비밀키로 운영 서버의 한 경로를 부른다. 서버는 한 번에 약 4분 반까지만 일하고,
 # 남은 곳이 있으면 remaining 으로 알려 준다 — 그때는 여기서 이어서 다시 부른다(최대 6번).
 on:
   schedule:
@@ -35,7 +35,7 @@ jobs:
           node --input-type=module <<'NODE'
           const endpoint = "https://insight.momentlabs.co.kr/api/site-visibility-cron";
           const secret = process.env.MI_RANK_CRON_SECRET;
-          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, checks: 0, checkFailed: 0, remaining: 0 };
+          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, aiFailed: 0, itemsFailed: 0, unsure: 0, checks: 0, checkFailed: 0, remaining: 0 };
           let configured = true;
           for (let round = 1; round <= 6; round += 1) {
             const response = await fetch(endpoint, {
@@ -58,7 +58,7 @@ jobs:
             }
             totals.rounds = round;
             totals.sites = Math.max(totals.sites, Number(payload.sites) || 0);
-            for (const key of ["collected", "noNew", "failed", "checks", "checkFailed"]) totals[key] += Number(payload[key]) || 0;
+            for (const key of ["collected", "noNew", "failed", "aiFailed", "itemsFailed", "unsure", "checks", "checkFailed"]) totals[key] += Number(payload[key]) || 0;
             totals.remaining = Number(payload.remaining) || 0;
             configured = payload.configured !== false;
             if (!totals.remaining) break;
@@ -73,4 +73,10 @@ jobs:
             console.error("some homepages were not collected; they are retried on the next run");
             process.exit(1);
           }
+          if (totals.aiFailed > 0 || totals.checkFailed > 0) {
+            console.error("collected, but AI numbers or a homepage check did not finish; they are retried on the next run");
+            process.exit(1);
+          }
+          // 목록(많이 나온 검색어·쪽)만 빠졌거나 구글 답이 엇갈려 하루 미룬 것은 다음 날 스스로 풀린다 — 알리기만 한다.
+          if (totals.itemsFailed > 0 || totals.unsure > 0) console.log("::warning::lists or the final day were postponed to the next run");
           NODE

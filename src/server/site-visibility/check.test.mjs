@@ -457,9 +457,10 @@ test("본래 화면이 아닐 수 있는 작은 안내 화면(차단·점검·�
   const normal = await run(goodSite({ "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav>${menu}</nav><p>새 물건을 준비 중입니다.</p>` }) }), { maxPages: 1 });
   assert.equal(normal.by["접속"].status, "ok");
   assert.equal(normal.by["큰 제목"].status, "ok");
-  // 안쪽 쪽이 그런 화면이면 그 쪽만 버린다(제목이 없다고 하지 않는다)
+  // 안쪽 쪽이 그런 화면이면 제목이 없다고 하지 않는다. 그 쪽을 읽지 못한 것이라 정상이라고도 하지 않는다
   const inner = await run(goodSite({ "/about": notice("이 페이지는 준비 중입니다.").replace("<title>안내</title>", "") }));
-  assert.equal(inner.by["제목"].status, "ok");
+  assert.equal(inner.by["제목"].status, "unknown");
+  assert.equal(inner.by["제목"].reason, "server");
   assert.deepEqual(inner.pages[1], { url: `${ORIGIN}/about`, name: "회사 소개", ok: false, reason: "server" });
 });
 
@@ -515,9 +516,11 @@ test("1MB 가 넘는 응답은 읽다가 끊고 확인 못 함으로 둔다", as
   assert.equal(cancelled, true);
   assert.equal(describeFinding(result.by["접속"]).fix, "페이지가 너무 큼 · 직접 열어 확인");
 
-  // 안쪽 쪽 하나가 너무 크면 그 쪽만 버린다
+  // 안쪽 쪽 하나가 너무 크면 그 쪽은 읽지 못한 것이다(첫 화면만 보는 항목은 그대로 판정한다)
   const inner = await run(goodSite({ "/about": big }));
-  assert.equal(inner.by["제목"].status, "ok");
+  assert.equal(inner.by["제목"].status, "unknown");
+  assert.equal(inner.by["제목"].reason, "large");
+  assert.equal(inner.by["큰 제목"].status, "ok");
   assert.deepEqual(inner.pages[1], { url: `${ORIGIN}/about`, name: "회사 소개", ok: false, reason: "large" });
 });
 
@@ -595,12 +598,98 @@ test("검색 허용: 일부만 막은 robots.txt 는 고칠 것이 아니다", a
     const result = await run(goodSite({ "/robots.txt": robotsTxt(body) }));
     assert.equal(result.by["검색 허용"].status, "ok", body);
   }
-  // 전체를 막고 일부만 연 경우: 첫 화면이 열려 있으면 정상, 닫혀 있으면 단정하지 않는다
+  // 전체를 막고 일부만 연 경우: 첫 화면이 열려 있으면 정상, 첫 화면이 닫혀 있으면 고칠 것
   const homeOpen = await run(goodSite({ "/robots.txt": robotsTxt("User-agent: Googlebot\nDisallow: /\nAllow: /$\nAllow: /about\n\nUser-agent: *\nAllow: /\n") }));
   assert.equal(homeOpen.by["검색 허용"].status, "ok");
   const homeShut = await run(goodSite({ "/robots.txt": robotsTxt("User-agent: Googlebot\nDisallow: /\nAllow: /about\n\nUser-agent: *\nAllow: /\n") }));
-  assert.equal(homeShut.by["검색 허용"].status, "unknown");
-  assert.equal(homeShut.by["검색 허용"].reason, "manual");
+  assert.equal(homeShut.by["검색 허용"].code, "noindex");
+  assert.equal(homeShut.by["검색 허용"].where, "robots.txt");
+});
+
+const googleRobots = (rules, others = "Allow: /") => robotsTxt(`User-agent: Googlebot\n${rules}\n\nUser-agent: *\n${others}\n`);
+const indexOf = async (robotsBody, overrides = {}) => (await run(goodSite({ "/robots.txt": robotsBody, ...overrides }))).by["검색 허용"];
+const ROBOTS_BAD = { key: "검색 허용", status: "bad", code: "noindex", where: "robots.txt", count: null, reason: null };
+
+test("검색 허용: 구글봇 규칙을 첫 화면 주소에 실제로 맞춰 본다 (전체 차단이 아니어도 첫 화면이 막혔으면 고칠 것)", async () => {
+  // 첫 화면만 막음
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /$")), ROBOTS_BAD);
+  // 전체를 막고 첫 화면만 열어 둠: 가장 긴 규칙(/$)이 이긴다
+  assert.equal((await indexOf(googleRobots("Disallow: /\nAllow: /$"))).status, "ok");
+  // 길이가 같으면 허용이 이긴다
+  assert.equal((await indexOf(googleRobots("Disallow: /\nAllow: /"))).status, "ok");
+  assert.equal((await indexOf(googleRobots("Allow: /\nDisallow: /"))).status, "ok");
+  // 첫 화면과 상관없는 규칙
+  for (const rules of ["Disallow: /*.php$", "Disallow: /*?*", "Disallow: /admin/\nDisallow: /*.pdf$", "Disallow: /index.php", "Disallow: /m$"]) {
+    assert.equal((await indexOf(googleRobots(rules))).status, "ok", rules);
+  }
+  // 빈 Disallow 는 아무것도 막지 않는다
+  assert.equal((await indexOf(googleRobots("Disallow:"))).status, "ok");
+  assert.equal((await indexOf(robotsTxt("User-agent: *\nDisallow:\n"))).status, "ok");
+  // `*` 로 시작하는 규칙·겹친 `*`
+  assert.deepEqual(await indexOf(googleRobots("Disallow: *")), ROBOTS_BAD);
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /**")), ROBOTS_BAD);
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /*$")), ROBOTS_BAD);
+});
+
+test("검색 허용: 구글봇 묶음이 있으면 그것만, 없으면 `*` 묶음으로 본다", async () => {
+  // `*` 는 열고 구글봇에게만 첫 화면을 막음
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /$", "Allow: /")), ROBOTS_BAD);
+  // `*` 는 막고(우리도 못 읽는다) 구글봇에게는 열어 둠 → 고칠 것이 아니다. 우리가 못 읽어 확인 못 함
+  const reversed = await run(goodSite({ "/robots.txt": googleRobots("Allow: /", "Disallow: /$") }));
+  assert.deepEqual(reversed.paths, ["/robots.txt"]);
+  assert.equal(reversed.by["검색 허용"].status, "unknown");
+  assert.equal(reversed.by["검색 허용"].reason, "robots");
+  // 구글봇 묶음이 없으면 `*` 묶음: 첫 화면만 막아도 고칠 것(우리도 첫 화면을 읽지 않는다)
+  const star = await run(goodSite({ "/robots.txt": robotsTxt("User-agent: *\nDisallow: /$\n") }));
+  assert.deepEqual(star.paths, ["/robots.txt"]);
+  assert.deepEqual(star.by["검색 허용"], ROBOTS_BAD);
+  assert.equal(star.by["접속"].reason, "robots");
+  // 구글봇 묶음이 여럿이면 합쳐서 본다. 다른 구글 로봇(그림용)의 규칙은 보지 않는다
+  assert.deepEqual(await indexOf(robotsTxt("User-agent: Googlebot\nAllow: /shop\n\nUser-agent: Googlebot\nDisallow: /$\n\nUser-agent: *\nAllow: /\n")), ROBOTS_BAD);
+  assert.equal((await indexOf(robotsTxt("User-agent: Googlebot-Image\nDisallow: /$\n\nUser-agent: *\nAllow: /\n"))).status, "ok");
+  // 구글봇 묶음에 규칙이 하나도 없으면 `*` 묶음을 보지 않는다(모두 허용)
+  const emptyGroup = await run(goodSite({ "/robots.txt": robotsTxt("User-agent: Googlebot\nCrawl-delay: 1\n\nUser-agent: MomentInsightSiteCheck\nAllow: /\n\nUser-agent: *\nDisallow: /\n") }));
+  assert.equal(emptyGroup.by["검색 허용"].status, "ok");
+});
+
+test("검색 허용: 첫 화면이 다른 주소로 넘어가면 도착한 주소로 본다", async () => {
+  const moved = { "/": { status: 302, type: "", headers: { location: "/main" } }, "/main": page({ head: ORG }) };
+  // 도착한 주소가 막혀 있다
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /main"), moved), ROBOTS_BAD);
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /*ain$"), moved), ROBOTS_BAD);
+  // 둘 다 열려 있다
+  assert.equal((await indexOf(googleRobots("Disallow: /admin"), moved)).status, "ok");
+  // "/" 는 막혔는데 도착한 주소는 열려 있다: 사람이 본다
+  const half = await indexOf(googleRobots("Disallow: /$"), moved);
+  assert.equal(half.status, "unknown");
+  assert.equal(half.reason, "manual");
+  // "/" 가 막혔고 첫 화면을 읽지 못했으면 robots.txt 만으로 고칠 것
+  assert.deepEqual(await indexOf(googleRobots("Disallow: /$"), { "/": { status: 500, body: "" } }), ROBOTS_BAD);
+  // 다른 호스트(www)로 넘어갔는데 그쪽 robots.txt 는 읽지 않았다: 정상이라고 하지 않는다
+  const www = { "/": page({ head: ORG }), "/sitemap.xml": null };
+  const apex = { "/robots.txt": robotsTxt(), "/": { status: 301, type: "", headers: { location: `https://www.${HOST}/` } } };
+  const other = await run({ [HOST]: apex, [`www.${HOST}`]: www });
+  assert.equal(other.by["접속"].status, "ok");
+  assert.equal(other.by["검색 허용"].status, "unknown");
+  assert.equal(other.by["검색 허용"].reason, "manual");
+  const otherNoindex = await run({ [HOST]: apex, [`www.${HOST}`]: { ...www, "/": page({ head: `${ORG}<meta name="robots" content="noindex">` }) } });
+  assert.deepEqual(otherNoindex.by["검색 허용"], { key: "검색 허용", status: "bad", code: "noindex", where: "첫 화면", count: null, reason: null });
+});
+
+test("검색 허용: robots.txt 를 읽지 못했으면 정상이라고 하지 않는다", async () => {
+  const refused = await indexOf({ status: 403, body: "" });
+  assert.deepEqual(refused, { key: "검색 허용", status: "unknown", code: "index_unknown", where: "", count: null, reason: "blocked" });
+  assert.equal((await indexOf({ status: 401, body: "" })).reason, "unreadable");
+  assert.equal((await indexOf({ status: 400, body: "" })).status, "unknown");
+  // 거절당했어도 첫 화면의 차단 표시는 확실하다
+  const marked = await indexOf({ status: 403, body: "" }, { "/": page({ head: `${ORG}<meta name="robots" content="noindex">` }) });
+  assert.equal(marked.code, "noindex");
+  assert.equal(marked.where, "첫 화면");
+  // robots.txt 가 없는 것(404·410)은 분명하다 → 첫 화면에 표시가 없으면 정상
+  assert.equal((await indexOf(null)).status, "ok");
+  assert.equal((await indexOf({ status: 410, body: "" })).status, "ok");
+  // 읽지 못한 날(5xx·시간 초과)은 전부 확인 못 함
+  assert.equal((await indexOf({ status: 500, body: "" })).reason, "server");
 });
 
 /* ───────────── 제목 ───────────── */
@@ -1209,7 +1298,12 @@ test("시간이 모자라 읽지 못한 항목은 '이번에는 읽지 않음'�
   assert.deepEqual(short.paths, ["/robots.txt", "/"]);
   assert.deepEqual(short.by["사이트맵"], { key: "사이트맵", status: "unknown", code: "sitemap_unknown", where: "", count: null, reason: "skipped" });
   assert.deepEqual(describeFinding(short.by["사이트맵"]), { k: "사이트맵", t: "사이트맵 확인 못 함", fix: "이번에는 읽지 않음 · 내일 다시 확인", p: "구글에 주는 페이지 목록" });
-  assert.deepEqual([short.by["접속"].status, short.by["검색 허용"].status, short.by["제목"].status, short.by["큰 제목"].status, short.by["검색용 정보"].status], ["ok", "ok", "ok", "ok", "ok"]);
+  assert.deepEqual([short.by["접속"].status, short.by["검색 허용"].status, short.by["큰 제목"].status, short.by["검색용 정보"].status], ["ok", "ok", "ok", "ok"]);
+  // 읽으려던 쪽(/about)을 열지 못했다: 여러 쪽을 보는 항목은 정상이라고 하지 않는다
+  for (const key of ["제목", "자주 묻는 질문"]) {
+    assert.equal(short.by[key].status, "unknown", key);
+    assert.equal(short.by[key].reason, "skipped", key);
+  }
   assert.equal(short.pages.length, 1);
   // robots.txt 만 읽을 시간: 전부 읽지 않음
   const tiny = await timed(3000);
@@ -1225,9 +1319,23 @@ test("시간이 모자라 읽지 못한 항목은 '이번에는 읽지 않음'�
     assert.ok(result.sleeps.reduce((sum, ms) => sum + ms, 0) < budgetMs);
     assert.equal(result.findings.length, 7);
   }
+  // 중간에 끊김: 읽으려던 쪽이 남았으므로 여러 쪽을 보는 항목은 확인 못 함
   const cut = await timed(42000, big);
   assert.equal(cut.calls.length, 9, "0~40초에 9번");
-  assert.equal(cut.by["제목"].status, "ok", "읽은 쪽만으로 판정한다");
+  assert.equal(cut.pages.length, 5, "첫 화면 + 4쪽만 읽었다(읽으려던 것은 9쪽)");
+  for (const key of ["제목", "자주 묻는 질문"]) {
+    assert.deepEqual(cut.by[key], { key, status: "unknown", code: cut.by[key].code, where: "", count: null, reason: "skipped" }, key);
+  }
+  assert.equal(describeFinding(cut.by["제목"]).fix, "이번에는 읽지 않음 · 내일 다시 확인");
+  assert.deepEqual([cut.by["접속"].status, cut.by["큰 제목"].status, cut.by["검색용 정보"].status], ["ok", "ok", "ok"], "첫 화면만 보는 항목은 그대로");
+  // 끊기기 전에 읽은 쪽에서 문제가 나왔으면 고칠 것 그대로
+  const cutBad = await timed(42000, { ...big, "/menu-1": page({ title: null, body: "<h1>메뉴 1</h1><p>메뉴 1 을 설명하는 글입니다.</p>" }) });
+  assert.equal(cutBad.by["제목"].code, "title_missing");
+  assert.equal(cutBad.by["제목"].where, "메뉴 1");
+  // 시간 예산이 있어도 읽으려던 쪽을 다 읽었으면 정상
+  const enough = await timed(42000, goodSite());
+  assert.equal(enough.pages.length, 2);
+  assert.deepEqual([enough.by["제목"].status, enough.by["자주 묻는 질문"].status], ["ok", "ok"]);
 });
 
 test("응답을 기다리다 시간이 다 되면 '늦음'이 아니라 '이번에는 읽지 않음'이다", async () => {
@@ -1245,6 +1353,143 @@ test("응답을 기다리다 시간이 다 되면 '늦음'이 아니라 '이번�
   // 시간 예산을 주지 않았으면 한 번의 제한에 걸린 것이므로 '늦음'
   const slow = await run(goodSite({ "/sitemap.xml": hang }), { intervalMs: 0, timeoutMs: 30 });
   assert.equal(slow.by["사이트맵"].reason, "slow");
+});
+
+/* ───────────── 읽지 못한 쪽이 있을 때 ───────────── */
+
+const MULTI_PAGE_KEYS = ["제목", "자주 묻는 질문"]; // 여러 쪽을 보고 판정하는 항목
+const HOME_ONLY_KEYS = ["접속", "검색 허용", "큰 제목", "검색용 정보", "사이트맵"]; // 첫 화면(과 robots.txt·사이트맵)만 보는 항목
+const threePages = (overrides = {}) =>
+  goodSite({
+    "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav><a href="/faq">자주 묻는 질문</a><a href="/about">회사 소개</a><a href="/guide">이용 안내</a></nav>` }),
+    "/faq": page({ title: "자주 묻는 질문 | 예시 상점", body: "<h1>자주 묻는 질문</h1><p>배송은 이틀 걸립니다.</p>" }),
+    "/guide": page({ title: "이용 안내 | 예시 상점", body: "<h1>이용 안내</h1><p>이용하는 방법을 적은 글입니다.</p>" }),
+    ...overrides,
+  });
+
+test("읽으려던 쪽을 다 읽었고 문제가 없으면 정상", async () => {
+  const result = await run(threePages());
+  assert.equal(result.pages.length, 4);
+  assert.ok(result.pages.every((item) => item.ok));
+  for (const key of CHECK_KEYS) assert.equal(result.by[key].status, "ok", key);
+});
+
+test("첫 화면은 정상인데 /faq 가 시간 초과면, 여러 쪽을 보는 항목은 확인 못 함 (정상이라고 하지 않는다)", async () => {
+  const result = await run(threePages({ "/faq": hang }), { timeoutMs: 30 });
+  assert.deepEqual(result.pages[1], { url: `${ORIGIN}/faq`, name: "자주 묻는 질문", ok: false, reason: "slow" });
+  for (const key of MULTI_PAGE_KEYS) {
+    assert.deepEqual(result.by[key], { key, status: "unknown", code: result.by[key].code, where: "", count: null, reason: "slow" }, key);
+  }
+  assert.equal(describeFinding(result.by["자주 묻는 질문"]).fix, "홈페이지 응답이 늦음 · 내일 다시 확인");
+  // 첫 화면만 보는 항목은 첫 화면을 읽었으므로 그대로 판정한다
+  for (const key of HOME_ONLY_KEYS) assert.equal(result.by[key].status, "ok", key);
+  // 다른 까닭으로 못 읽어도 같다
+  for (const [route, reason] of [
+    [{ status: 500, body: "" }, "server"],
+    [{ status: 503, body: "잠시 후" }, "server"],
+    [{ status: 403, body: "" }, "blocked"],
+    [{ status: 429, body: "" }, "blocked"],
+    [{ status: 400, body: "" }, "unreadable"],
+    [{ type: "application/xhtml+xml", body: "<html/>" }, "unreadable"],
+    [() => {
+      // 종류(content-type)를 적지 않은 응답
+      const response = new Response("<html><body>종류를 적지 않은 응답</body></html>");
+      response.headers.delete("content-type");
+      return response;
+    }, "unreadable"],
+    [{ status: 302, type: "", headers: { location: `http://${HOST}/faq` } }, "moved"],
+    [() => { throw new TypeError("fetch failed"); }, "connect"],
+  ]) {
+    const other = await run(threePages({ "/faq": route }));
+    for (const key of MULTI_PAGE_KEYS) {
+      assert.equal(other.by[key].status, "unknown", `${key} ${reason}`);
+      assert.equal(other.by[key].reason, reason, `${key} ${reason}`);
+    }
+    assert.equal(other.by["큰 제목"].status, "ok");
+  }
+});
+
+test("읽지 못한 쪽이 있어도, 읽은 쪽에서 문제가 나왔으면 고칠 것 그대로", async () => {
+  const faqProblem = page({
+    title: null,
+    head: faqLd("배송은 얼마나 걸리나요?"),
+    body: `<h1>자주 묻는 질문</h1>${"<p>저희 상점을 찾아 주셔서 고맙습니다. 궁금한 점은 아래 글을 먼저 살펴봐 주세요.</p>".repeat(6)}<p>환불은 어떻게 하나요?</p>`,
+  });
+  // /faq 에서 문제가 나왔고, 다른 쪽(/about)은 시간 초과
+  const result = await run(threePages({ "/faq": faqProblem, "/about": hang }), { timeoutMs: 30 });
+  assert.deepEqual(result.by["제목"], { key: "제목", status: "bad", code: "title_missing", where: "자주 묻는 질문", count: 1, reason: null });
+  assert.deepEqual(result.by["자주 묻는 질문"], { key: "자주 묻는 질문", status: "bad", code: "faq_mismatch", where: "자주 묻는 질문", count: null, reason: null });
+  // 같은 홈페이지에서 /faq 를 읽지 못한 날: 문제가 사라진 것이 아니라 확인 못 함
+  const nextDay = await run(threePages({ "/faq": hang }), { timeoutMs: 30 });
+  assert.deepEqual(MULTI_PAGE_KEYS.map((key) => nextDay.by[key].status), ["unknown", "unknown"]);
+  // 같은 제목 3쪽도 마찬가지
+  const same = (label) => page({ title: "예시 상점", body: `<h1>${label}</h1><p>${label} 쪽의 글입니다.</p>` });
+  const duplicated = await run(threePages({ "/": page({ title: "처음 | 예시 상점", head: ORG, body: `<h1>예시 상점</h1><nav><a href="/a">가</a><a href="/b">나</a><a href="/c">다</a><a href="/d">라</a></nav>` }), "/a": same("가"), "/b": same("나"), "/c": same("다"), "/d": { status: 500, body: "" } }));
+  assert.equal(duplicated.by["제목"].code, "title_duplicate");
+});
+
+test("볼 화면이 없는 것이 분명한 쪽(없는 쪽·로그인 쪽·파일·밖으로 넘어감·robots 가 막음)은 읽지 못한 쪽으로 세지 않는다", async () => {
+  for (const [route, reason] of [
+    [null, "not_found"],
+    [{ status: 410, body: "" }, "not_found"],
+    [{ status: 401, body: "" }, "unreadable"],
+    [{ type: "application/pdf", body: "%PDF-1.7" }, "unreadable"],
+    [{ type: "text/plain", body: "글만 있는 파일" }, "unreadable"],
+    [{ status: 302, type: "", headers: { location: "https://other.example.net/faq" } }, "moved"],
+  ]) {
+    const result = await run(threePages({ "/faq": route }));
+    assert.equal(result.pages[1].ok, false);
+    assert.equal(result.pages[1].reason, reason);
+    for (const key of MULTI_PAGE_KEYS) assert.equal(result.by[key].status, "ok", `${key} ${reason}`);
+  }
+  const shut = await run(threePages({ "/robots.txt": robotsTxt("User-agent: *\nDisallow: /private/\n"), "/faq": { status: 302, type: "", headers: { location: "/private/faq" } } }));
+  assert.equal(shut.pages[1].reason, "robots");
+  for (const key of MULTI_PAGE_KEYS) assert.equal(shut.by[key].status, "ok", key);
+});
+
+test("요청 수 상한·중간에 멈춤으로 열지 못한 쪽이 남아도 확인 못 함, 읽을 쪽 수(maxPages)를 넘는 쪽은 세지 않는다", async () => {
+  const links = Array.from({ length: 40 }, (_unused, index) => `<a href="/menu-${index}">메뉴 ${index}</a>`).join("");
+  const many = goodSite({ "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav>${links}</nav>` }) });
+  for (let index = 0; index < 40; index += 1) many[`/menu-${index}`] = page({ title: `메뉴 ${index} | 예시 상점`, body: `<h1>메뉴 ${index}</h1><p>메뉴 ${index} 를 설명하는 글입니다.</p>` });
+  // 링크가 40개여도 읽으려던 것은 9쪽이다. 9쪽을 다 읽었으면 정상
+  const full = await run(many);
+  assert.equal(full.pages.length, 10);
+  for (const key of MULTI_PAGE_KEYS) assert.equal(full.by[key].status, "ok", key);
+  // 쪽마다 한 번씩 더 넘어가 요청 수 상한(14번)에 걸렸다: 9쪽 가운데 6쪽만 읽었다
+  const hopping = { ...many };
+  for (let index = 0; index < 40; index += 1) {
+    hopping[`/menu-${index}`] = { status: 302, type: "", headers: { location: `/menu-${index}/` } };
+    hopping[`/menu-${index}/`] = many[`/menu-${index}`];
+  }
+  const capped = await run(hopping);
+  assert.equal(capped.calls.length, 14);
+  assert.ok(capped.pages.length < 10);
+  for (const key of MULTI_PAGE_KEYS) {
+    assert.equal(capped.by[key].status, "unknown", key);
+    assert.equal(capped.by[key].reason, "skipped", key);
+  }
+  // 막기 시작해 멈췄다
+  const blocked = await run({ ...many, "/menu-2": { status: 429, body: "" } });
+  assert.equal(blocked.pages.length, 4);
+  assert.equal(blocked.by["제목"].reason, "blocked");
+  assert.equal(blocked.by["자주 묻는 질문"].reason, "blocked");
+  // 천천히 오라는 홈페이지라 덜 읽었다
+  const slow = await run({ ...many, "/robots.txt": robotsTxt("User-agent: *\nCrawl-delay: 10\nAllow: /\n") });
+  assert.equal(slow.calls.length, 6);
+  assert.equal(slow.by["제목"].reason, "skipped");
+  // maxPages 가 1이면 읽으려던 다른 쪽이 없다
+  const homeOnly = await run(many, { maxPages: 1 });
+  for (const key of MULTI_PAGE_KEYS) assert.equal(homeOnly.by[key].status, "ok", key);
+});
+
+test("본문이 거의 없는 안쪽 쪽에 제목이 없으면 없다고도 정상이라고도 하지 않는다", async () => {
+  const shell = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>`;
+  const result = await run(threePages({ "/guide": shell }));
+  assert.equal(result.by["제목"].status, "unknown");
+  assert.equal(result.by["제목"].reason, "script");
+  // 제목이 있으면 그 쪽은 문제없다
+  const titled = await run(threePages({ "/guide": shell.replace("<head>", "<head><title>이용 안내 | 예시 상점</title>") }));
+  assert.equal(titled.by["제목"].status, "ok");
 });
 
 /* ───────────── 깨진 입력 ───────────── */
@@ -1307,6 +1552,19 @@ test("안에서 예외가 나도 밖으로 내지 않고 전부 확인 못 함�
   assert.deepEqual(result.findings.map((item) => item.key), CHECK_KEYS);
   assert.ok(result.findings.every((item) => item.status === "unknown" && item.reason === "unreadable"));
   assert.equal(result.error, "internal");
+  // error 가 붙는 모양은 이것 하나다: 값은 "internal", pages 는 빈 배열, requests 는 0, findings 는 확인 못 함 7줄
+  assert.deepEqual(Object.keys(result).sort(), ["error", "findings", "pages", "requests"]);
+  assert.deepEqual(result.pages, []);
+  assert.equal(result.requests, 0);
+  assert.deepEqual(result.findings[0], { key: "접속", status: "unknown", code: "access_unknown", where: "", count: null, reason: "unreadable" });
+  const clockBroken = await checkHomepage({ host: HOST, fetchImpl: async () => new Response("", { headers: { "content-type": "text/plain" } }), lookup: publicLookup, sleep: async () => {}, now: () => { throw new Error("시계 오류"); } });
+  assert.equal(clockBroken.error, "internal");
+  // 예상한 실패(주소가 이상함·홈페이지가 아픔·시간 예산)는 error 를 붙이지 않는다
+  for (const options of [{ host: "" }, { host: "localhost" }, { host: HOST, lookup: async () => { throw new Error("DNS"); } }, { host: HOST, fetchImpl: async () => { throw new Error("연결 실패"); }, lookup: publicLookup, sleep: async () => {} }]) {
+    const expected = await checkHomepage(options);
+    assert.equal("error" in expected, false);
+    assert.equal(expected.findings.length, 7);
+  }
   const empty = await checkHomepage();
   assert.ok(empty.findings.every((item) => item.status === "unknown" && item.reason === "not_allowed"));
   assert.deepEqual(empty.pages, []);

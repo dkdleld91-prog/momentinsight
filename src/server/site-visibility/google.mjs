@@ -190,6 +190,8 @@ async function findFinalThrough(readRange, today, firstDay) {
   // (노출이 오래 없다가 다시 생긴 작은 사이트 — 알린 날의 전날까지가 확정이다). 알림이 없거나 알린 날보다 앞선 줄이
   // 있으면, 그 줄이 확정 전인지 확정 답에서 빠진 것인지 알 수 없다.
   if (!final.lastDay && recent.lastDay && (!told || recent.rows[0].day < told)) return UNSURE;
+  // 두 답이 어긋난다: 한쪽이 '집계 중'이라고 알린 날(이른 쪽)이나 그 뒤에 확정 줄이 있다. 어느 쪽이 맞는지 알 수 없다.
+  if (told && final.lastDay && final.lastDay >= told) return UNSURE;
   const beforeIncomplete = told ? addDays(told, -1) : null;
   let lastDay = final.lastDay;
   if (!lastDay && !beforeIncomplete) {
@@ -199,7 +201,7 @@ async function findFinalThrough(readRange, today, firstDay) {
     if (contradicts(history, oldest, today, true)) return UNSURE;
     lastDay = history.lastDay;
   }
-  // 확정 전 숫자가 섞이는 것보다 며칠 적게 보는 편이 안전하다
+  // 여기까지 오면 확정 줄은 알린 날보다 앞이다. 그래도 둘 중 이른 쪽을 쓴다(확정 전 숫자가 섞이지 않게).
   const finalThrough = !lastDay || !beforeIncomplete ? lastDay ?? beforeIncomplete : earlier(lastDay, beforeIncomplete);
   return { finalThrough, firstIncomplete: told ?? null, unsure: false };
 }
@@ -213,9 +215,10 @@ function contradicts({ lastDay, firstIncomplete }, start, today, isFinal) {
 // ───────── 사이트 주소
 
 const HOST = "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9-]{2,63}";
-const SITE_PATTERN = new RegExp(`^(?:sc-domain:(${HOST})|https://(${HOST})/[\\w.~%/-]{0,250})$`);
+const SITE_PATTERN = new RegExp(`^(?:sc-domain:(${HOST})|https?://(${HOST})/[\\w.~%/-]{0,250})$`);
 
-// 다루는 주소는 sc-domain:도메인 과 https://호스트/경로 뿐이다. 그 밖(http, 유튜브·틱톡 등)은 null.
+// 다루는 주소는 sc-domain:도메인 과 https://호스트/경로 · http://호스트/경로 뿐이다. 그 밖(유튜브·틱톡 등)은 null.
+// 어느 속성을 고를지(첫 주소만, 도메인 → https → http)는 핸들러의 findGoogleSite 가 정한다.
 function parseSite(site) {
   const match = typeof site === "string" ? SITE_PATTERN.exec(site) : null;
   if (!match) return null;
@@ -228,19 +231,25 @@ export function createSearchConsole({
   credentials,
   fetchImpl = fetch,
   now = () => Date.now(),
-  timeoutMs = 10_000,
+  timeoutMs = 15_000, // 요청 하나의 제한
   sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
 } = {}) {
   const account = readCredentials(credentials);
   let token = null; // { value, expiresAt } — 이 인스턴스 안에만 둔다
   let tokenRequest = null;
 
+  // 부르는 쪽이 준 끝 시각(deadlineMs, 이 모듈의 now() 기준 절대 시각). 없으면 끝이 없다.
+  const untilOf = (deadlineMs) => (Number.isFinite(deadlineMs) ? deadlineMs : Infinity);
+
   // 요청 한 번. 시간 제한은 본문을 다 읽을 때까지다. 원래 오류에는 요청 내용이 딸려 올 수 있어 버린다.
-  async function fetchOnce(url, init) {
+  // 끝 시각이 가까우면 남은 시간만 기다리고, 이미 지났으면 보내지 않는다.
+  async function fetchOnce(url, init, until) {
+    const wait = Math.min(timeoutMs, until - now());
+    if (!(wait > 0)) throw new SearchConsoleError("timeout");
     const controller = new AbortController();
     let timer;
     const limit = new Promise((_, reject) => {
-      timer = setTimeout(() => { reject(new SearchConsoleError("timeout")); controller.abort(); }, timeoutMs);
+      timer = setTimeout(() => { reject(new SearchConsoleError("timeout")); controller.abort(); }, wait);
     });
     const work = async () => {
       const response = await fetchImpl(url, { ...init, redirect: "error", signal: controller.signal });
@@ -256,22 +265,22 @@ export function createSearchConsole({
     }
   }
 
-  // 429 와 5xx 만 한 번 더 묻는다.
-  async function send(url, makeInit, classify) {
+  // 429 와 5xx 만 한 번 더 묻는다. 다시 물을 시간이 끝 시각 안에 남아 있을 때만.
+  async function send(url, makeInit, classify, until) {
     for (let attempt = 1; ; attempt += 1) {
-      const { status, text } = await fetchOnce(url, await makeInit());
+      const { status, text } = await fetchOnce(url, await makeInit(), until);
       if (status >= 200 && status < 300) {
         let body = null;
         try { body = JSON.parse(text); } catch { /* 아래에서 모양 오류로 알린다 */ }
         if (!body || typeof body !== "object" || Array.isArray(body)) throw badResponse();
         return body;
       }
-      if (attempt > 1 || (status !== 429 && status < 500)) throw classify(status, text);
+      if (attempt > 1 || (status !== 429 && status < 500) || now() + RETRY_WAIT_MS >= until) throw classify(status, text);
       await sleep(RETRY_WAIT_MS);
     }
   }
 
-  async function requestToken() {
+  async function requestToken(until) {
     const body = await send(TOKEN_URL, () => ({
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
@@ -279,7 +288,7 @@ export function createSearchConsole({
         grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
         assertion: signedAssertion(account, now()),
       }).toString(),
-    }), classifyTokenError);
+    }), classifyTokenError, until);
     if (typeof body.access_token !== "string" || !body.access_token) throw badResponse();
     const seconds = Number.isFinite(body.expires_in) ? body.expires_in : 3600;
     token = { value: body.access_token, expiresAt: now() + seconds * 1000 };
@@ -287,18 +296,19 @@ export function createSearchConsole({
   }
 
   // 만료 5분 전까지 다시 쓴다. 동시에 불러도 한 번만 받는다.
-  async function accessToken() {
+  async function accessToken(until) {
     if (token && now() < token.expiresAt - TOKEN_MARGIN_MS) return token.value;
-    tokenRequest ??= requestToken().finally(() => { tokenRequest = null; });
+    tokenRequest ??= requestToken(until).finally(() => { tokenRequest = null; });
     return tokenRequest;
   }
 
-  async function api(path, query) {
+  async function api(path, query, deadlineMs) {
     if (!account) throw new SearchConsoleError("not_configured");
+    const until = untilOf(deadlineMs);
     return send(`${API_URL}${path}`, async () => ({
       method: query ? "POST" : "GET",
       headers: {
-        authorization: `Bearer ${await accessToken()}`,
+        authorization: `Bearer ${await accessToken(until)}`,
         accept: "application/json",
         ...(query ? { "content-type": "application/json" } : {}),
       },
@@ -306,11 +316,11 @@ export function createSearchConsole({
     }), (status, text) => {
       if (status === 401) token = null; // 다음 호출이 새 토큰을 받게 한다
       return classifyApiError(status, text);
-    });
+    }, until);
   }
 
   // 숫자를 묻는 모든 조회가 지나는 곳.
-  function search(site, { start, end, scope, dimension, dataState = "final", startRow = 0 }) {
+  function search(site, { start, end, scope, dimension, dataState = "final", startRow = 0, deadlineMs }) {
     return api(`/sites/${encodeURIComponent(site)}/searchAnalytics/query`, {
       startDate: start,
       endDate: end,
@@ -320,7 +330,7 @@ export function createSearchConsole({
       dataState,
       rowLimit: ROW_LIMIT,
       startRow,
-    });
+    }, deadlineMs);
   }
 
   function checkRequest({ site, start, end }) {
@@ -329,8 +339,9 @@ export function createSearchConsole({
     if (!isDay(start) || !isDay(end) || start > end) throw new TypeError("start 와 end 는 YYYY-MM-DD 이고 start 가 앞이어야 합니다.");
   }
 
-  async function listSites() {
-    const body = await api("/sites");
+  // 세 함수 모두 선택 인자 deadlineMs(끝 시각)를 받는다. 넘기면 그 시각을 넘겨 기다리거나 다시 묻지 않는다(timeout).
+  async function listSites({ deadlineMs } = {}) {
+    const body = await api("/sites", undefined, deadlineMs);
     if (body.siteEntry !== undefined && !Array.isArray(body.siteEntry)) throw badResponse();
     return (body.siteEntry ?? []).flatMap((entry) => {
       const parsed = parseSite(entry?.siteUrl);
@@ -342,11 +353,11 @@ export function createSearchConsole({
 
   // 확정일까지만 묻는다. finalThrough 가 null 이면(모르거나 줄이 없음) 줄도 돌려주지 않는다.
   // 돌려주는 것: { rows, finalThrough, firstIncomplete, googleToday, unsure } — 뜻은 findFinalThrough 위의 설명과 같다.
-  async function queryDaily({ site, start, end, scope }) {
+  async function queryDaily({ site, start, end, scope, deadlineMs }) {
     checkRequest({ site, start, end });
     if (scope !== "all" && scope !== "ai") throw new TypeError("scope 는 all 또는 ai 여야 합니다.");
     const readRange = async (from, to, dataState) => readDays(
-      await search(site, { start: from, end: to, scope, dimension: "date", dataState }),
+      await search(site, { start: from, end: to, scope, dimension: "date", dataState, deadlineMs }),
       { start: from, end: to, scope },
     );
     const firstDay = scope === "ai" ? AI_FIRST_DAY : "0000-00-00";
@@ -363,7 +374,7 @@ export function createSearchConsole({
   }
 
   // 구글은 클릭 많은 순으로 주므로, 노출 큰 순으로 고르려면 끝까지 받아야 한다. 빈 쪽이 올 때까지 넘긴다(공식 안내).
-  async function queryItems({ site, start, end, kind, limit = 100 }) {
+  async function queryItems({ site, start, end, kind, limit = 100, deadlineMs }) {
     checkRequest({ site, start, end });
     if (!Object.hasOwn(ITEM_KINDS, kind)) throw new TypeError("kind 는 query, page, ai_page 중 하나여야 합니다.");
     if (!Number.isInteger(limit) || limit < 1) throw new TypeError("limit 는 1 이상의 정수여야 합니다.");
@@ -372,7 +383,7 @@ export function createSearchConsole({
     if (from > end) return [];
     const items = new Map();
     for (let page = 0, startRow = 0; ; page += 1) {
-      const rows = readRows(await search(site, { start: from, end, scope, dimension, startRow }));
+      const rows = readRows(await search(site, { start: from, end, scope, dimension, startRow, deadlineMs }));
       if (!rows.length) break;
       if (page === MAX_PAGES) throw badResponse(); // 25만 줄이 넘으면 다 받았다고 할 수 없다
       for (const row of rows) {
@@ -389,5 +400,7 @@ export function createSearchConsole({
       .slice(0, limit);
   }
 
-  return Object.freeze({ configured: account !== null, listSites, queryDaily, queryItems });
+  // account: 서치콘솔에 사용자로 더할 서비스 계정 주소(열쇠의 client_email). 열쇠가 없거나 못 읽으면 "".
+  // 열쇠의 다른 값(비밀 열쇠·열쇠 번호)은 밖으로 내지 않는다.
+  return Object.freeze({ configured: account !== null, account: account ? account.email : "", listSites, queryDaily, queryItems });
 }

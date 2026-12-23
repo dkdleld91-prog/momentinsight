@@ -13,8 +13,11 @@ import { createSupabaseStore, isSetupMissing } from "../site-visibility/store.mj
 import { kstDay } from "../site-visibility/summary.mjs";
 
 export const SITE_VISIBILITY_CRON_PATH = "/api/site-visibility-cron";
-// 함수 제한(300초)보다 넉넉히 앞에서 새 일을 시작하지 않는다. 마지막에 시작한 점검 한 곳이 끝날 시간(아래 75초)을 남긴다.
-export const SITE_VISIBILITY_CRON_BUDGET_MS = 200_000;
+// 함수 제한(300초)·부르는 쪽 제한(290초)보다 넉넉히 앞에서 새 일을 시작하지 않는다.
+// 마지막에 시작한 한 곳이 끝날 시간(수집 90초·점검 75초)을 남긴다: 180 + 90 = 270초.
+export const SITE_VISIBILITY_CRON_BUDGET_MS = 180_000;
+// 한 곳의 구글 수집에 쓰는 시간 상한. 넘으면 목록(많이 나온 검색어·쪽)은 다음 날로 미룬다 — 날짜 숫자는 먼저 저장된다.
+export const SITE_VISIBILITY_COLLECT_BUDGET_MS = 90_000;
 // 점검 한 곳에 쓰는 시간 상한. 넘으면 못 읽은 쪽은 '확인 못 함'으로 남고 다음 날 다시 본다.
 export const SITE_VISIBILITY_CHECK_BUDGET_MS = 75_000;
 
@@ -32,6 +35,8 @@ const oldestFirst = (key) => (a, b) => String(a[key] || "").localeCompare(String
 const KNOWN_CODES = new Set([
   "google_no_response", "google_unconfigured", "google_site_missing", "google_permission_denied",
   "check_failed", "internal",
+  // changed: 도는 사이 그 홈페이지가 지워졌거나 주소·구글 속성이 바뀌어 결과를 버림. deadline: 시작할 시간이 없었음.
+  "changed", "deadline",
 ]);
 function count(codes, code) {
   const key = KNOWN_CODES.has(code) ? code : "other";
@@ -59,6 +64,10 @@ export async function runSiteVisibilityCron({
     collected: 0,
     noNew: 0,
     failed: 0,
+    // 날짜 숫자는 받았지만 일부가 빠진 곳 수: AI 숫자 / 목록 / 구글 답이 엇갈려 확정일을 못 정함.
+    aiFailed: 0,
+    itemsFailed: 0,
+    unsure: 0,
     checks: 0,
     checkFailed: 0,
     remaining: 0,
@@ -89,10 +98,15 @@ export async function runSiteVisibilityCron({
     if (overBudget()) break;
     collectLeft -= 1;
     try {
-      const result = await collectProperty({ store, searchConsole, property, todayKst, nowMs });
+      const result = await collectProperty({
+        store, searchConsole, property, todayKst, nowMs, deadlineMs: Date.now() + SITE_VISIBILITY_COLLECT_BUDGET_MS,
+      });
       if (result?.ok) {
         if (result.newDays > 0) summary.collected += 1;
         else summary.noNew += 1;
+        if (result.aiFailed) summary.aiFailed += 1;
+        if (result.itemsFailed) summary.itemsFailed += 1;
+        if (result.noFinal) summary.unsure += 1;
       } else {
         summary.failed += 1;
         count(summary.codes, result?.code);

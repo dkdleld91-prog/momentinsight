@@ -163,7 +163,7 @@ function askTotals(logs, todayKst) {
   return totals;
 }
 
-function summarize({ property, window, cur, prev, all, aiNone, logs, todayKst }) {
+function summarize({ property, window, cur, prev, all, aiNone, aiBehind, logs, todayKst }) {
   const dataFrom = dayOrNull(property.data_from);
   const sum = { prev: periodSum(prev, all, aiNone), cur: periodSum(cur, all, aiNone) };
   const miss = cur.filter((row) => row.miss).length;
@@ -191,8 +191,9 @@ function summarize({ property, window, cur, prev, all, aiNone, logs, todayKst })
       sum.prev[key] ? roundInt(100 * (sum.cur[key] / sum.prev[key] - 1)) : sum.cur[key] ? null : 0,
     ]));
   }
-  // 크게 줄어든 곳: 비교할 수 있고 노출이 30% 이상 줄었을 때만
-  sum.drop = Boolean(sum.compare && sum.pct.imp <= -30);
+  // 크게 줄어든 곳: 비교할 수 있고 노출이 30% 이상 줄었을 때만. 반올림 전 비율로 본다
+  // (1,000 → 704 는 −29.6% 라 급락이 아니다. 화면에 싣는 pct 는 반올림한 −30 그대로).
+  sum.drop = Boolean(sum.compare && sum.cur.imp * 10 <= sum.prev.imp * 7);
   sum.days = sum.cur ? sum.cur.days : 0;
   sum.lastAsk = logs.reduce((latest, log) => (log.date > latest ? log.date : latest), "");
 
@@ -200,8 +201,8 @@ function summarize({ property, window, cur, prev, all, aiNone, logs, todayKst })
   sum.aiCompare = Boolean(sum.compare && !aiNone && end >= AI_COMPARE_FROM
     && sum.cur.ai >= LOW_IMPRESSIONS && sum.prev.ai >= LOW_IMPRESSIONS);
   if (aiNone) {
-    // AI 조회에 성공한 적이 있어야 '구글에 자료가 없다'고 말한다. 한 번도 못 받았으면 모르는 것이다.
-    sum.aiWhy = property.ai_collected_at ? "구글 자료 없음" : "아직 받지 못함";
+    // 창 끝까지 AI 를 받았는데 줄이 없어야 '구글에 자료가 없다'고 말한다. 덜 받았으면 모르는 것이다.
+    sum.aiWhy = aiBehind ? "아직 받지 못함" : "구글 자료 없음";
   } else if (sum.aiCompare) {
     sum.aiWhy = "";
     sum.aiDiff = sum.cur.ai - sum.prev.ai;
@@ -313,10 +314,10 @@ function siteState(property, window, sum) {
   return "ok";
 }
 
-// 오류일 때, 그리고 권한이 끊겨 '권한 필요'로 돌아간 곳만 이유와 시작일을 적는다.
+// 오류일 때, 그리고 연결했던 곳이 '권한 필요'로 돌아간 곳(권한이 끊김·구글 목록에서 사라짐)만 이유와 시작일을 적는다.
 function errorText(property) {
-  const lostPermission = property.state === "perm" && property.error_code === "google_permission_denied";
-  if (property.state !== "error" && !lostPermission) return "";
+  const lost = property.state === "perm" && ["google_permission_denied", "google_site_missing"].includes(property.error_code);
+  if (property.state !== "error" && !lost) return "";
   const reason = Object.hasOwn(ERROR_REASONS, String(property.error_code)) ? ERROR_REASONS[property.error_code] : ERROR_REASONS.google_no_response;
   const since = dayOrNull(property.error_since);
   return since ? `${reason} · ${monthDay(since)}부터` : reason;
@@ -338,18 +339,21 @@ export function buildSite(
   let cur = [];
   let prev = [];
   let aiNone = false;
+  let aiBehind = false;
   if (window) {
     const source = { final: property.final_through, dataFrom, all, ai };
     prev = periodRows(window.prevStart, source);
     cur = periodRows(window.curStart, source);
     const got = [...prev, ...cur].filter((row) => !row.miss && !row.pre);
+    // AI 숫자를 창 끝(확정 마지막 날)까지 받지 못했으면 빠진 날이 있다. 그 날을 0으로 세지 않고 AI 숫자를 통째로 비운다.
+    aiBehind = got.length > 0 && !(dayOrNull(property.ai_final_through) >= property.final_through);
     // 56일 안에 받은 날은 있는데 AI 줄이 하나도 없다 = 구글에 AI 자료가 없는 곳
-    aiNone = got.length > 0 && !got.some((row) => ai.has(row.d));
+    aiNone = aiBehind || (got.length > 0 && !got.some((row) => ai.has(row.d)));
   }
 
   const questionList = [...questions].sort((a, b) => a.position - b.position).map((row) => String(row.question ?? ""));
   const logRows = logList(logs, questionList);
-  const sum = summarize({ property, window, cur, prev, all, aiNone, logs: logRows, todayKst });
+  const sum = summarize({ property, window, cur, prev, all, aiNone, aiBehind, logs: logRows, todayKst });
   const checked = checkLists(checks, catalog);
 
   return {

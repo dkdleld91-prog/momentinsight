@@ -83,7 +83,12 @@ test("정답 대조: 목업 예시 6곳의 표 줄에 buildSite 를 돌리면 �
 
 // ───────── 규칙 시험용 줄 만들기
 
+// AI 는 따로 적지 않으면 확정 마지막 날까지 받은 것으로 둔다(ai_final_through = final_through).
 function property(overrides = {}) {
+  const row = propertyRow(overrides);
+  return Object.hasOwn(overrides, "ai_final_through") ? row : { ...row, ai_final_through: row.final_through };
+}
+function propertyRow(overrides) {
   return {
     id: "00000001-0000-4000-8000-000000000001",
     client_id: null,
@@ -204,18 +209,20 @@ test("자료 첫 날이 앞 28일 안: 앞쪽만 pre, 비교는 숨기고 날짜
   assert.equal(later.sum.aiWhy, "비교는 1월 6일 자료부터");
 });
 
-test("AI 줄이 하나도 없으면 aiNone: AI 숫자는 null, 이유는 받은 적이 있으면 '구글 자료 없음', 없으면 '아직 받지 못함'", () => {
+test("AI 줄이 하나도 없으면 aiNone: AI 숫자는 null, 이유는 창 끝까지 받았으면 '구글 자료 없음', 덜 받았으면 '아직 받지 못함'", () => {
   const daily = span("2026-10-26", 56, (day) => [all(day, 10, 1, 5)]);
   const built = site(property(), { daily });
   assert.equal(built.sum.aiNone, true);
   assert.deepEqual([built.sum.cur.ai, built.sum.cur.aic, built.sum.cur.aictr, built.sum.prev.ai], [null, null, null, null]);
   assert.equal(built.sum.aiWhy, "구글 자료 없음");
-  // AI 조회에 한 번도 성공하지 못한 곳: 구글에 없다고 단정하지 않는다
-  for (const never of [null, undefined, ""]) {
-    const waiting = site(property({ ai_collected_at: never }), { daily });
-    assert.deepEqual([waiting.sum.aiNone, waiting.sum.aiWhy, waiting.sum.cur.ai, waiting.sum.aiCompare], [true, "아직 받지 못함", null, false]);
+  // AI 를 한 번도 못 받았거나 확정 마지막 날(12-20)보다 앞까지만 받은 곳: 구글에 없다고 단정하지 않는다
+  for (const through of [null, undefined, "", "2026-12-19", "2026-11-01"]) {
+    const waiting = site(property({ ai_final_through: through }), { daily });
+    assert.deepEqual([waiting.sum.aiNone, waiting.sum.aiWhy, waiting.sum.cur.ai, waiting.sum.aiCompare], [true, "아직 받지 못함", null, false], String(through));
   }
-  // 줄이 있으면 받은 시각과 상관없이 숫자를 보인다
+  // 받은 시각(ai_collected_at)만으로는 판단하지 않는다: 어디까지 받았는지를 본다
+  assert.equal(site(property({ ai_final_through: null, ai_collected_at: "2026-12-23T06:10:00+09:00" }), { daily }).sum.aiWhy, "아직 받지 못함");
+  assert.equal(site(property({ ai_collected_at: null }), { daily }).sum.aiWhy, "구글 자료 없음");
   assert.equal(site(property({ ai_collected_at: null }), { daily: [...daily, ai("2026-12-01", 3)] }).sum.aiNone, false);
   assert.equal(built.sum.aiCompare, false);
   assert.equal(built.cur.every((row) => row.ai === 0 && row.aic === 0), true, "날짜별 줄의 AI 는 0 그대로");
@@ -225,6 +232,27 @@ test("AI 줄이 하나도 없으면 aiNone: AI 숫자는 null, 이유는 받은 
   assert.equal(site(property(), { daily: [...daily, ai("2026-10-26", 3)] }).sum.aiNone, false);
   // 연결 전(창이 없음)은 aiNone 이 아니다
   assert.equal(site(property({ state: "perm", final_through: null, collected_at: null, data_from: null })).sum.aiNone, false);
+});
+
+test("AI 숫자의 빠진 날을 0으로 세지 않는다: 창 끝까지 받지 못했으면 AI 숫자를 통째로 비운다", () => {
+  const daily = span("2026-10-26", 56, (day) => [all(day, 20, 2, 8), ai(day, 6, 1)]);
+  const full = site(property(), { daily });
+  assert.deepEqual([full.sum.aiNone, full.sum.cur.ai, full.sum.cur.aic, full.sum.cur.aictr, full.sum.aiWhy], [false, 168, 28, 16.7, "비교는 1월 6일 자료부터"]);
+  // AI 는 12-17 까지만 받았다(12-18~20 은 실패·모름으로 못 받음). 받은 줄이 있어도 합계를 내지 않는다.
+  const partial = daily.filter((row) => row.scope === "all" || row.day <= "2026-12-17");
+  const behind = site(property({ ai_final_through: "2026-12-17" }), { daily: partial });
+  assert.deepEqual([behind.sum.aiNone, behind.sum.aiWhy, behind.sum.aiCompare], [true, "아직 받지 못함", false]);
+  assert.deepEqual([behind.sum.cur.ai, behind.sum.cur.aic, behind.sum.cur.aictr, behind.sum.prev.ai, behind.sum.prev.aictr], [null, null, null, null, null]);
+  assert.deepEqual([behind.sum.cur.imp, behind.sum.compare, behind.state], [560, true, "ok"], "전체 숫자와 비교는 그대로");
+  // 2027-01-06 뒤에도 같다: AI 비교를 열지 않는다
+  const late = site(property({ final_through: "2027-01-10", ai_final_through: "2027-01-09", collected_at: "2027-01-13T06:10:00+09:00" }),
+    { daily: span("2026-11-16", 56, (day) => [all(day, 20, 2, 8), ai(day, 6, 1)]) }, { todayKst: "2027-01-13", nowMs: Date.parse("2027-01-13T09:00:00+09:00") });
+  assert.deepEqual([late.sum.compare, late.sum.aiNone, late.sum.aiCompare, late.sum.aiWhy, Object.hasOwn(late.sum, "aiDiff")], [true, true, false, "아직 받지 못함", false]);
+  // 수집이 멈춰 창 끝이 확정 마지막 날보다 뒤여도, 확정 마지막 날까지 받았으면 받은 것이다(그 뒤는 전체도 못 받은 날)
+  const stopped = site(property({ final_through: "2026-12-15", ai_final_through: "2026-12-15", collected_at: "2026-12-18T06:00:00+09:00" }), { daily });
+  assert.deepEqual([stopped.sum.miss, stopped.sum.aiNone, stopped.sum.cur.ai], [5, false, 138]);
+  // 연결 전·구글 줄이 아직 없는 곳은 창이 없으니 따지지 않는다
+  assert.equal(site(property({ data_from: null, ai_final_through: null })).sum.aiNone, false);
 });
 
 test("AI 비교는 끝 날이 2027-01-06 이후이고 두 기간 AI 노출이 각각 100 이상일 때만", () => {
@@ -281,6 +309,12 @@ test("비교: 차이·증감률·급감, 그 전이 0이면 %는 null", () => {
   assert.deepEqual(drop.sum.diff, { imp: -84, clk: 3, ctr: 1.5, pos: -2 });
   assert.deepEqual(drop.sum.pct, { imp: -30, clk: null });
   assert.equal(drop.sum.drop, true);
+  // 급락은 반올림 전 비율로 본다: 1,000 → 704 는 −29.6%(화면에는 −30%)라 급락이 아니고, 700 부터 급락이다
+  const spread = (start, total) => span(start, 28, (day, index) => [all(day, Math.floor(total / 28) + (index < total % 28 ? 1 : 0), 0, 9), ai(day, 1)]);
+  for (const [cur, pct, drop] of [[706, -29, false], [705, -30, false], [704, -30, false], [701, -30, false], [700, -30, true], [696, -30, true], [695, -31, true]]) {
+    const edge = site(property(), { daily: [...spread("2026-10-26", 1000), ...spread("2026-11-23", cur)] });
+    assert.deepEqual([edge.sum.prev.imp, edge.sum.cur.imp, edge.sum.pct.imp, edge.sum.drop], [1000, cur, pct, drop], `1,000 → ${cur}`);
+  }
   const small = site(property(), { daily: rows(10, 8, 4, 0) }); // −20%
   assert.deepEqual([small.sum.pct.imp, small.sum.pct.clk, small.sum.drop], [-20, -100, false]);
   const same = site(property(), { daily: rows(10, 10, 0, 0) });
@@ -320,6 +354,10 @@ test("상태·시각·오류 문구", () => {
   // 권한이 끊겨 '권한 필요'로 돌아간 곳은 기록을 그대로 보이고 이유와 날짜를 적는다
   const lost = site(property({ state: "perm", error_code: "google_permission_denied", error_since: "2026-12-22" }), { daily: [all("2026-12-01", 5)] });
   assert.deepEqual([lost.state, lost.err, lost.sum.cur.imp], ["perm", "구글 권한 없음 · 12월 22일부터", 5]);
+  // 연결했던 구글 속성이 목록에서 사라져 '권한 필요'로 돌아간 곳도 숫자는 그대로 보이고 이유와 날짜를 적는다
+  const gone = site(property({ state: "perm", error_code: "google_site_missing", error_since: "2026-12-23" }), { daily: [all("2026-12-01", 5)] });
+  assert.deepEqual([gone.state, gone.err, gone.sum.cur.imp, gone.googleSite], ["perm", "주소 다름 · 12월 23일부터", 5, "sc-domain:example-a.co.kr"]);
+  assert.equal(site(property({ state: "perm", error_code: "google_no_response", error_since: "2026-12-19" })).err, "", "연결 전(권한 필요)에는 다른 오류 글을 붙이지 않는다");
   assert.equal(site(property({ error_code: "google_no_response", error_since: "2026-12-19" })).err, "", "정상 상태에는 오류 글이 없다");
   const stamped = site(property({ collected_at: "2026-12-22T21:10:00.000Z", checked_at: "2026-12-22T14:59:00.000Z" }));
   assert.deepEqual([stamped.run, stamped.checkRun], ["오늘 06:10", "12.22 23:59"]);

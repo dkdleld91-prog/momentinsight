@@ -1,5 +1,5 @@
 -- 2026-12-23: '검색·AI 노출'(대표 승인 2026-12-23). 홈페이지가 구글 검색과 AI 답변에 나온 기록을
--- 광고주별(또는 우리 홈페이지)로 쌓는다. 표 7개와 그 표만 다루는 함수 8개를 새로 만든다. 기존 표·기존 자료는 건드리지 않는다.
+-- 광고주별(또는 우리 홈페이지)로 쌓는다. 표 7개와 그 표만 다루는 함수 10개를 새로 만든다. 기존 표·기존 자료는 건드리지 않는다.
 -- 모든 표는 service_role 전용이다(RLS 켬, 정책 없음). 화면은 서버 함수(총관리자 세션 검사)를 거쳐서만 읽는다.
 -- 광고주를 지우면 그 광고주의 홈페이지 기록도 함께 지워진다(clients → properties → 나머지, on delete cascade).
 -- 다시 실행해도 안전하다(if not exists). 서버 코드보다 먼저 실행해도 아무 일도 일어나지 않는다.
@@ -166,7 +166,7 @@ create trigger site_visibility_changes_set_updated_at
   before update on public.site_visibility_changes
   for each row execute function public.set_updated_at();
 
--- 8. 한 번에 저장하는 함수 8개. 함수 하나가 한 묶음이라 중간에 끊기면 전부 취소된다(반쯤 저장된 상태가 남지 않는다).
+-- 8. 한 번에 저장하는 함수 10개. 함수 하나가 한 묶음이라 중간에 끊기면 전부 취소된다(반쯤 저장된 상태가 남지 않는다).
 --    수집·점검 저장(apply_*)은 작업 표를 쥔 실행만 할 수 있다. 다룰 수 있는 것은 위의 표 7개뿐이다.
 
 -- 작업 표를 쥔다. 다른 실행이 쥐고 있으면(만료 전) null.
@@ -180,8 +180,9 @@ declare
 begin
   update public.site_visibility_properties
      set busy_token = v_token,
-         busy_until = now() + make_interval(secs => least(greatest(coalesce(p_seconds, 60), 10), 600))
-   where id = p_property and (busy_until is null or busy_until < now());
+         -- 잠금을 기다린 시간만큼 줄어들지 않게, 묶음 시작 시각(now)이 아니라 실제 시각으로 만료를 잡는다.
+         busy_until = clock_timestamp() + make_interval(secs => least(greatest(coalesce(p_seconds, 60), 10), 600))
+   where id = p_property and (busy_until is null or busy_until < clock_timestamp());
   if not found then
     return null;
   end if;
@@ -218,6 +219,11 @@ begin
   if p_scope is null or p_scope not in ('all', 'ai') or p_from is null or p_to is null or p_from > p_to then
     raise exception 'site_visibility_apply_daily: bad scope or range' using errcode = '22023';
   end if;
+  -- 빈 배열은 '그 구간에 줄이 없다'는 정상 답이다. null·배열 아님·날짜 없는 줄은 거절한다(말없이 지우지 않는다).
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array'
+     or exists (select 1 from jsonb_to_recordset(p_rows) as r(day date) where r.day is null) then
+    raise exception 'site_visibility_apply_daily: bad rows' using errcode = '22023';
+  end if;
   perform 1 from public.site_visibility_properties
    where id = p_property and busy_token = p_token and google_site is not distinct from p_google_site
      for update;
@@ -229,7 +235,7 @@ begin
    where property_id = p_property and scope = p_scope and day between p_from and p_to;
   insert into public.site_visibility_daily (property_id, day, scope, impressions, clicks, position)
   select p_property, r.day, p_scope, r.impressions, r.clicks, r.position
-    from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+    from jsonb_to_recordset(p_rows)
       as r(day date, impressions integer, clicks integer, position numeric)
    where r.day between p_from and p_to;
 
@@ -264,6 +270,9 @@ as $$
 declare
   v_kind text;
 begin
+  if p_lists is null or jsonb_typeof(p_lists) <> 'object' then
+    raise exception 'site_visibility_apply_items: bad lists' using errcode = '22023';
+  end if;
   perform 1 from public.site_visibility_properties
    where id = p_property and busy_token = p_token and google_site is not distinct from p_google_site
      for update;
@@ -271,8 +280,8 @@ begin
     return false;
   end if;
 
-  for v_kind in select jsonb_object_keys(coalesce(p_lists, '{}'::jsonb)) loop
-    if v_kind not in ('query', 'page', 'ai_page') then
+  for v_kind in select jsonb_object_keys(p_lists) loop
+    if v_kind not in ('query', 'page', 'ai_page') or jsonb_typeof(p_lists -> v_kind) <> 'array' then
       raise exception 'site_visibility_apply_items: bad kind' using errcode = '22023';
     end if;
     delete from public.site_visibility_items where property_id = p_property and kind = v_kind;
@@ -299,6 +308,9 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array' then
+    raise exception 'site_visibility_apply_checks: bad rows' using errcode = '22023';
+  end if;
   perform 1 from public.site_visibility_properties
    where id = p_property and busy_token = p_token and site_host = p_site_host
      for update;
@@ -309,7 +321,7 @@ begin
   insert into public.site_visibility_checks as c
     (property_id, item_key, status, code, where_label, count, first_seen, last_seen)
   select p_property, r.item_key, r.status, coalesce(r.code, ''), coalesce(r.where_label, ''), r.count, r.first_seen, r.last_seen
-    from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+    from jsonb_to_recordset(p_rows)
       as r(item_key text, status text, code text, where_label text, count integer, first_seen date, last_seen date)
   on conflict (property_id, item_key) do update
     set status = excluded.status, code = excluded.code, where_label = excluded.where_label,
@@ -330,17 +342,26 @@ as $$
 declare
   v_removed jsonb;
 begin
+  if p_day is null or p_rows is null or jsonb_typeof(p_rows) <> 'array' or p_delete is null or jsonb_typeof(p_delete) <> 'array' then
+    raise exception 'site_visibility_save_logs: bad input' using errcode = '22023';
+  end if;
+  -- 같은 홈페이지의 저장은 한 줄로 세운다(두 창이 같은 기록을 서로 다른 순서로 저장·삭제해도 서로를 기다리다 멈추지 않는다).
+  perform 1 from public.site_visibility_properties where id = p_property for update;
+  if not found then
+    raise exception 'site_visibility_save_logs: no such homepage' using errcode = 'P0002';
+  end if;
+
   insert into public.ai_answer_logs as l (property_id, asked_on, ai, question, named, cited, cite_url, method)
   select p_property, p_day, r.ai, r.question, coalesce(r.named, false), coalesce(r.cited, false),
          coalesce(r.cite_url, ''), coalesce(r.method, 'manual')
-    from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+    from jsonb_to_recordset(p_rows)
       as r(ai text, question text, named boolean, cited boolean, cite_url text, method text)
   on conflict (property_id, asked_on, ai, question) do update
     set named = excluded.named, cited = excluded.cited, cite_url = excluded.cite_url, method = excluded.method;
 
   with gone as (
     delete from public.ai_answer_logs as l
-     using jsonb_to_recordset(coalesce(p_delete, '[]'::jsonb)) as d(ai text, question text)
+     using jsonb_to_recordset(p_delete) as d(ai text, question text)
      where l.property_id = p_property and l.asked_on = p_day and l.ai = d.ai and l.question = d.question
     returning l.ai, l.question)
   select coalesce(jsonb_agg(jsonb_build_object('ai', gone.ai, 'question', gone.question)), '[]'::jsonb)
@@ -356,21 +377,35 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  if p_questions is null or jsonb_typeof(p_questions) <> 'array' then
+    raise exception 'site_visibility_replace_questions: bad input' using errcode = '22023';
+  end if;
+  -- 같은 홈페이지의 저장은 한 줄로 세운다(두 창이 동시에 바꿔도 자리가 겹치지 않는다).
+  perform 1 from public.site_visibility_properties where id = p_property for update;
+  if not found then
+    raise exception 'site_visibility_replace_questions: no such homepage' using errcode = 'P0002';
+  end if;
   delete from public.site_visibility_questions where property_id = p_property;
   insert into public.site_visibility_questions (property_id, position, question)
   select p_property, t.ord::smallint, t.question
-    from jsonb_array_elements_text(coalesce(p_questions, '[]'::jsonb)) with ordinality as t(question, ord);
+    from jsonb_array_elements_text(p_questions) with ordinality as t(question, ord);
 end;
 $$;
 
--- 주소 바꾸기: p_clear 면 옛 주소의 점검 결과·목록을 같은 묶음에서 지운다. 돌고 있던 실행의 작업 표도 무효로 한다.
-create or replace function public.site_visibility_change_address(p_property uuid, p_site_host text, p_clear boolean)
+-- 주소 바꾸기(구글에 연결하기 전인 곳만): p_clear 면 옛 주소의 점검 결과·목록을 같은 묶음에서 지운다.
+-- 행을 잠근 뒤 조건을 다시 본다 — 그 사이 주소가 바뀌었거나 구글에 연결됐으면 아무것도 바꾸지 않고 false.
+-- 돌고 있던 실행의 작업 표도 무효로 한다(옛 주소를 본 결과가 새 주소에 저장되지 않는다).
+create or replace function public.site_visibility_change_address(
+  p_property uuid, p_expected_host text, p_site_host text, p_clear boolean)
 returns boolean
 language plpgsql
 set search_path = ''
 as $$
 begin
-  perform 1 from public.site_visibility_properties where id = p_property for update;
+  perform 1 from public.site_visibility_properties
+   where id = p_property and site_host = p_expected_host
+     and google_site is null and final_through is null and state = 'perm'
+     for update;
   if not found then
     return false;
   end if;
@@ -378,18 +413,111 @@ begin
     delete from public.site_visibility_checks where property_id = p_property;
     delete from public.site_visibility_items where property_id = p_property;
     update public.site_visibility_properties
-       set site_host = p_site_host, checked_at = null, check_tried_at = null, items_at = null,
+       set site_host = p_site_host, connect_tried = false, checked_at = null, check_tried_at = null, items_at = null,
            busy_token = null, busy_until = null
      where id = p_property;
   else
     update public.site_visibility_properties
-       set site_host = p_site_host, busy_token = null, busy_until = null
+       set site_host = p_site_host, connect_tried = false, busy_token = null, busy_until = null
      where id = p_property;
   end if;
   return true;
 end;
 $$;
 
+-- 연결 확인이 쓰는 저장(확인했다는 표시 / 권한 잃음 / 연결됨). 행을 잠근 뒤, 확인을 시작할 때 본 주소·구글 속성이
+-- 그대로일 때만 적용한다 — 그 사이 주소가 바뀌었거나 다른 실행이 연결했으면 아무것도 바꾸지 않고 false.
+-- 구글 속성이 다른 것으로 바뀌는 경우: 이미 숫자를 받은 곳(data_from)은 거절한다(세는 범위가 달라 숫자가 섞인다).
+-- 받은 적 없는 곳은 같은 묶음에서 남은 줄을 지우고 '어디까지 받았는지'를 비워 새 속성을 처음부터 읽게 한다.
+create or replace function public.site_visibility_connect(
+  p_property uuid, p_expected_host text, p_expected_google_site text, p_patch jsonb)
+returns boolean
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_row public.site_visibility_properties%rowtype;
+  v_key text;
+  v_site text;
+  v_host text;
+begin
+  if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
+    raise exception 'site_visibility_connect: bad patch' using errcode = '22023';
+  end if;
+  for v_key in select jsonb_object_keys(p_patch) loop
+    if v_key not in ('connect_tried', 'site_host', 'google_site', 'google_kind', 'state', 'error_code', 'error_since') then
+      raise exception 'site_visibility_connect: bad column' using errcode = '22023';
+    end if;
+  end loop;
+
+  select * into v_row from public.site_visibility_properties
+   where id = p_property and site_host = p_expected_host
+     and google_site is not distinct from p_expected_google_site and paused = false
+     for update;
+  if not found then
+    return false;
+  end if;
+
+  v_site := case when p_patch ? 'google_site' then p_patch ->> 'google_site' else v_row.google_site end;
+  v_host := case when p_patch ? 'site_host' then p_patch ->> 'site_host' else v_row.site_host end;
+
+  if v_row.google_site is not null and v_site is distinct from v_row.google_site then
+    if v_row.data_from is not null then
+      return false;
+    end if;
+    delete from public.site_visibility_daily where property_id = p_property;
+    delete from public.site_visibility_items where property_id = p_property;
+    update public.site_visibility_properties
+       set final_through = null, ai_final_through = null, collected_at = null, ai_collected_at = null,
+           ai_seen = false, items_at = null
+     where id = p_property;
+  end if;
+
+  update public.site_visibility_properties
+     set connect_tried = case when p_patch ? 'connect_tried' then (p_patch ->> 'connect_tried')::boolean else connect_tried end,
+         site_host = v_host,
+         google_site = v_site,
+         google_kind = case when p_patch ? 'google_kind' then p_patch ->> 'google_kind' else google_kind end,
+         state = case when p_patch ? 'state' then p_patch ->> 'state' else state end,
+         error_code = case when p_patch ? 'error_code' then p_patch ->> 'error_code' else error_code end,
+         error_since = case when p_patch ? 'error_since' then (p_patch ->> 'error_since')::date else error_since end,
+         busy_token = case when v_site is distinct from v_row.google_site or v_host <> v_row.site_host then null else busy_token end,
+         busy_until = case when v_site is distinct from v_row.google_site or v_host <> v_row.site_host then null else busy_until end
+   where id = p_property;
+  return true;
+end;
+$$;
+
+-- 수집·점검이 끝나고 적는 상태(정상/오류·오류 시작일·수집 시각·시도 시각). 작업 표를 쥔 실행만 쓸 수 있다 —
+-- 표를 잃은 옛 실행이 뒤늦게 새 실행의 상태를 덮지 못한다.
+create or replace function public.site_visibility_patch_run(p_property uuid, p_token uuid, p_patch jsonb)
+returns boolean
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_key text;
+begin
+  if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
+    raise exception 'site_visibility_patch_run: bad patch' using errcode = '22023';
+  end if;
+  for v_key in select jsonb_object_keys(p_patch) loop
+    if v_key not in ('state', 'error_code', 'error_since', 'collected_at', 'collect_tried_at', 'check_tried_at') then
+      raise exception 'site_visibility_patch_run: bad column' using errcode = '22023';
+    end if;
+  end loop;
+
+  update public.site_visibility_properties
+     set state = case when p_patch ? 'state' then p_patch ->> 'state' else state end,
+         error_code = case when p_patch ? 'error_code' then p_patch ->> 'error_code' else error_code end,
+         error_since = case when p_patch ? 'error_since' then (p_patch ->> 'error_since')::date else error_since end,
+         collected_at = case when p_patch ? 'collected_at' then (p_patch ->> 'collected_at')::timestamptz else collected_at end,
+         collect_tried_at = case when p_patch ? 'collect_tried_at' then (p_patch ->> 'collect_tried_at')::timestamptz else collect_tried_at end,
+         check_tried_at = case when p_patch ? 'check_tried_at' then (p_patch ->> 'check_tried_at')::timestamptz else check_tried_at end
+   where id = p_property and busy_token = p_token;
+  return found;
+end;
+$$;
 
 -- 권한: RLS 켬(정책 없음), 공개 역할 회수, service_role 만.
 do $$
@@ -416,7 +544,9 @@ revoke all on function public.site_visibility_apply_items(uuid, uuid, text, json
 revoke all on function public.site_visibility_apply_checks(uuid, uuid, text, jsonb) from public, anon, authenticated;
 revoke all on function public.site_visibility_save_logs(uuid, date, jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.site_visibility_replace_questions(uuid, jsonb) from public, anon, authenticated;
-revoke all on function public.site_visibility_change_address(uuid, text, boolean) from public, anon, authenticated;
+revoke all on function public.site_visibility_change_address(uuid, text, text, boolean) from public, anon, authenticated;
+revoke all on function public.site_visibility_connect(uuid, text, text, jsonb) from public, anon, authenticated;
+revoke all on function public.site_visibility_patch_run(uuid, uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.site_visibility_begin(uuid, integer) to service_role;
 grant execute on function public.site_visibility_end(uuid, uuid) to service_role;
 grant execute on function public.site_visibility_apply_daily(uuid, uuid, text, text, date, date, jsonb) to service_role;
@@ -424,7 +554,9 @@ grant execute on function public.site_visibility_apply_items(uuid, uuid, text, j
 grant execute on function public.site_visibility_apply_checks(uuid, uuid, text, jsonb) to service_role;
 grant execute on function public.site_visibility_save_logs(uuid, date, jsonb, jsonb) to service_role;
 grant execute on function public.site_visibility_replace_questions(uuid, jsonb) to service_role;
-grant execute on function public.site_visibility_change_address(uuid, text, boolean) to service_role;
+grant execute on function public.site_visibility_change_address(uuid, text, text, boolean) to service_role;
+grant execute on function public.site_visibility_connect(uuid, text, text, jsonb) to service_role;
+grant execute on function public.site_visibility_patch_run(uuid, uuid, jsonb) to service_role;
 
 notify pgrst, 'reload schema';
 

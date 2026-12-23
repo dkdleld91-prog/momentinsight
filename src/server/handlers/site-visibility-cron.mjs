@@ -1,7 +1,8 @@
 // '검색·AI 노출' 매일 수집(대표 승인 2026-12-23). 연결된 홈페이지마다 하루 한 번 구글 검색 숫자를 받고,
 // 등록된 홈페이지마다 하루 한 번 점검한다. 같은 날 다시 불려도 이미 시도한 곳은 건너뛴다(구글·홈페이지에 다시 묻지 않는다).
 // 호출: GitHub Actions(.github/workflows/site-visibility-cron.yml) → POST /api/site-visibility-cron (Authorization: Bearer 크론 비밀키).
-// 한 번에 약 4분까지만 일하고(함수 제한 300초), 못 한 곳 수를 remaining 으로 알려 준다 — 부르는 쪽이 이어서 다시 부른다.
+// 한 번에 약 4분 반까지만 일하고(함수 제한 300초), 못 한 곳 수를 remaining 으로 알려 준다 — 부르는 쪽이 잠시 뒤 다시 부른다.
+// 못 한 곳 = 시간이 모자라 시작 못 한 곳 + 다른 실행(손으로 누른 수집·점검)이 돌고 있던 곳 + 시작도 못 한 곳.
 // 응답과 기록에는 건수와 고정 코드만 남긴다. 홈페이지 주소·검색어·광고주 이름·구글이 준 글은 남기지 않는다(공개 저장소의 실행 기록).
 import { withSupabase } from "@supabase/server";
 import { cronAuthorized } from "../cron-auth.mjs";
@@ -74,6 +75,11 @@ export async function runSiteVisibilityCron({
     unsure: 0,
     checks: 0,
     checkFailed: 0,
+    // 다른 실행이 돌고 있어 이번에 못 한 곳 / 시작도 못 한 곳(DB 응답 없음 등). 둘 다 '남은 곳'에 넣어 부르는 쪽이 잠시 뒤 다시 부른다.
+    busy: 0,
+    notStarted: 0,
+    // 고르는 사이 손으로 누른 실행이 먼저 끝낸 곳(오늘 이미 했으므로 다시 묻지 않음).
+    skipped: 0,
     remaining: 0,
     codes: {},
   };
@@ -97,15 +103,23 @@ export async function runSiteVisibilityCron({
     .filter((property) => !triedToday(property.check_tried_at, todayKst) && !triedToday(property.checked_at, todayKst))
     .sort(oldestFirst("checked_at"));
 
+  // 다시 불러야 하는 곳 수(시간이 모자라 시작 못 함 + 다른 실행이 도는 중 + 시작도 못 함).
+  let again = 0;
   let collectLeft = collectDue.length;
   for (const property of collectDue) {
     if (overBudget()) break;
     collectLeft -= 1;
     try {
       const result = await collectProperty({
-        store, searchConsole, property, todayKst, nowMs: currentMs(), deadlineMs: Date.now() + SITE_VISIBILITY_COLLECT_BUDGET_MS,
+        store, searchConsole, property, todayKst, nowMs: currentMs(), onlyIfDue: true,
+        deadlineMs: Date.now() + SITE_VISIBILITY_COLLECT_BUDGET_MS,
       });
-      if (result?.ok) {
+      if (result?.skipped) summary.skipped += 1;
+      else if (result?.code === "busy") {
+        // 시도 시각이 적히지 않았으므로 다음 부름에서 다시 고른다.
+        summary.busy += 1;
+        again += 1;
+      } else if (result?.ok) {
         if (result.newDays > 0) summary.collected += 1;
         else summary.noNew += 1;
         if (result.aiFailed) summary.aiFailed += 1;
@@ -116,10 +130,10 @@ export async function runSiteVisibilityCron({
         count(summary.codes, result?.code);
       }
     } catch {
-      // 구글 탓이 아닌 오류(DB 등). 이 곳만 실패로 세고 다음 곳으로 간다. 오류 글은 남기지 않는다.
-      summary.failed += 1;
-      count(summary.codes, "internal");
-      await store.updateProperty(property.id, { collect_tried_at: new Date(currentMs()).toISOString() }).catch(() => {});
+      // 수집은 작업 표를 쥔 뒤의 오류를 스스로 'internal' 로 돌려준다. 여기까지 던져졌으면 시작도 못 한 것이다(DB 응답 없음 등).
+      // 구글에 묻지 않았으니 '오늘 시도함'을 적지 않고, 잠시 뒤 다시 부르게 한다. 오류 글은 남기지 않는다.
+      summary.notStarted += 1;
+      again += 1;
     }
   }
 
@@ -130,20 +144,26 @@ export async function runSiteVisibilityCron({
     try {
       // 점검은 시작할 때 스스로 '오늘 시도함'을 적는다 — 중간에 끊겨도 같은 날 다시 접속하지 않는다(하루 한 번).
       const result = await runHomepageCheck({
-        store, checkHomepage, property, todayKst, nowMs: currentMs(), options: { budgetMs: SITE_VISIBILITY_CHECK_BUDGET_MS },
+        store, checkHomepage, property, todayKst, nowMs: currentMs(), onlyIfDue: true,
+        options: { budgetMs: SITE_VISIBILITY_CHECK_BUDGET_MS },
       });
-      if (result?.ok) summary.checks += 1;
+      if (result?.skipped) summary.skipped += 1;
+      else if (result?.code === "busy") {
+        summary.busy += 1;
+        again += 1;
+      } else if (result?.ok) summary.checks += 1;
       else {
         summary.checkFailed += 1;
-        count(summary.codes, result?.code === "busy" || result?.code === "changed" ? result.code : "check_failed");
+        count(summary.codes, result?.code === "changed" || result?.code === "internal" ? result.code : "check_failed");
       }
     } catch {
-      summary.checkFailed += 1;
-      count(summary.codes, "internal");
+      // 수집과 같다: 여기까지 던져졌으면 시작도 못 한 것이다. 홈페이지를 열지 않았으니 잠시 뒤 다시 부르게 한다.
+      summary.notStarted += 1;
+      again += 1;
     }
   }
 
-  summary.remaining = collectLeft + checkLeft;
+  summary.remaining = collectLeft + checkLeft + again;
   return summary;
 }
 

@@ -27,7 +27,13 @@ export const RPC = Object.freeze({
   saveLogs: "site_visibility_save_logs",
   replaceQuestions: "site_visibility_replace_questions",
   changeAddress: "site_visibility_change_address",
+  connect: "site_visibility_connect",
+  patchRun: "site_visibility_patch_run",
 });
+
+// DB 함수가 받는 칸. 이 밖의 칸을 보내면 DB 가 오류를 낸다(메모리 저장소도 같게 던진다).
+export const CONNECT_COLUMNS = Object.freeze(["connect_tried", "site_host", "google_site", "google_kind", "state", "error_code", "error_since"]);
+export const RUN_COLUMNS = Object.freeze(["state", "error_code", "error_since", "collected_at", "collect_tried_at", "check_tried_at"]);
 
 const DAILY_COLUMNS = "property_id, day, scope, impressions, clicks, position";
 const ITEM_COLUMNS = "property_id, kind, rank, name, impressions, clicks, position";
@@ -35,6 +41,7 @@ const PAGE_SIZE = 1000; // Supabase 가 한 번에 돌려주는 줄 수의 기�
 export const UNIQUE_VIOLATION = "23505";
 const CHECK_VIOLATION = "23514";
 const BAD_ARGUMENT = "22023";
+const NO_PROPERTY = "P0002";
 
 export class StoreError extends Error {
   constructor(code = "") {
@@ -58,7 +65,10 @@ const itemRow = ({ name, impressions, clicks, position, range_start, range_end }
 const checkRow = ({ item_key, status, code, where_label, count, first_seen, last_seen }) => ({ item_key, status, code: code ?? "", where_label: where_label ?? "", count: count ?? null, first_seen, last_seen });
 const logRow = ({ ai, question, named, cited, cite_url, method }) => ({ ai, question, named: named === true, cited: cited === true, cite_url: cite_url ?? "", method: method ?? "manual" });
 const pairRow = ({ ai, question }) => ({ ai, question });
-const itemLists = (lists) => Object.fromEntries(Object.entries(lists ?? {}).map(([kind, rows]) => [kind, rows.map(itemRow)]));
+// 배열에 빈 자리(null)가 섞여 오면 그대로 보낸다 — DB 함수가 그 묶음을 통째로 거절한다(22023). 여기서 조용히 빼지 않는다.
+const each = (pick) => (row) => (row === null || row === undefined ? null : pick(row));
+const isMissing = (value) => value === null || value === undefined;
+const itemLists = (lists) => Object.fromEntries(Object.entries(lists ?? {}).map(([kind, rows]) => [kind, rows.map(each(itemRow))]));
 
 const emptyRows = () => ({ daily: [], items: [], checks: [], changes: [], questions: [], logs: [] });
 
@@ -144,7 +154,7 @@ export function createSupabaseStore(supabaseAdmin) {
     // 표를 잃었거나 연결한 구글 속성(googleSite)이 바뀌었으면 아무것도 바꾸지 않고 false.
     async applyDaily(id, token, googleSite, scope, from_, to, rows) {
       return (await call(RPC.applyDaily, {
-        p_property: id, p_token: token, p_google_site: googleSite, p_scope: scope, p_from: from_, p_to: to, p_rows: rows.map(dailyRow),
+        p_property: id, p_token: token, p_google_site: googleSite, p_scope: scope, p_from: from_, p_to: to, p_rows: rows.map(each(dailyRow)),
       })) === true;
     },
     // 많이 나온 검색어·쪽: lists 에 보낸 종류만 통째로 바꾼다(순위 = 배열 순서). done 이면 받은 시각(items_at)을 적는다.
@@ -157,16 +167,30 @@ export function createSupabaseStore(supabaseAdmin) {
     // 점검 결과: 보낸 칸만 바꾸고 점검한 시각을 적는다. '확인 못 함'은 저장된 '고칠 것'을 덮지 않는다(DB 도 지킨다).
     // 표를 잃었거나 주소(siteHost)가 바뀌었으면 아무것도 바꾸지 않고 false.
     async applyChecks(id, token, siteHost, rows) {
-      return (await call(RPC.applyChecks, { p_property: id, p_token: token, p_site_host: siteHost, p_rows: rows.map(checkRow) })) === true;
+      return (await call(RPC.applyChecks, { p_property: id, p_token: token, p_site_host: siteHost, p_rows: rows.map(each(checkRow)) })) === true;
     },
     async setCheckExcluded(propertyId, key, patch) {
       const rows = await run(from(TABLES.checks).update(patch).eq("property_id", propertyId).eq("item_key", key).select("id"));
       return (rows ?? []).length > 0;
     },
-    // 주소 바꾸기. clear 면 같은 묶음에서 옛 주소의 점검 결과·목록을 지우고 점검·목록 시각을 비운다(작업·기록·질문은 남긴다).
-    // 돌고 있던 실행의 작업 표도 무효가 된다. 없는 곳이면 false, 같은 주소가 이미 있으면 23505.
-    async changeAddress(id, siteHost, clear) {
-      return (await call(RPC.changeAddress, { p_property: id, p_site_host: siteHost, p_clear: clear === true })) === true;
+    // 주소 바꾸기. 그 홈페이지의 주소가 아직 expectedHost 이고 구글에 연결한 적이 없는 '권한 필요' 상태일 때만 바꾼다
+    // (사전 검사와 저장 사이에 연결이 끝났거나 주소가 이미 바뀌었으면 false — 아무것도 안 바뀐다).
+    // clear 면 같은 묶음에서 옛 주소의 점검 결과·목록을 지우고 점검·목록 시각을 비운다(작업·기록·질문은 남긴다).
+    // 같은 묶음에서 연결 확인 표시(connect_tried)를 처음으로 돌리고, 돌고 있던 실행의 작업 표를 무효로 한다. 같은 주소가 이미 있으면 23505.
+    async changeAddress(id, expectedHost, siteHost, clear) {
+      return (await call(RPC.changeAddress, { p_property: id, p_expected_host: expectedHost, p_site_host: siteHost, p_clear: clear === true })) === true;
+    },
+    // 연결 확인이 쓰는 저장 전부(확인했다는 표시만 / 권한 잃음 / 연결됨). patch 에 쓸 수 있는 칸은 CONNECT_COLUMNS 뿐이다.
+    // 그 홈페이지의 주소가 expectedHost, 연결한 구글 속성이 expectedGoogleSite(없으면 null) 그대로이고 멈춘 곳이 아닐 때만 적용한다.
+    // 구글 속성이 다른 값으로 바뀌는 경우: 숫자를 받은 곳(data_from 있음)이면 거절(false), 아니면 같은 묶음에서 그 곳의 날짜 숫자·목록을 지우고
+    // 어디까지 받았는지를 비운다(새 속성은 처음부터 읽는다). 구글 속성이나 주소가 바뀌면 돌고 있던 실행의 작업 표도 무효가 된다.
+    async connectSite(id, expectedHost, expectedGoogleSite, patch) {
+      return (await call(RPC.connect, { p_property: id, p_expected_host: expectedHost, p_expected_google_site: expectedGoogleSite ?? null, p_patch: { ...patch } })) === true;
+    },
+    // 작업 표를 쥔 실행만 쓸 수 있는 상태 저장(RUN_COLUMNS 의 칸만). 표가 내 것이 아니면 false —
+    // 늦게 끝난 옛 실행이 새 실행의 상태를 덮지 못한다.
+    async patchRun(id, token, patch) {
+      return (await call(RPC.patchRun, { p_property: id, p_token: token, p_patch: { ...patch } })) === true;
     },
 
     async getWork(propertyId, workId) {
@@ -183,12 +207,12 @@ export function createSupabaseStore(supabaseAdmin) {
 
     // 질문 목록을 통째로 바꾼다(자리 = 배열 순서). 한 묶음이라 반쯤 바뀐 목록이 남지 않는다.
     async saveQuestions(propertyId, questions) {
-      await call(RPC.replaceQuestions, { p_property: propertyId, p_questions: [...questions] });
+      await call(RPC.replaceQuestions, { p_property: propertyId, p_questions: [...questions].map((question) => question ?? null) });
     },
 
     // 그날의 기록 저장(같은 날·같은 AI·같은 질문은 한 줄 — 덮어쓴다)과 지우기(pairs)를 한 묶음으로. 지운 줄 [{ ai, question }] 을 돌려준다.
     async saveLogs(propertyId, day, rows, pairs) {
-      const removed = await call(RPC.saveLogs, { p_property: propertyId, p_day: day, p_rows: rows.map(logRow), p_delete: pairs.map(pairRow) });
+      const removed = await call(RPC.saveLogs, { p_property: propertyId, p_day: day, p_rows: rows.map(each(logRow)), p_delete: pairs.map(each(pairRow)) });
       return Array.isArray(removed) ? removed.map(pairRow) : [];
     },
     async deleteLog(propertyId, logId) {
@@ -208,6 +232,7 @@ const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isPosition = (value) => value === null || value === undefined || Number.isFinite(value);
 const lengthOf = (value) => Array.from(String(value)).length;
 const LOG_AIS = ["chatgpt", "perplexity", "gemini", "naver"];
+const isHost = (value) => typeof value === "string" && value === value.toLowerCase() && value.length >= 4 && value.length <= 253; // DB 의 site_host 조건
 const bad = (code = CHECK_VIOLATION) => new StoreError(code);
 // DB 의 greatest·least 처럼 빈 값은 건너뛴다.
 const greatest = (a, b) => (!a ? b ?? null : !b ? a : a > b ? a : b);
@@ -307,6 +332,7 @@ export function createMemoryStore(seed = {}) {
       if (!found || !run || (found.google_site ?? null) !== (googleSite ?? null)) return false;
       // 먼저 다 검사한다(하나라도 틀리면 아무것도 바꾸지 않는다)
       const list = Array.isArray(rows) ? rows : [];
+      if (list.some(isMissing)) throw bad(BAD_ARGUMENT); // 빈 자리(null)가 섞인 묶음은 통째로 거절
       for (const row of list) {
         if (!isDay(row?.day) || !Number.isSafeInteger(row.impressions) || !Number.isSafeInteger(row.clicks) || !isPosition(row.position)) throw bad(BAD_ARGUMENT);
       }
@@ -334,7 +360,7 @@ export function createMemoryStore(seed = {}) {
       if (!found || !run || (found.google_site ?? null) !== (googleSite ?? null)) return false;
       const entries = Object.entries(lists ?? {});
       for (const [kind, rows] of entries) {
-        if (!ITEM_KINDS.includes(kind) || !Array.isArray(rows)) throw bad(BAD_ARGUMENT);
+        if (!ITEM_KINDS.includes(kind) || !Array.isArray(rows) || rows.some(isMissing)) throw bad(BAD_ARGUMENT);
         if (rows.length > 200) throw bad();
         for (const row of rows) {
           if (typeof row?.name !== "string" || lengthOf(row.name) < 1 || lengthOf(row.name) > 2048 || !isCount(row.impressions) || !isCount(row.clicks)
@@ -352,6 +378,7 @@ export function createMemoryStore(seed = {}) {
       const found = propertyOf(id);
       const run = runOf(id, token);
       if (!found || !run || found.site_host !== siteHost) return false;
+      if ((Array.isArray(rows) ? rows : []).some(isMissing)) throw bad(BAD_ARGUMENT);
       const list = (Array.isArray(rows) ? rows : []).map(checkRow);
       for (const row of list) {
         if (typeof row.item_key !== "string" || lengthOf(row.item_key) < 1 || lengthOf(row.item_key) > 40 || !["bad", "unknown", "ok"].includes(row.status)
@@ -372,18 +399,55 @@ export function createMemoryStore(seed = {}) {
       if (found) Object.assign(found, copy(patch));
       return Boolean(found);
     },
-    async changeAddress(id, siteHost, clear) {
+    async changeAddress(id, expectedHost, siteHost, clear) {
       const found = propertyOf(id);
-      if (!found) return false;
-      if (typeof siteHost !== "string" || siteHost !== siteHost.toLowerCase() || siteHost.length < 4 || siteHost.length > 253) throw bad();
+      // 주소가 그대로이고, 구글에 연결한 적이 없는 '권한 필요' 상태일 때만
+      if (!found || found.site_host !== expectedHost || found.google_site || found.final_through || found.state !== "perm") return false;
+      if (!isHost(siteHost)) throw bad();
       if (db.properties.some((row) => row !== found && row.site_host === siteHost)) throw new StoreError(UNIQUE_VIOLATION);
       if (clear === true) {
         remove("checks", (row) => row.property_id !== id);
         remove("items", (row) => row.property_id !== id);
         Object.assign(found, { checked_at: null, check_tried_at: null, items_at: null });
       }
-      Object.assign(found, { site_host: siteHost, updated_at: now() });
+      Object.assign(found, { site_host: siteHost, connect_tried: false, updated_at: now() });
       runs.delete(id); // 돌고 있던 실행의 저장은 거절된다
+      return true;
+    },
+    async connectSite(id, expectedHost, expectedGoogleSite, patch) {
+      const keys = Object.keys(patch ?? {});
+      if (!patch || keys.some((key) => !CONNECT_COLUMNS.includes(key))) throw bad(BAD_ARGUMENT);
+      const found = propertyOf(id);
+      if (!found || found.site_host !== expectedHost || (found.google_site ?? null) !== (expectedGoogleSite ?? null) || found.paused === true) return false;
+      const next = { ...found, ...copy(patch) };
+      const siteChanged = (next.google_site ?? null) !== (found.google_site ?? null);
+      const hostChanged = next.site_host !== found.site_host;
+      // 쓰던 속성이 다른 것으로 바뀌는가(처음 연결하는 것은 바뀌는 것이 아니다)
+      const switched = Boolean(found.google_site) && siteChanged;
+      // 숫자를 받은 곳은 다른 속성으로 바꾸지 않는다(속성이 바뀌면 세는 범위가 달라져 쌓인 숫자와 섞인다)
+      if (switched && found.data_from) return false;
+      // DB 조건과 같게 먼저 다 본다(하나라도 틀리면 아무것도 바꾸지 않는다)
+      if (!isHost(next.site_host) || !["perm", "ok", "error"].includes(next.state) || !(isMissing(next.google_kind) || ["domain", "prefix"].includes(next.google_kind))
+        || !(isMissing(next.connect_tried) || typeof next.connect_tried === "boolean") || !(isMissing(next.error_since) || isDay(next.error_since))) throw bad();
+      if (hostChanged && db.properties.some((row) => row !== found && row.site_host === next.site_host)) throw new StoreError(UNIQUE_VIOLATION);
+      if (switched) {
+        // 새 속성은 처음부터 읽는다: 옛 속성의 날짜 숫자·목록과 '어디까지 받았는지'를 함께 비운다
+        remove("daily", (row) => row.property_id !== id);
+        remove("items", (row) => row.property_id !== id);
+        Object.assign(found, { final_through: null, ai_final_through: null, collected_at: null, ai_collected_at: null, ai_seen: false, items_at: null });
+      }
+      Object.assign(found, copy(patch), { updated_at: now() });
+      if (siteChanged || hostChanged) runs.delete(id); // 돌고 있던 실행의 저장은 거절된다
+      return true;
+    },
+    async patchRun(id, token, patch) {
+      const keys = Object.keys(patch ?? {});
+      if (!patch || keys.some((key) => !RUN_COLUMNS.includes(key))) throw bad(BAD_ARGUMENT);
+      const found = propertyOf(id);
+      if (!found || !runOf(id, token)) return false;
+      const next = { ...found, ...copy(patch) };
+      if (!["perm", "ok", "error"].includes(next.state) || !(isMissing(next.error_since) || isDay(next.error_since))) throw bad();
+      Object.assign(found, copy(patch), { updated_at: now() });
       return true;
     },
 
@@ -407,16 +471,17 @@ export function createMemoryStore(seed = {}) {
 
     async saveQuestions(propertyId, questions) {
       const list = [...questions];
-      if (list.length && !propertyOf(propertyId)) throw bad("23503"); // 없는 홈페이지에 줄을 넣을 수 없다
+      if (list.some(isMissing)) throw bad(BAD_ARGUMENT);
+      if (!propertyOf(propertyId)) throw bad(NO_PROPERTY); // 없는 홈페이지(DB 함수가 그 행을 먼저 잠근다)
       if (list.length > 5 || list.some((question) => typeof question !== "string" || lengthOf(question) < 1 || lengthOf(question) > 80)) throw bad();
       remove("questions", (row) => row.property_id !== propertyId);
       db.questions.push(...list.map((question, index) => ({ property_id: propertyId, position: index + 1, question })));
     },
 
     async saveLogs(propertyId, day, rows, pairs) {
-      if (!isDay(day)) throw bad(BAD_ARGUMENT);
+      if (!isDay(day) || rows.some(isMissing) || pairs.some(isMissing)) throw bad(BAD_ARGUMENT);
       const list = rows.map(logRow);
-      if (list.length && !propertyOf(propertyId)) throw bad("23503"); // 없는 홈페이지에 줄을 넣을 수 없다
+      if (!propertyOf(propertyId)) throw bad(NO_PROPERTY); // 없는 홈페이지(DB 함수가 그 행을 먼저 잠근다)
       for (const row of list) {
         if (!LOG_AIS.includes(row.ai) || typeof row.question !== "string" || lengthOf(row.question) < 1 || lengthOf(row.question) > 80
           || lengthOf(row.cite_url) > 300 || !["manual", "api"].includes(row.method)) throw bad();

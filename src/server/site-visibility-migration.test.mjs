@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { PGlite } from "@electric-sql/pglite";
 
-// '검색·AI 노출' 표 7개와 묶음 저장 함수 8개(2026-12-23). 대표가 Supabase SQL Editor 에서 실행하는 원문을 실제 Postgres(PGlite)로
+// '검색·AI 노출' 표 7개와 묶음 저장 함수 10개(2026-12-23). 대표가 Supabase SQL Editor 에서 실행하는 원문을 실제 Postgres(PGlite)로
 // 돌려 재실행 안전·권한·제약·광고주 삭제 시 함께 삭제·되돌리기·확인문을 확인한다.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -62,8 +62,8 @@ test("원문: docs/sql 사본과 같고 한 묶음이며 순위 표 이름이 �
   assert.ok(deletes.length > 0);
   for (const target of deletes) assert.ok(TABLES.map((table) => `public.${table}`).includes(target), target);
   // 함수는 모두 이름 찾는 길을 비워 두고(search_path = '') 표 이름을 public. 까지 적는다.
-  assert.equal((migration.match(/create or replace function public\.site_visibility_/gu) || []).length, 8);
-  assert.equal((migration.match(/set search_path = ''/gu) || []).length, 8);
+  assert.equal((migration.match(/create or replace function public\.site_visibility_/gu) || []).length, 10);
+  assert.equal((migration.match(/set search_path = ''/gu) || []).length, 10);
   assert.doesNotMatch(migration, /security definer/iu);
   assert.doesNotMatch(fs.readFileSync(ROLLBACK, "utf8"), /naver_|coupang_|public\.clients/iu);
 });
@@ -75,7 +75,7 @@ test("두 번 실행해도 안전하고 표 7개가 service_role 전용이다", 
   const verify = await db.query(fs.readFileSync(VERIFY, "utf8"));
   assert.deepEqual(
     { ...verify.rows[0] },
-    { tables: 7, rls_on: 7, open_to_public: 0, functions: 8, functions_open: 0, properties: 0 },
+    { tables: 7, rls_on: 7, open_to_public: 0, functions: 10, functions_open: 0, properties: 0 },
   );
   const grants = await db.query(`
     select table_name, string_agg(privilege_type, ',' order by privilege_type) as privileges
@@ -172,10 +172,10 @@ test("되돌리기: 표 7개만 지우고 광고주 표는 남는다. 다시 적
   await db.exec(migration);
   const again = await db.query(fs.readFileSync(VERIFY, "utf8"));
   assert.equal(again.rows[0].tables, 7);
-  assert.equal(again.rows[0].functions, 8);
+  assert.equal(again.rows[0].functions, 10);
 });
 
-// ───────── 묶음 저장 함수 8개
+// ───────── 묶음 저장 함수 10개
 
 const one = async (db, sql, params = []) => ({ ...(await db.query(sql, params)).rows[0] });
 const prop = (db) => one(db, `select final_through::text, ai_final_through::text, data_from::text, ai_seen, items_at is not null as has_items,
@@ -340,9 +340,12 @@ test("AI 기록·질문: 저장과 지우기가 한 묶음이라 실패하면 �
   assert.deepEqual(await questions(), []);
 });
 
-test("주소 바꾸기: 옛 주소의 점검 결과·목록을 같은 묶음에서 지우고, 실패하면 아무것도 지우지 않는다", async () => {
-  const db = await seeded();
+test("주소 바꾸기: 조건을 다시 보고, 옛 주소의 점검 결과·목록을 같은 묶음에서 지우며, 실패하면 아무것도 지우지 않는다", async () => {
+  const db = await freshDb();
+  await db.exec(migration);
+  // 구글에 연결하기 전인 곳(권한 필요 상태)
   await db.exec(`
+    insert into public.site_visibility_properties (id, client_id, site_host, connect_tried) values ('${P}', '${A}', 'example-a.co.kr', true);
     insert into public.site_visibility_properties (label, site_host) values ('우리 홈페이지', 'taken.example.com');
     insert into public.site_visibility_checks (property_id, item_key, status, first_seen, last_seen, excluded) values ('${P}', '제목', 'bad', '2026-12-20', '2026-12-23', true);
     insert into public.site_visibility_items (property_id, kind, rank, name, range_start, range_end) values ('${P}', 'page', 1, '/', '2026-11-23', '2026-12-20');
@@ -350,20 +353,120 @@ test("주소 바꾸기: 옛 주소의 점검 결과·목록을 같은 묶음에�
     insert into public.site_visibility_questions (property_id, position, question) values ('${P}', 1, '질문');
     update public.site_visibility_properties set checked_at = now(), check_tried_at = now(), items_at = now() where id = '${P}';`);
   const count = async (table) => (await one(db, `select count(*)::int as n from public.${table} where property_id = '${P}'`)).n;
+  const change = (expected, next, clear) => one(db, `select public.site_visibility_change_address('${P}', '${expected}', '${next}', ${clear}) as ok`);
   // 이미 있는 주소로는 못 바꾼다 → 점검 결과가 그대로 남는다
-  assert.ok(await fails(db, `select public.site_visibility_change_address('${P}', 'taken.example.com', true)`, /site_visibility_properties_host_key/u));
+  assert.ok(await fails(db, `select public.site_visibility_change_address('${P}', 'example-a.co.kr', 'taken.example.com', true)`, /site_visibility_properties_host_key/u));
   assert.deepEqual([await count("site_visibility_checks"), await count("site_visibility_items"), (await prop(db)).site_host], [1, 1, "example-a.co.kr"]);
-  // www 만 다른 같은 홈페이지: 지우지 않는다
+  // 화면이 알던 주소가 지금 주소와 다르면(그 사이 바뀜) 거절
+  assert.equal((await change("old.example.com", "new.example.com", true)).ok, false);
+  assert.equal(await count("site_visibility_checks"), 1);
+  // www 만 다른 같은 홈페이지: 지우지 않는다. 연결 확인은 처음부터 다시(connect_tried = false). 쥐고 있던 작업 표는 무효.
   const token = await begin(db);
-  assert.equal((await one(db, `select public.site_visibility_change_address('${P}', 'www.example-a.co.kr', false) as ok`)).ok, true);
+  assert.equal((await change("example-a.co.kr", "www.example-a.co.kr", false)).ok, true);
   assert.deepEqual([await count("site_visibility_checks"), (await prop(db)).checked, (await prop(db)).busy_token], [1, true, null]);
-  // 돌고 있던 점검의 저장은 거절된다(작업 표가 무효)
-  assert.equal((await one(db, `select public.site_visibility_apply_checks('${P}', '${token}', 'www.example-a.co.kr', '[]'::jsonb) as ok`)).ok, false);
+  assert.equal((await one(db, `select connect_tried from public.site_visibility_properties where id = '${P}'`)).connect_tried, false);
+  assert.equal((await one(db, `select public.site_visibility_apply_checks('${P}', '${token}', 'www.example-a.co.kr', '[]'::jsonb) as ok`)).ok, false, "돌고 있던 점검의 저장은 거절된다");
   // 다른 홈페이지로: 점검 결과·목록·점검 시각을 지우고 작업·질문은 남긴다
-  assert.equal((await one(db, `select public.site_visibility_change_address('${P}', 'new.example.com', true) as ok`)).ok, true);
+  assert.equal((await change("www.example-a.co.kr", "new.example.com", true)).ok, true);
   const after = await prop(db);
   assert.deepEqual(
     [await count("site_visibility_checks"), await count("site_visibility_items"), await count("site_visibility_changes"), await count("site_visibility_questions"), after.site_host, after.checked, after.check_tried, after.has_items],
     [0, 0, 1, 1, "new.example.com", false, false, false]);
-  assert.equal((await one(db, `select public.site_visibility_change_address(gen_random_uuid(), 'x.example.com', true) as ok`)).ok, false);
+  // 그 사이 구글에 연결됐으면(다른 창·정기 실행) 주소를 바꿀 수 없다
+  await db.exec(`update public.site_visibility_properties set google_site = 'sc-domain:new.example.com', google_kind = 'domain', state = 'ok' where id = '${P}'`);
+  assert.equal((await change("new.example.com", "other.example.com", true)).ok, false);
+  await db.exec(`update public.site_visibility_properties set state = 'perm' where id = '${P}'`);
+  assert.equal((await change("new.example.com", "other.example.com", true)).ok, false, "권한이 끊긴 곳도 연결했던 곳이면 못 바꾼다");
+  assert.equal((await prop(db)).site_host, "new.example.com");
+  assert.equal((await one(db, `select public.site_visibility_change_address(gen_random_uuid(), 'x.example.com', 'y.example.com', true) as ok`)).ok, false);
+});
+
+test("연결 저장: 확인을 시작할 때 본 주소·구글 속성이 그대로일 때만 적용한다", async () => {
+  const db = await freshDb();
+  await db.exec(migration);
+  await db.exec(`insert into public.site_visibility_properties (id, client_id, site_host) values ('${P}', '${A}', 'a.example.com')`);
+  const connect = (host, site, patch) => one(db, `select public.site_visibility_connect('${P}', '${host}', ${site === null ? "null" : `'${site}'`}, '${json(patch)}'::jsonb) as ok`);
+  const state = () => one(db, `select site_host, google_site, google_kind, state, error_code, error_since::text, connect_tried, final_through::text, data_from::text, busy_token from public.site_visibility_properties where id = '${P}'`);
+  // 확인했다는 표시만
+  assert.equal((await connect("a.example.com", null, { connect_tried: true })).ok, true);
+  assert.equal((await state()).connect_tried, true);
+  // 구글 목록을 기다리는 사이 주소가 b 로 바뀌었다 → 옛 주소 기준의 연결은 거절되고 아무것도 붙지 않는다
+  await db.exec(`select public.site_visibility_change_address('${P}', 'a.example.com', 'b.example.com', true)`);
+  assert.equal((await connect("a.example.com", null, { connect_tried: true, google_site: "https://a.example.com/", google_kind: "prefix", state: "ok" })).ok, false);
+  assert.deepEqual(await state().then(({ site_host, google_site, state: value }) => [site_host, google_site, value]), ["b.example.com", null, "perm"]);
+  // 지금 주소 기준이면 연결된다
+  assert.equal((await connect("b.example.com", null, { connect_tried: true, google_site: "sc-domain:b.example.com", google_kind: "domain", state: "ok" })).ok, true);
+  assert.deepEqual(await state().then(({ google_site, google_kind, state: value }) => [google_site, google_kind, value]), ["sc-domain:b.example.com", "domain", "ok"]);
+  // 다른 실행이 이미 연결했는데 '연결 전'이라고 알고 온 저장은 거절
+  assert.equal((await connect("b.example.com", null, { google_site: "https://b.example.com/", google_kind: "prefix", state: "ok" })).ok, false);
+  // 숫자를 받기 전: 다른 속성으로 바꾸면 남은 줄과 '어디까지 받았는지'를 비우고, 돌던 실행의 표도 무효로 한다
+  const token = await begin(db);
+  await db.exec(`
+    insert into public.site_visibility_daily (property_id, day, scope, impressions) values ('${P}', '2026-12-20', 'ai', 3);
+    insert into public.site_visibility_items (property_id, kind, rank, name, range_start, range_end) values ('${P}', 'page', 1, '/', '2026-11-23', '2026-12-20');
+    update public.site_visibility_properties set final_through = '2026-12-20', ai_final_through = '2026-12-20', collected_at = now(), items_at = now(), ai_seen = true where id = '${P}';`);
+  assert.equal((await connect("b.example.com", "sc-domain:b.example.com", { google_site: "https://b.example.com/", google_kind: "prefix", state: "ok" })).ok, true);
+  const switched = await state();
+  assert.deepEqual([switched.google_site, switched.final_through, switched.busy_token], ["https://b.example.com/", null, null]);
+  assert.equal((await one(db, `select count(*)::int as n from public.site_visibility_daily where property_id = '${P}'`)).n, 0);
+  assert.equal((await one(db, `select count(*)::int as n from public.site_visibility_items where property_id = '${P}'`)).n, 0);
+  assert.equal((await one(db, `select public.site_visibility_apply_daily('${P}', '${token}', 'sc-domain:b.example.com', 'all', '2026-12-19', '2026-12-20', '[]'::jsonb) as ok`)).ok, false);
+  // 숫자를 받은 뒤(늦게 끝난 연결 확인이 data_from 없음으로 알고 와도): 다른 속성으로 바꾸지 않는다
+  const held = await begin(db);
+  await db.exec(`select public.site_visibility_apply_daily('${P}', '${held}', 'https://b.example.com/', 'all', '2026-12-10', '2026-12-20', '${json([{ day: "2026-12-12", impressions: 5, clicks: 0, position: 3 }])}'::jsonb)`);
+  assert.equal((await connect("b.example.com", "https://b.example.com/", { google_site: "sc-domain:b.example.com", google_kind: "domain", state: "ok" })).ok, false);
+  assert.deepEqual(await state().then(({ google_site, data_from, final_through }) => [google_site, data_from, final_through]), ["https://b.example.com/", "2026-12-12", "2026-12-20"]);
+  // 같은 속성 그대로면 상태만 고친다(권한 잃음 표시). 숫자·작업 표는 그대로.
+  assert.equal((await connect("b.example.com", "https://b.example.com/", { connect_tried: true, state: "perm", error_code: "google_site_missing", error_since: "2026-12-23" })).ok, true);
+  const lost = await state();
+  assert.deepEqual([lost.state, lost.error_code, lost.error_since, lost.data_from, lost.busy_token === held], ["perm", "google_site_missing", "2026-12-23", "2026-12-12", true]);
+  // 멈춘 곳·모르는 칸은 거절
+  await db.exec(`update public.site_visibility_properties set paused = true where id = '${P}'`);
+  assert.equal((await connect("b.example.com", "https://b.example.com/", { connect_tried: true })).ok, false);
+  assert.ok(await fails(db, `select public.site_visibility_connect('${P}', 'b.example.com', 'https://b.example.com/', '${json({ data_from: "2020-01-01" })}'::jsonb)`, /bad column/u));
+});
+
+test("실행 상태 저장: 작업 표를 쥔 실행만 쓰고, 표를 잃은 옛 실행은 새 실행의 상태를 덮지 못한다", async () => {
+  const db = await seeded();
+  const state = () => one(db, `select state, error_code, error_since::text, collected_at is not null as collected, collect_tried_at is not null as tried from public.site_visibility_properties where id = '${P}'`);
+  const patch = (token, value) => one(db, `select public.site_visibility_patch_run('${P}', '${token}', '${json(value)}'::jsonb) as ok`);
+  const first = await begin(db);
+  await db.exec(`update public.site_visibility_properties set busy_until = now() - interval '1 second' where id = '${P}'`);
+  const second = await begin(db);
+  // 새 실행이 권한 거절을 적었다
+  assert.equal((await patch(second, { state: "perm", error_code: "google_permission_denied", error_since: "2026-12-23", collect_tried_at: "2026-12-23T06:12:00Z" })).ok, true);
+  // 늦게 끝난 옛 실행의 '정상'은 거절된다
+  assert.equal((await patch(first, { state: "ok", error_code: null, error_since: null, collected_at: "2026-12-23T06:10:30Z" })).ok, false);
+  assert.deepEqual(await state(), { state: "perm", error_code: "google_permission_denied", error_since: "2026-12-23", collected: false, tried: true });
+  // 보낸 칸만 바뀐다. null 은 '비운다'는 뜻이다.
+  assert.equal((await patch(second, { error_code: null, error_since: null, state: "ok", collected_at: "2026-12-23T06:13:00Z" })).ok, true);
+  assert.deepEqual(await state(), { state: "ok", error_code: null, error_since: null, collected: true, tried: true });
+  assert.ok(await fails(db, `select public.site_visibility_patch_run('${P}', '${second}', '${json({ final_through: "2030-01-01" })}'::jsonb)`, /bad column/u));
+  assert.ok(await fails(db, `select public.site_visibility_patch_run('${P}', '${second}', '${json({ state: "paused" })}'::jsonb)`, /site_visibility_properties_state/u));
+});
+
+test("잘못된 입력(null·배열 아님)은 말없이 지우지 않고 거절한다", async () => {
+  const db = await seeded();
+  const token = await begin(db);
+  await db.exec(`
+    select public.site_visibility_apply_daily('${P}', '${token}', 'sc-domain:example-a.co.kr', 'all', '2026-12-10', '2026-12-12', '${json([{ day: "2026-12-11", impressions: 7, clicks: 0, position: 2 }])}'::jsonb);
+    select public.site_visibility_replace_questions('${P}', '["질문"]'::jsonb);`);
+  for (const sql of [
+    `select public.site_visibility_apply_daily('${P}', '${token}', 'sc-domain:example-a.co.kr', 'all', '2026-12-10', '2026-12-12', null)`,
+    `select public.site_visibility_apply_daily('${P}', '${token}', 'sc-domain:example-a.co.kr', 'all', '2026-12-10', '2026-12-12', '{}'::jsonb)`,
+    `select public.site_visibility_apply_daily('${P}', '${token}', 'sc-domain:example-a.co.kr', 'all', '2026-12-10', '2026-12-12', '[{"impressions":1,"clicks":0}]'::jsonb)`,
+    `select public.site_visibility_apply_items('${P}', '${token}', 'sc-domain:example-a.co.kr', null, true)`,
+    `select public.site_visibility_apply_items('${P}', '${token}', 'sc-domain:example-a.co.kr', '{"query":null}'::jsonb, true)`,
+    `select public.site_visibility_apply_checks('${P}', '${token}', 'example-a.co.kr', null)`,
+    `select public.site_visibility_save_logs('${P}', '2026-12-22', null, '[]'::jsonb)`,
+    `select public.site_visibility_save_logs('${P}', '2026-12-22', '[]'::jsonb, null)`,
+    `select public.site_visibility_replace_questions('${P}', null)`,
+    `select public.site_visibility_connect('${P}', 'example-a.co.kr', 'sc-domain:example-a.co.kr', null)`,
+    `select public.site_visibility_patch_run('${P}', '${token}', null)`,
+  ]) assert.ok(await fails(db, sql, /bad (rows|lists|kind|input|patch)/u), sql);
+  assert.deepEqual(await days(db), ["2026-12-11=7"]);
+  assert.equal((await one(db, `select count(*)::int as n from public.site_visibility_questions where property_id = '${P}'`)).n, 1);
+  // 없는 홈페이지의 기록·질문 저장은 오류다(말없이 지나가지 않는다)
+  assert.ok(await fails(db, `select public.site_visibility_save_logs(gen_random_uuid(), '2026-12-22', '[]'::jsonb, '[]'::jsonb)`, /no such homepage/u));
+  assert.ok(await fails(db, `select public.site_visibility_replace_questions(gen_random_uuid(), '[]'::jsonb)`, /no such homepage/u));
 });

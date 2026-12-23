@@ -788,6 +788,69 @@ test("도착한 호스트의 robots.txt 를 읽지 못했을 때만 확인 못 �
   assert.equal(cut.by["검색 허용"].reason, "skipped");
 });
 
+test("출발 호스트의 robots.txt 를 거절당했으면, 도착한 호스트가 허용이어도 검색 허용은 정상이 아니다", async () => {
+  for (const [status, reason] of [[403, "blocked"], [401, "unreadable"], [400, "unreadable"]]) {
+    const result = await run(wwwSite({}, { "/robots.txt": { status, body: "" } }));
+    assert.deepEqual(result.by["검색 허용"], { key: "검색 허용", status: "unknown", code: "index_unknown", where: "", count: null, reason }, String(status));
+    assert.equal(result.calls.includes(`https://www.${HOST}/robots.txt`), true, "도착한 호스트의 규칙은 읽는다");
+    for (const key of ["접속", "제목", "큰 제목", "검색용 정보", "사이트맵"]) assert.equal(result.by[key].status, "ok", `${key} ${status}`);
+  }
+  // 출발 호스트에 robots.txt 가 없는 것(404·410)은 분명하다 → 도착한 호스트의 규칙으로 판정
+  assert.equal((await run(wwwSite({}, { "/robots.txt": null }))).by["검색 허용"].status, "ok");
+  assert.equal((await run(wwwSite({}, { "/robots.txt": { status: 410, body: "" } }))).by["검색 허용"].status, "ok");
+  // 도착한 호스트에서 막힌 것이 확실하면 고칠 것 그대로
+  const shut = await run(wwwSite({ "/robots.txt": googleRobots("Disallow: /") }, { "/robots.txt": { status: 403, body: "" } }));
+  assert.deepEqual(shut.by["검색 허용"], ROBOTS_BAD);
+  const marked = await run(wwwSite({ "/": page({ head: `${ORG}<meta name="robots" content="noindex">` }) }, { "/robots.txt": { status: 403, body: "" } }));
+  assert.equal(marked.by["검색 허용"].code, "noindex");
+  assert.equal(marked.by["검색 허용"].where, "첫 화면");
+  // 둘 다 거절당했을 때도 확인 못 함
+  const both = await run(wwwSite({ "/robots.txt": { status: 401, body: "" } }, { "/robots.txt": { status: 403, body: "" } }));
+  assert.equal(both.by["검색 허용"].status, "unknown");
+});
+
+test("사이트맵 선언은 적힌 주소 그대로만 다룬다 (호스트를 바꿔 읽지 않는다)", async () => {
+  const map = (...urls) => ({ type: "application/xml", body: `<?xml version="1.0"?><urlset>${urls.map((url) => `<url><loc>${url}</loc></url>`).join("")}</urlset>` });
+  const declare = (...lines) => robotsTxt(`User-agent: *\nAllow: /\n${lines.map((line) => `Sitemap: ${line}\n`).join("")}`);
+  // ① www 쪽 robots.txt 에 www 주소의 사이트맵이 적혀 있다 → 그 주소를 읽는다
+  const exact = await run(wwwSite({ "/robots.txt": declare(`https://www.${HOST}/sitemap.xml`) }));
+  assert.equal(exact.by["사이트맵"].status, "ok");
+  assert.deepEqual(exact.calls.slice(3, 5), [`https://www.${HOST}/robots.txt`, `https://www.${HOST}/sitemap.xml`]);
+  // ② Sitemap 줄이 없다 → 기본 자리(지금 읽는 호스트의 /sitemap.xml)를 본다
+  const standard = await run(wwwSite());
+  assert.equal(standard.by["사이트맵"].status, "ok");
+  assert.equal(standard.calls[4], `https://www.${HOST}/sitemap.xml`);
+  // ③ www 홈페이지인데 www 없는 주소가 적혀 있다 → www 로 바꿔 읽지 않고, 적힌 주소(다른 호스트)도 읽지 않는다
+  const routes = wwwSite({ "/robots.txt": declare(`https://${HOST}/maps.xml`), "/maps.xml": map(`https://www.${HOST}/about`), "/sitemap.xml": null }, { "/maps.xml": map(`https://${HOST}/about`) });
+  const other = await run(routes);
+  assert.equal(other.calls.some((href) => href.endsWith("/maps.xml")), false, "어느 호스트의 maps.xml 도 읽지 않는다");
+  assert.deepEqual(other.by["사이트맵"], { key: "사이트맵", status: "unknown", code: "sitemap_unknown", where: "", count: null, reason: "manual" });
+  //    기본 자리에 사이트맵이 있으면 그것으로 정상
+  const otherButStandard = await run(wwwSite({ "/robots.txt": declare(`https://${HOST}/maps.xml`) }));
+  assert.equal(otherButStandard.by["사이트맵"].status, "ok");
+  assert.equal(otherButStandard.calls.some((href) => href.endsWith("/maps.xml")), false);
+  // ④ www 없는 홈페이지에 www 주소·http 주소·다른 하위 호스트 주소가 적혀 있을 때도 같다
+  for (const line of [`https://www.${HOST}/maps.xml`, `http://${HOST}/maps.xml`, `https://cdn.${HOST}/maps.xml`, `https://${HOST}:8443/maps.xml`]) {
+    const result = await run(goodSite({ "/robots.txt": declare(line), "/maps.xml": map(`${ORIGIN}/about`), "/sitemap.xml": null }));
+    assert.equal(result.calls.some((href) => href.includes("maps.xml")), false, line);
+    assert.equal(result.by["사이트맵"].status, "unknown", line);
+    assert.equal(result.by["사이트맵"].reason, "manual", line);
+  }
+  // ⑤ 여러 줄 가운데 지금 읽는 호스트의 것이 있으면 그것을 읽는다
+  const mixed = await run(goodSite({ "/robots.txt": declare(`https://www.${HOST}/a.xml`, `${ORIGIN}/b.xml`), "/b.xml": map(`${ORIGIN}/about`), "/sitemap.xml": null }));
+  assert.equal(mixed.by["사이트맵"].status, "ok");
+  assert.deepEqual(mixed.paths.slice(2, 3), ["/b.xml"]);
+  // ⑥ 색인 파일 안의 주소도 그대로만: 다른 호스트의 파일은 읽지 않는다
+  const index = { type: "application/xml", body: `<?xml version="1.0"?><sitemapindex><sitemap><loc>https://www.${HOST}/pages.xml</loc></sitemap></sitemapindex>` };
+  const child = await run(goodSite({ "/sitemap.xml": index, "/pages.xml": map(`${ORIGIN}/about`) }));
+  assert.equal(child.calls.some((href) => href.includes("pages.xml")), false);
+  assert.equal(child.by["사이트맵"].reason, "manual");
+  // ⑦ 쪽 주소는 지금 읽는 호스트로 맞춰 읽는다(사이트맵 안의 쪽 주소가 www 유무만 다를 때)
+  const pagesOnApex = await run(wwwSite({ "/sitemap.xml": map(`https://${HOST}/about`) }));
+  assert.equal(pagesOnApex.by["사이트맵"].status, "ok");
+  assert.equal(pagesOnApex.calls.at(-1), `https://www.${HOST}/about`);
+});
+
 test("www 로 넘어가고 사이트맵도 없는 홈페이지: 요청은 16번(maxPages + 6)이고 읽으려던 9쪽을 다 읽는다", async () => {
   const links = Array.from({ length: 40 }, (_unused, index) => `<a href="/menu-${index}">메뉴 ${index}</a>`).join("");
   const www = { "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav>${links}</nav>` }), "/sitemap.xml": null };
@@ -1010,12 +1073,8 @@ test("큰 제목: 숨긴 것은 세지 않고, 숨었는지 모르면 단정하�
   assert.equal((await h1Of(`<div style="visibility: hidden"><section><h1>숨긴 제목</h1></section></div><h1>보이는 제목</h1>`)).status, "ok");
   assert.equal((await h1Of(`<h1 hidden>숨긴 제목</h1><h1 class="blind">상호</h1><h1>보이는 제목</h1>`)).status, "ok");
   assert.equal((await h1Of(`<div class="displaynone"><h1>숨긴 제목</h1></div><h1>보이는 제목</h1>`)).status, "ok");
-  // 화면 크기에 따라 보일 수도 있는 것: 2개라고도, 1개라고도 하지 않는다
+  // 숨겨져 있거나, 어떻게 갈리는지 모르는 이름이 붙은 것: 2개라고도, 1개라고도 하지 않는다
   for (const body of [
-    `<h1 class="hidden-xs">넓은 화면 제목</h1><h1>보이는 제목</h1>`,
-    `<div class="mobile-only"><h1>좁은 화면 제목</h1></div><h1>보이는 제목</h1>`,
-    `<h1 class="hidden md:block">넓은 화면 제목</h1><h1>보이는 제목</h1>`,
-    `<h1 class="d-none d-md-block">넓은 화면 제목</h1><h1>보이는 제목</h1>`,
     `<h1 class="pc_logo">넓은 화면 제목</h1><h1>보이는 제목</h1>`,
     `<h1 style="display:none">숨긴 제목뿐</h1>`,
     `<h1></h1>`,
@@ -1025,9 +1084,18 @@ test("큰 제목: 숨긴 것은 세지 않고, 숨었는지 모르면 단정하�
     assert.equal(finding.status, "unknown", body);
     assert.equal(finding.reason, "hidden", body);
   }
-  for (const names of ["header-mobile", "logo_pc", "mo_view", "only_mobile", "visible-xs-block", "max-lg:hidden", "d-md-none", "mobile_hide", "hidden lg:flex", "tablet"]) {
+  for (const names of ["header-mobile", "logo_pc", "tablet", "mobile", "web_view", "hide-md", "dark:hidden", "min-[900px]:hidden"]) {
     const finding = await h1Of(`<div class="${names}"><h1>화면 크기에 따라 보이는 제목</h1></div><h1>보이는 제목</h1>`);
     assert.equal(finding.status, "unknown", names);
+  }
+  // 크기 조건이 붙은 것 + 아무 표시 없는 것: 표시 없는 쪽이 우리가 못 읽는 방식으로 숨을 수 있다 → 2개라고 단정하지 않는다
+  for (const names of ["hidden-xs", "visible-xs-block", "mobile-only", "only_mobile", "mo_view", "mobile_hide", "hidden md:block", "hidden lg:flex", "d-none d-md-block", "max-lg:hidden", "d-md-none", "md:block"]) {
+    for (const html of [
+      `<div class="${names}"><h1>화면 크기에 따라 보이는 제목</h1></div><h1>보이는 제목</h1>`,
+      `<h1>보이는 제목</h1><h1 class="${names}">화면 크기에 따라 보이는 제목</h1>`,
+    ]) {
+      assert.deepEqual(await h1Of(html), { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" }, names);
+    }
   }
   // 숨김과 상관없는 이름·<body> 에 붙은 기기 이름 때문에 판정을 미루지 않는다
   for (const names of ["overflow-hidden", "select-none pointer-events-none", "read-only", "demo promo", "hidden-field-label", "whitespace-nowrap", "show", "visible"]) {
@@ -1100,10 +1168,13 @@ test("큰 제목: 화면 크기별 이름은 h1 이 둘 이상일 때 PC용·휴
   // 구역이 달라도 모든 h1 에 똑같이 붙은 이름(pc_section)은 짝을 가르지 못한다 → 본문 h1 2개는 고칠 것
   const both = await bigTitleOf(builderHome(builderSection(HERO_H1) + builderSection(second)));
   assert.deepEqual(both, { key: "큰 제목", status: "bad", code: "h1_multiple", where: "첫 화면", count: 2, reason: null });
-  // 한쪽 구역만 휴대폰에서 숨는다 → 휴대폰에서는 하나다. 단정하지 않는다
+  // 한쪽 구역에만 크기별 이름(mobile_hide)이 있다 → 다른 쪽이 어떻게 숨는지 모른다. 단정하지 않는다
   const oneHides = await bigTitleOf(builderHome(builderSection(HERO_H1, "mobile_hide") + builderSection(second)));
-  assert.equal(oneHides.status, "unknown");
-  assert.equal(oneHides.reason, "hidden");
+  assert.deepEqual(oneHides, { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" });
+  // 한 구역은 휴대폰에서, 다른 구역은 PC 에서 숨는다 → 함께 보이는 크기가 있는지 확실하지 않다(그 사이 크기를 모른다)
+  const swapped = await bigTitleOf(builderHome(builderSection(HERO_H1, "mobile_hide") + builderSection(second, "pc_hide")));
+  assert.equal(swapped.status, "unknown");
+  assert.equal(swapped.reason, "hidden");
   // PC용 하나·휴대폰용 하나
   const pair = await h1Of(`<div class="pc_title"><h1>넓은 화면에 보이는 긴 제목</h1></div><div class="mobile_title"><h1>좁은 화면 제목</h1></div>`);
   assert.equal(pair.reason, "hidden");
@@ -1119,6 +1190,103 @@ test("큰 제목: 화면 크기별 이름은 h1 이 둘 이상일 때 PC용·휴
   assert.ok(Date.now() - started < 3000);
   assert.equal(flooded.status, "unknown");
   assert.equal(flooded.reason, "hidden");
+});
+
+test("큰 제목: 화면 크기마다 하나씩만 보이는 짝은 2개가 아니다", async () => {
+  const OK = { key: "큰 제목", status: "ok", code: "h1_ok", where: "", count: null, reason: null };
+  for (const [pc, mobile] of [
+    ["hidden md:block", "hidden max-md:block"],
+    ["hidden md:block", "md:hidden"],
+    ["max-md:hidden", "md:hidden"],
+    ["hidden lg:flex", "lg:hidden"],
+    ["d-none d-md-block", "d-md-none"],
+    ["d-none d-lg-block", "d-block d-lg-none"],
+    ["hidden-xs", "visible-xs"],
+    ["visible-md visible-lg", "hidden-md hidden-lg"],
+  ]) {
+    assert.deepEqual(await h1Of(`<h1 class="${pc}">넓은 화면에 보이는 긴 제목</h1><h1 class="${mobile}">좁은 화면 제목</h1>`), OK, `${pc} / ${mobile}`);
+    // 위쪽 태그에 걸려 있어도 같다
+    assert.deepEqual(await h1Of(`<div class="${pc}"><section><h1>넓은 화면에 보이는 긴 제목</h1></section></div><div class="${mobile}"><h1>좁은 화면 제목</h1></div>`), OK, `${pc} / ${mobile}`);
+  }
+  // 같은 내용이든 로고 자리든, 크기마다 하나씩이면 정상
+  assert.deepEqual(await h1Of(`<header><h1 class="hidden md:block"><a href="/">예시 상점</a></h1><h1 class="md:hidden"><a href="/">예시 상점</a></h1></header>`), OK);
+});
+
+test("큰 제목: 함께 보이는 크기가 확실히 있을 때만 2개, 확실하지 않으면 단정하지 않는다", async () => {
+  const pairOf = (first, second) => h1Of(`<h1 class="${first}">첫째 제목</h1><h1 class="${second}">둘째 제목</h1>`);
+  // 겹치는 크기가 있다(768~1023 에서 둘 다 보인다)
+  const overlap = await pairOf("hidden md:block", "hidden max-lg:block");
+  assert.deepEqual(overlap, { key: "큰 제목", status: "bad", code: "h1_multiple", where: "첫 화면", count: 2, reason: null });
+  assert.equal((await pairOf("d-none d-md-block", "d-lg-none")).code, "h1_multiple");
+  assert.equal((await pairOf("hidden-xs", "hidden-lg")).code, "h1_multiple");
+  // 인쇄할 때만 걸리는 이름은 화면과 상관없다 → 둘 다 언제나 보인다
+  assert.equal((await pairOf("print:hidden", "hidden-print")).code, "h1_multiple");
+  // 아무것도 안 보이는 크기가 있다(768~1023) → 정상이라고도 2개라고도 하지 않는다
+  for (const [first, second] of [
+    ["hidden lg:block", "hidden max-md:block"],
+    ["d-none d-xl-block", "d-md-none"],
+    ["visible-lg", "visible-xs"],
+    // 이름으로만 읽는 기기 구분은 그 사이 크기를 모른다
+    ["pc-only", "mobile-only"],
+    ["mobile_hide", "pc_hide"],
+    ["only_pc", "mo_view"],
+    // 뜻을 모르는 조건이 섞였다
+    ["dark:hidden", "hidden md:block"],
+    ["hidden md:block", "pc_title"],
+    ["md:hidden max-lg:block", "hidden md:block"],
+    ["hide-md", "show-md"],
+  ]) {
+    const finding = await pairOf(first, second);
+    assert.deepEqual(finding, { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" }, `${first} / ${second}`);
+  }
+  // 셋 가운데 둘이 함께 보이는 크기가 있다
+  const three = await h1Of(`<h1 class="hidden md:block">첫째</h1><h1 class="md:hidden">둘째</h1><h1 class="lg:hidden">셋째</h1>`);
+  assert.equal(three.code, "h1_multiple");
+  assert.equal(three.count, 2);
+});
+
+test("큰 제목: 크기 조건이 있는 h1 과 없는 h1 이 섞여 있으면 2개라고 단정하지 않는다", async () => {
+  const HIDDEN = { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" };
+  // 조건이 하나도 없는 h1 들만 있으면 지금처럼: 서로 다른 본문 h1 둘이면 고칠 것
+  assert.equal((await h1Of(`<h1>하나</h1><h1>둘</h1>`)).code, "h1_multiple");
+  // 모두에 조건이 있으면 칸별로: 같은 크기에서 둘 다 확실히 보이면 고칠 것, 크기마다 하나씩이면 정상
+  assert.equal((await h1Of(`<h1 class="hidden-xs">하나</h1><h1 class="hidden-xs">둘</h1>`)).code, "h1_multiple");
+  assert.equal((await h1Of(`<h1 class="hidden md:block">하나</h1><h1 class="hidden max-md:block">둘</h1>`)).status, "ok");
+  // 섞여 있으면 단정하지 않는다
+  assert.deepEqual(await h1Of(`<h1 class="hidden-xs">넓은 화면 제목</h1><h1>표시 없는 제목</h1>`), HIDDEN);
+  assert.deepEqual(await h1Of(`<h1>표시 없는 제목</h1><div class="d-none d-md-block"><h1>넓은 화면 제목</h1></div>`), HIDDEN);
+  // 표시 없는 것이 둘이어도, 크기 조건이 붙은 것이 하나라도 섞였으면 단정하지 않는다
+  assert.deepEqual(await h1Of(`<h1>하나</h1><h1>둘</h1><h1 class="md:hidden">좁은 화면 제목</h1>`), HIDDEN);
+  // 로고 자리의 h1 이 섞인 경우도 마찬가지
+  assert.deepEqual(await h1Of(`<header><h1 class="hidden md:block"><a href="/">예시 상점</a></h1></header><h1>본문 제목</h1>`), HIDDEN);
+  // 언제나 숨긴 것은 먼저 빼고 본다: 남은 것이 표시 없는 둘이면 고칠 것, 하나면 정상
+  assert.equal((await h1Of(`<h1 style="display:none">숨긴 제목</h1><h1>하나</h1><h1>둘</h1>`)).code, "h1_multiple");
+  assert.equal((await h1Of(`<h1 class="md:hidden max-md:hidden">어디서도 안 보이는 제목</h1><h1>하나</h1>`)).status, "ok");
+  assert.deepEqual(await h1Of(`<h1 hidden>숨긴 제목</h1><h1 class="hidden-xs">넓은 화면 제목</h1><h1>표시 없는 제목</h1>`), HIDDEN);
+});
+
+test("큰 제목: 하나뿐인 h1 이 모든 크기에서 숨는 것으로 읽히면 정상이 아니다", async () => {
+  for (const html of [
+    `<h1 class="md:hidden max-md:hidden">어디서도 안 보이는 제목</h1>`,
+    `<div class="md:hidden"><h1 class="max-md:hidden">어디서도 안 보이는 제목</h1></div>`,
+    `<div class="d-md-none"><div class="d-none d-md-block"><h1>어디서도 안 보이는 제목</h1></div></div>`,
+    `<h1 class="hidden-xs hidden-sm hidden-md hidden-lg">어디서도 안 보이는 제목</h1>`,
+    `<div class="visible-xs"><h1 class="hidden-xs">어디서도 안 보이는 제목</h1></div>`,
+    `<h1 class="visible-print">인쇄할 때만 보이는 제목</h1>`,
+    `<h1 class="mobile_hide pc_hide">기기마다 숨기는 제목</h1>`,
+    `<div class="pc-only"><h1 class="mobile-only">기기가 엇갈린 제목</h1></div>`,
+    `<div class="mobile-header"><h1 class="hidden">숨긴 제목</h1></div>`,
+  ]) {
+    const finding = await h1Of(`${html}<p>본문 글입니다.</p>`);
+    assert.deepEqual(finding, { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" }, html);
+  }
+  // 그런 h1 과 언제나 보이는 h1 이 함께 있으면, 보이는 것 하나만 센다
+  assert.equal((await h1Of(`<h1 class="md:hidden max-md:hidden">어디서도 안 보이는 제목</h1><h1>보이는 제목</h1>`)).status, "ok");
+  // 보이는 크기가 하나라도 분명하면 정상
+  for (const names of ["md:hidden", "max-md:hidden", "hidden md:block", "md:hidden max-lg:block", "hidden-xs hidden-sm", "mobile_hide", "pc-only", "visible-print hidden-print"]) {
+    const expected = names.startsWith("visible-print") ? "unknown" : "ok";
+    assert.equal((await h1Of(`<h1 class="${names}">하나뿐인 제목</h1>`)).status, expected, names);
+  }
 });
 
 test("자바스크립트로 그리는 화면(본문이 거의 없음)은 제목·큰 제목·검색용 정보·질문을 단정하지 않는다", async () => {

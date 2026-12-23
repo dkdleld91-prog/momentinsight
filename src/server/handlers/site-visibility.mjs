@@ -15,6 +15,7 @@ export const OUR_SITE_LABEL = "우리 홈페이지";
 export const LIMITS = Object.freeze({ question: 80, work: 60, address: 300, questions: 5, entries: 20 });
 
 const SESSION_ROLES = new Set(["owner", "team", "client"]);
+const ADDRESS_ACTIONS = new Set(["add", "address", "connect", "match"]); // 홈페이지 주소를 정하거나 바꾸는 동작
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const HOST_LABEL = /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u;
 const LOG_DAYS = 365; // 기록 날짜는 오늘까지·1년 전까지
@@ -35,6 +36,7 @@ const TEXT = Object.freeze({
   paused: "수집을 멈춘 홈페이지입니다.",
   stage: "2단계에서 엽니다.",
   busy: "지금 수집·점검 중입니다. 잠시 뒤 다시 눌러 주세요.",
+  changed: "그 사이 내용이 바뀌었습니다. 다시 눌러 주세요.",
   setup: "DB 표를 만들기 전입니다.",
 });
 
@@ -324,14 +326,19 @@ async function add(env, body) {
 }
 
 // 구글에 물어 권한과 주소를 확인하고, 맞으면 첫 수집까지 한다. adopt: 구글에 등록된 주소로 바꾸기.
+// 저장은 모두 store.connectSite 로 한다: 확인을 시작할 때 본 주소·구글 속성이 그대로일 때만 적용된다.
+// 구글 목록을 기다리는 사이 주소가 바뀌었거나 다른 실행이 연결을 끝냈으면 거절되고(409), 아무것도 바뀌지 않는다.
 async function connect(env, property, adopt) {
   if (property.paused === true) throw new Reject(409, TEXT.paused);
   const tried = { connect_tried: true };
+  const save = async (patch) => {
+    if (!(await env.store.connectSite(property.id, property.site_host, property.google_site ?? null, patch))) throw new Reject(409, TEXT.changed);
+  };
   const searchConsole = await env.searchConsole();
   // 열쇠가 없는 서버(또는 열쇠가 거절됨): 연결 전인 곳은 확인했다는 표시만, 이미 연결된 곳은 수집과 같은 길로 적는다
   // (시도한 시각·'구글 연결 설정 전'). 구글에는 묻지 않는다.
   const unconfigured = async () => {
-    await env.store.updateProperty(property.id, tried);
+    await save(tried);
     if (property.google_site) await collectProperty({ store: env.store, searchConsole: NOT_CONFIGURED, property, todayKst: env.todayKst, nowMs: env.nowMs });
     return { result: "unconfigured", message: "구글 연결 설정 전입니다." };
   };
@@ -343,40 +350,40 @@ async function connect(env, property, adopt) {
     const code = googleErrorCode(error);
     if (!code) throw error;
     if (code === "google_unconfigured") return unconfigured();
-    await env.store.updateProperty(property.id, tried);
+    await save(tried);
     return { result: "error", message: ERROR_REASONS[code] };
   }
   let found = findGoogleSite(siteHostname(property.site_host), entries, property.google_site);
   // 이미 숫자를 받은 곳은 쓰던 속성만 인정한다. 그 속성이 목록에서 사라졌으면 다른 속성으로 바꾸지 않는다
   // (속성이 바뀌면 세는 범위가 달라져 쌓인 숫자와 섞인다). 다시 나타나면 다음 확인·수집에서 회복한다.
+  // 여기서 읽은 값이 낡았을 수 있어(확인하는 사이 첫 숫자가 저장됨) DB 함수도 같은 조건으로 한 번 더 막는다.
   if (property.google_site && property.data_from && found.entry?.site !== property.google_site) found = { result: "perm", entry: null };
   // 연결돼 있던 곳을 다시 확인했는데 쓸 속성이 없으면 저장 상태도 '권한 필요'로 돌린다. 구글 속성 값과 쌓인 숫자는 그대로 둔다.
   const lost = property.google_site
     ? { ...tried, state: "perm", error_code: "google_site_missing", error_since: isDay(property.error_since) ? property.error_since : env.todayKst }
     : tried;
   if (found.result === "perm") {
-    await env.store.updateProperty(property.id, lost);
+    await save(lost);
     if (adopt) throw new Reject(409, "구글에 등록된 주소를 찾지 못했습니다.");
     return { result: "perm", message: "아직 구글 권한이 없습니다" };
   }
   if (found.result === "mismatch" && !adopt) {
-    await env.store.updateProperty(property.id, lost);
+    await save(lost);
     return { result: "mismatch", googleSite: found.entry.host, message: "구글에 등록된 주소와 다릅니다" };
   }
-  // 숫자를 받은 적 없는 곳이 다른 속성으로 바뀌면 어디까지 읽었는지를 비운다 — 새 속성은 처음부터(90일치) 읽는다.
-  // (옛 속성의 확정일이 남아 있으면 새 속성을 최근 7일만 읽게 된다.)
-  const switched = Boolean(property.google_site) && found.entry.site !== property.google_site;
   // 목록에서 찾았다고 오류 표시(error_code·error_since)를 미리 지우지 않는다. 실제 수집이 성공했을 때 수집이 지운다.
   // 상태도 같다: '오류'였던 곳은 수집이 성공해야 '정상'이 된다. '권한 필요'였던 곳은 권한을 확인했으니 '정상'으로 바꾼다.
-  const connected = await env.store.updateProperty(property.id, {
+  // 숫자를 받은 적 없는 곳이 다른 속성으로 바뀌면 DB 함수가 같은 묶음에서 남은 줄과 '어디까지 받았는지'를 비운다(새 속성은 처음부터 읽는다).
+  await save({
     ...tried,
     ...(found.result === "mismatch" ? { site_host: found.entry.host } : {}),
     google_site: found.entry.site,
     google_kind: found.entry.kind,
     state: property.state === "error" ? "error" : "ok",
-    ...(switched ? { final_through: null, ai_final_through: null, collected_at: null, ai_collected_at: null, items_at: null } : {}),
   });
-  if (!connected) throw new Reject(404, TEXT.missing); // 확인하는 사이 지워졌다
+  // 수집에는 방금 저장한 뒤 다시 읽은 줄을 넘긴다.
+  const connected = await env.store.getProperty(property.id);
+  if (!connected) throw new Reject(404, TEXT.missing); // 그 사이 지워졌다
   const collected = await collectProperty({ store: env.store, searchConsole, property: connected, todayKst: env.todayKst, nowMs: env.nowMs });
   // 정기 실행이나 다른 창이 이 홈페이지를 수집·점검하는 중이다. 연결은 저장됐고, 숫자는 그 실행이 끝난 뒤 다시 누르면 받는다.
   if (collected.code === "busy") throw new Reject(409, TEXT.busy);
@@ -548,12 +555,11 @@ async function act(env, body) {
       if (checked.site !== property.site_host) {
         // 호스트가 실제로 바뀌면(www 만 다른 것은 같은 홈페이지다) 옛 주소의 점검 결과와 받아 둔 목록을 지운다 —
         // 옛 주소의 판정이 새 주소에 남지 않게. 작업 기록·AI 기록·질문은 광고주의 것이라 남긴다.
-        // 주소 바꾸기·지우기·점검 시각 비우기를 한 묶음으로 한다(실패하면 주소도 판정도 그대로다).
+        // 주소 바꾸기·지우기·점검 시각 비우기·연결 확인 표시 되돌리기를 한 묶음으로 한다(실패하면 주소도 판정도 그대로다).
         // 돌고 있던 점검의 작업 표도 함께 무효가 돼, 옛 주소를 본 결과가 새 주소에 저장되지 않는다.
+        // 위의 검사(권한 필요·연결한 적 없음)는 DB 함수가 행을 잠근 뒤 다시 본다: 그 사이 연결이 끝났거나 주소가 이미 바뀌었으면 거절된다.
         const moved = siteDomain(checked.site) !== siteDomain(property.site_host);
-        if (!(await env.store.changeAddress(property.id, checked.site, moved))) throw new Reject(404, TEXT.missing);
-        // 주소가 바뀌면 연결 확인을 처음부터 다시 한다.
-        await env.store.updateProperty(property.id, { connect_tried: false });
+        if (!(await env.store.changeAddress(property.id, property.site_host, checked.site, moved))) throw new Reject(409, TEXT.changed);
       }
       return withSite({ message: "주소를 고쳤습니다." });
     }
@@ -629,13 +635,17 @@ export async function handleSiteVisibilityRequest(request, ctx, deps = {}) {
     searchConsole: async () => (searchConsole ??= await defaultSearchConsole()),
     checkHomepage: async () => (checkHomepage ??= await defaultCheckHomepage()),
   };
+  let action = "";
   try {
     if (request.method === "GET") return reply(request, await listAll(env));
-    const result = await act(env, await readBody(request));
+    const body = await readBody(request);
+    action = body.action;
+    const result = await act(env, body);
     return reply(request, { ok: true, ...result });
   } catch (error) {
     if (error instanceof Reject) return reply(request, { ok: false, message: error.message, ...error.extra }, error.status);
-    if (error?.code === UNIQUE_VIOLATION) return reply(request, { ok: false, message: TEXT.duplicate }, 409);
+    // 유일 조건에 걸린 것이 '같은 주소가 이미 있음'을 뜻하는 것은 주소를 정하는 동작뿐이다. 다른 동작에서는 그냥 실패다.
+    if (error?.code === UNIQUE_VIOLATION && ADDRESS_ACTIONS.has(action)) return reply(request, { ok: false, message: TEXT.duplicate }, 409);
     // 표가 아직 없다(대표 SQL 실행 전). 오류가 아니라 '준비 전'으로 알린다.
     if (isSetupMissing(error)) return reply(request, { ok: false, code: "SITE_VISIBILITY_NOT_READY", message: TEXT.setup }, 409);
     // DB·구글 모듈이 던진 글은 싣지 않는다.

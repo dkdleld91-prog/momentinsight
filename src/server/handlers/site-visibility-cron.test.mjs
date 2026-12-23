@@ -150,9 +150,9 @@ test("시간이 모자라면 멈추고 남은 곳 수를 알려 주며, 이어�
   const searchConsole = fakeSearchConsole();
   const checkHomepage = fakeChecker();
   let now = 0;
-  // 한 곳을 수집하거나 점검할 때마다 100초가 흐른 것으로 친다.
-  const slowStore = new Proxy(store, { get: (target, key) => (key === "updateProperty"
-    ? async (...args) => { now += 50_000; return target.updateProperty(...args); }
+  // 한 곳을 수집하거나 점검할 때마다(작업 표를 쥘 때마다) 100초가 흐른 것으로 친다.
+  const slowStore = new Proxy(store, { get: (target, key) => (key === "beginRun"
+    ? async (...args) => { now += 100_000; return target.beginRun(...args); }
     : target[key]) });
   const first = await runSiteVisibilityCron({ store: slowStore, searchConsole, checkHomepage, nowMs: NOW_MS, clock: () => now, budgetMs: 200_000 });
   assert.ok(first.remaining > 0, "남은 곳이 있다");
@@ -228,4 +228,84 @@ test("표를 만들기 전이면 실패가 아니라 ready:false 로 답하고, 
   }
   const ready = await runSiteVisibilityCron({ store: createMemoryStore({ properties: [] }), searchConsole, checkHomepage, nowMs: NOW_MS });
   assert.equal(ready.ready, true);
+});
+
+test("다른 실행이 돌고 있는 곳은 '남은 곳'으로 세고, 그 실행이 끝난 뒤 다시 부르면 한다(그날 빠지지 않는다)", async () => {
+  const store = createMemoryStore({ properties: [property("a"), property("d")] });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  const A = property("a").id;
+  // 손으로 누른 수집·점검이 A 의 작업 표를 쥐고 있다
+  const token = await store.beginRun(A, 120, NOW_MS);
+  assert.equal(typeof token, "string");
+  const first = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS + 1000 });
+  assert.equal(first.busy, 2, "A 의 수집과 점검");
+  assert.equal(first.remaining, 2);
+  assert.equal(first.failed, 0);
+  assert.equal(first.checkFailed, 0);
+  assert.equal(first.collected, 1, "다른 곳은 그대로 한다");
+  assert.equal(first.checks, 1);
+  assert.ok(!searchConsole.calls.some((call) => call.includes("example-a")), "쥐지 못한 곳은 구글에 묻지 않는다");
+  assert.deepEqual(checkHomepage.calls, ["example-d.co.kr"]);
+  const held = await store.getProperty(A);
+  assert.equal(held.collect_tried_at ?? null, null, "시도 시각을 적지 않는다 — 다음 부름에서 다시 고른다");
+  assert.equal(held.check_tried_at ?? null, null);
+  // 그 실행이 끝났다. 1분 뒤 다시 부르면 남은 곳만 한다.
+  await store.endRun(A, token);
+  const second = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS + 61_000 });
+  assert.deepEqual(
+    { busy: second.busy, remaining: second.remaining, collected: second.collected, checks: second.checks },
+    { busy: 0, remaining: 0, collected: 1, checks: 1 },
+  );
+  assert.deepEqual(checkHomepage.calls, ["example-d.co.kr", "example-a.co.kr"]);
+});
+
+test("시작도 못 한 곳(작업 표를 쥐는 호출이 실패)은 시도 시각을 적지 않고 '남은 곳'으로 센다", async () => {
+  const store = createMemoryStore({ properties: [property("a")] });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  let down = true;
+  const flaky = new Proxy(store, { get: (target, key) => (key === "beginRun"
+    ? async (...args) => { if (down) throw new StoreError("08006"); return target.beginRun(...args); }
+    : target[key]) });
+  const first = await runSiteVisibilityCron({ store: flaky, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.deepEqual(
+    { notStarted: first.notStarted, remaining: first.remaining, failed: first.failed, checkFailed: first.checkFailed },
+    { notStarted: 2, remaining: 2, failed: 0, checkFailed: 0 },
+  );
+  assert.equal(searchConsole.calls.length, 0);
+  assert.equal(checkHomepage.calls.length, 0);
+  const row = await store.getProperty(property("a").id);
+  assert.equal(row.collect_tried_at ?? null, null);
+  assert.equal(row.check_tried_at ?? null, null);
+  down = false;
+  const second = await runSiteVisibilityCron({ store: flaky, searchConsole, checkHomepage, nowMs: NOW_MS + 61_000 });
+  assert.deepEqual({ notStarted: second.notStarted, remaining: second.remaining, collected: second.collected, checks: second.checks }, { notStarted: 0, remaining: 0, collected: 1, checks: 1 });
+});
+
+test("고르는 사이 손으로 누른 실행이 먼저 끝낸 곳은 다시 묻지 않는다(건너뜀)", async () => {
+  const store = createMemoryStore({ properties: [property("a")] });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  const A = property("a").id;
+  // 크론이 목록을 읽은 직후(고른 뒤) 손으로 누른 수집·점검이 끝났다고 친다: 목록은 옛 줄을 주고, 그 뒤 저장소에는 오늘 시도 시각이 있다.
+  let listed = false;
+  const racing = new Proxy(store, { get: (target, key) => (key === "listProperties"
+    ? async () => {
+      const rows = await target.listProperties();
+      if (!listed) {
+        listed = true;
+        const stamp = new Date(NOW_MS).toISOString();
+        await target.updateProperty(A, { collect_tried_at: stamp, check_tried_at: stamp });
+      }
+      return rows;
+    }
+    : target[key]) });
+  const summary = await runSiteVisibilityCron({ store: racing, searchConsole, checkHomepage, nowMs: NOW_MS + 5000 });
+  assert.deepEqual(
+    { skipped: summary.skipped, collected: summary.collected, noNew: summary.noNew, checks: summary.checks, remaining: summary.remaining },
+    { skipped: 2, collected: 0, noNew: 0, checks: 0, remaining: 0 },
+  );
+  assert.equal(searchConsole.calls.length, 0);
+  assert.equal(checkHomepage.calls.length, 0);
 });

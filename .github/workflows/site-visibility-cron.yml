@@ -2,7 +2,7 @@ name: Site Visibility Collect
 
 # '검색·AI 노출'(대표 승인 2026-12-23): 연결된 홈페이지의 구글 검색 숫자를 하루 한 번 받고 홈페이지를 점검한다.
 # 계정 정리 크론과 같은 방식·같은 비밀키로 운영 서버의 한 경로를 부른다. 서버는 한 번에 약 4분 반까지만 일하고,
-# 남은 곳이 있으면 remaining 으로 알려 준다 — 그때는 여기서 이어서 다시 부른다(최대 6번).
+# 남은 곳이 있으면 remaining 으로 알려 준다 — 그때는 여기서 1분 뒤 다시 부른다(최대 6번).
 on:
   schedule:
     # KST 06:10 (UTC 21:10) 하루 한 번. 구글 확정 숫자는 2~3일 늦게 나오므로 시각은 급하지 않다.
@@ -18,7 +18,7 @@ permissions: {}
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     env:
       MI_RANK_CRON_SECRET: ${{ secrets.MI_RANK_CRON_SECRET }}
     steps:
@@ -35,7 +35,7 @@ jobs:
           node --input-type=module <<'NODE'
           const endpoint = "https://insight.momentlabs.co.kr/api/site-visibility-cron";
           const secret = process.env.MI_RANK_CRON_SECRET;
-          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, aiFailed: 0, itemsFailed: 0, unsure: 0, checks: 0, checkFailed: 0, remaining: 0 };
+          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, aiFailed: 0, itemsFailed: 0, unsure: 0, checks: 0, checkFailed: 0, busy: 0, notStarted: 0, skipped: 0, remaining: 0 };
           let configured = true;
           for (let round = 1; round <= 6; round += 1) {
             const response = await fetch(endpoint, {
@@ -58,10 +58,12 @@ jobs:
             }
             totals.rounds = round;
             totals.sites = Math.max(totals.sites, Number(payload.sites) || 0);
-            for (const key of ["collected", "noNew", "failed", "aiFailed", "itemsFailed", "unsure", "checks", "checkFailed"]) totals[key] += Number(payload[key]) || 0;
+            for (const key of ["collected", "noNew", "failed", "aiFailed", "itemsFailed", "unsure", "checks", "checkFailed", "busy", "notStarted", "skipped"]) totals[key] += Number(payload[key]) || 0;
             totals.remaining = Number(payload.remaining) || 0;
             configured = payload.configured !== false;
             if (!totals.remaining) break;
+            // 남은 곳이 있다(시간 부족·다른 실행이 도는 중·시작 못 함). 다른 실행이 끝날 시간을 두고 다시 부른다.
+            if (round < 6) await new Promise((resolve) => setTimeout(resolve, 60000));
           }
           // 홈페이지 주소·검색어·광고주 이름은 남기지 않는다 — 건수만.
           console.log(JSON.stringify({ configured, ...totals }));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { RPC, StoreError, TABLES, UNIQUE_VIOLATION, createMemoryStore, createSupabaseStore } from "./store.mjs";
+import { CONNECT_COLUMNS, RPC, RUN_COLUMNS, StoreError, TABLES, UNIQUE_VIOLATION, createMemoryStore, createSupabaseStore } from "./store.mjs";
 import { sampleSeed, samplePropertyId } from "./sample.mjs";
 
 // site-notice 시험과 같은 방식의 가짜 supabase: 부른 표와 순서를 적어 두고, 정해 준 답을 돌려준다.
@@ -42,8 +42,8 @@ test("두 저장층은 같은 함수 집합을 가진다", () => {
   const supabase = Object.keys(createSupabaseStore(fakeSupabase().client)).sort();
   const memory = Object.keys(createMemoryStore()).sort();
   assert.deepEqual(memory, supabase);
-  assert.deepEqual(supabase, ["applyChecks", "applyDaily", "applyItems", "beginRun", "changeAddress", "deleteLog", "deleteProperty", "deleteWork", "endRun", "getProperty", "getWork",
-    "insertProperty", "listAdvertisers", "listProperties", "loadSiteRows", "saveLogs", "saveQuestions", "saveWork", "setCheckExcluded", "updateProperty"]);
+  assert.deepEqual(supabase, ["applyChecks", "applyDaily", "applyItems", "beginRun", "changeAddress", "connectSite", "deleteLog", "deleteProperty", "deleteWork", "endRun", "getProperty", "getWork",
+    "insertProperty", "listAdvertisers", "listProperties", "loadSiteRows", "patchRun", "saveLogs", "saveQuestions", "saveWork", "setCheckExcluded", "updateProperty"]);
 });
 
 test("표 이름과 DB 함수 이름은 명세와 같다", () => {
@@ -54,8 +54,11 @@ test("표 이름과 DB 함수 이름은 명세와 같다", () => {
   assert.deepEqual(RPC, {
     begin: "site_visibility_begin", end: "site_visibility_end", applyDaily: "site_visibility_apply_daily", applyItems: "site_visibility_apply_items",
     applyChecks: "site_visibility_apply_checks", saveLogs: "site_visibility_save_logs", replaceQuestions: "site_visibility_replace_questions",
-    changeAddress: "site_visibility_change_address",
+    changeAddress: "site_visibility_change_address", connect: "site_visibility_connect", patchRun: "site_visibility_patch_run",
   });
+  // DB 함수가 받는 칸(이 밖의 칸을 보내면 DB 가 오류를 낸다)
+  assert.deepEqual(CONNECT_COLUMNS, ["connect_tried", "site_host", "google_site", "google_kind", "state", "error_code", "error_since"]);
+  assert.deepEqual(RUN_COLUMNS, ["state", "error_code", "error_since", "collected_at", "collect_tried_at", "check_tried_at"]);
 });
 
 test("Supabase: 홈페이지 한 곳 읽기·넣기·고치기·지우기와 광고주 목록", async () => {
@@ -132,7 +135,9 @@ async function callEveryRpc(store) {
     await store.applyChecks(P, TOKEN, "example-a.co.kr", [{ ...CHECK, property_id: P, excluded: true, plan_date: "2026-12-28" }]),
     await store.saveLogs(P, "2026-12-22", [{ ...LOG, property_id: P, asked_on: "2026-12-01" }], [{ ai: "gemini", question: "질문", id: "x" }]),
     await store.saveQuestions(P, ["질문 가", "질문 나"]),
-    await store.changeAddress(P, "example-new.co.kr", true),
+    await store.changeAddress(P, "example-a.co.kr", "example-new.co.kr", true),
+    await store.connectSite(P, "example-a.co.kr", undefined, { connect_tried: true, google_site: "sc-domain:example-a.co.kr", google_kind: "domain", state: "ok" }),
+    await store.patchRun(P, TOKEN, { state: "error", error_code: "google_no_response", error_since: "2026-12-23" }),
   ];
 }
 const EXPECTED_RPCS = [
@@ -144,14 +149,18 @@ const EXPECTED_RPCS = [
   ["site_visibility_apply_checks", { p_property: P, p_token: TOKEN, p_site_host: "example-a.co.kr", p_rows: [CHECK] }],
   ["site_visibility_save_logs", { p_property: P, p_day: "2026-12-22", p_rows: [LOG], p_delete: [{ ai: "gemini", question: "질문" }] }],
   ["site_visibility_replace_questions", { p_property: P, p_questions: ["질문 가", "질문 나"] }],
-  ["site_visibility_change_address", { p_property: P, p_site_host: "example-new.co.kr", p_clear: true }],
+  ["site_visibility_change_address", { p_property: P, p_expected_host: "example-a.co.kr", p_site_host: "example-new.co.kr", p_clear: true }],
+  ["site_visibility_connect", { p_property: P, p_expected_host: "example-a.co.kr", p_expected_google_site: null,
+    p_patch: { connect_tried: true, google_site: "sc-domain:example-a.co.kr", google_kind: "domain", state: "ok" } }],
+  ["site_visibility_patch_run", { p_property: P, p_token: TOKEN, p_patch: { state: "error", error_code: "google_no_response", error_since: "2026-12-23" } }],
 ];
 
 test("Supabase: 묶음 저장은 DB 함수를 한 번씩 부른다 — 함수 이름·인자 이름이 SQL 과 같고, 정해진 칸만 보낸다", async () => {
   const answers = { site_visibility_begin: TOKEN, site_visibility_end: true, site_visibility_apply_daily: true, site_visibility_apply_items: true, site_visibility_apply_checks: true,
-    site_visibility_save_logs: [{ ai: "gemini", question: "질문", extra: "DB 가 더 준 칸" }], site_visibility_replace_questions: null, site_visibility_change_address: true };
+    site_visibility_save_logs: [{ ai: "gemini", question: "질문", extra: "DB 가 더 준 칸" }], site_visibility_replace_questions: null, site_visibility_change_address: true,
+    site_visibility_connect: true, site_visibility_patch_run: true };
   const fake = fakeSupabase(undefined, (name) => ({ data: answers[name], error: null }));
-  assert.deepEqual(await callEveryRpc(createSupabaseStore(fake.client)), [TOKEN, true, true, true, true, [{ ai: "gemini", question: "질문" }], undefined, true]);
+  assert.deepEqual(await callEveryRpc(createSupabaseStore(fake.client)), [TOKEN, true, true, true, true, [{ ai: "gemini", question: "질문" }], undefined, true, true, true]);
   assert.deepEqual(fake.rpcs, EXPECTED_RPCS);
   assert.equal(fake.calls.length, 0, "표를 직접 고치는 호출은 없다(한 호출 = 한 묶음)");
   // 점검 결과를 보낼 때 제외 표시와 예정일 칸은 보내지 않는다(= 그대로 남는다). 줄에 딸려 온 다른 칸도 보내지 않는다.
@@ -159,11 +168,22 @@ test("Supabase: 묶음 저장은 DB 함수를 한 번씩 부른다 — 함수 �
 
   // DB 가 '아니오'라고 답하면: 표를 못 쥠 → null, 표를 잃음·속성이나 주소가 바뀜·없는 곳 → false, 지운 줄 없음 → []
   const refused = fakeSupabase(undefined, (name) => ({ data: name === "site_visibility_save_logs" ? null : name === "site_visibility_begin" ? null : false, error: null }));
-  assert.deepEqual(await callEveryRpc(createSupabaseStore(refused.client)), [null, false, false, false, false, [], undefined, false]);
+  assert.deepEqual(await callEveryRpc(createSupabaseStore(refused.client)), [null, false, false, false, false, [], undefined, false, false, false]);
   // 참이 아닌 답(글자 "true" 등)을 성공으로 읽지 않는다
   const odd = fakeSupabase(undefined, () => ({ data: "true", error: null }));
   const results = await callEveryRpc(createSupabaseStore(odd.client));
-  assert.deepEqual([results[1], results[2], results[3], results[4], results[7]], [false, false, false, false, false]);
+  assert.deepEqual([results[1], results[2], results[3], results[4], results[7], results[8], results[9]], Array(7).fill(false));
+  // 배열에 빈 자리(null)가 섞여 오면 조용히 빼지 않고 그대로 보낸다 — DB 함수가 그 묶음을 통째로 거절한다
+  const holes = fakeSupabase(undefined, () => ({ data: null, error: null }));
+  const sender = createSupabaseStore(holes.client);
+  await sender.applyDaily(P, TOKEN, "sc-domain:example-a.co.kr", "all", "2026-12-14", "2026-12-20", [null, { day: "2026-12-20", impressions: 1, clicks: 0 }]);
+  await sender.applyItems(P, TOKEN, "sc-domain:example-a.co.kr", { query: [ITEM, null] }, false);
+  await sender.applyChecks(P, TOKEN, "example-a.co.kr", [undefined, CHECK]);
+  await sender.saveLogs(P, "2026-12-22", [LOG, null], [null]);
+  await sender.saveQuestions(P, ["질문", null]);
+  assert.deepEqual(holes.rpcs.map(([, args]) => args.p_rows ?? args.p_lists ?? args.p_questions), [
+    [null, { day: "2026-12-20", impressions: 1, clicks: 0, position: null }], { query: [ITEM, null] }, [null, CHECK], [LOG, null], ["질문", null]]);
+  assert.deepEqual(holes.rpcs[3][1].p_delete, [null]);
   // 표 하나만 바꾸는 것은 그대로 표를 부른다
   const plain = fakeSupabase((call) => ({ data: call.steps.some(([method]) => method === "delete" || method === "update") ? [{ id: "x" }] : null, error: null }));
   const store = createSupabaseStore(plain.client);
@@ -219,7 +239,8 @@ test("Supabase: DB 오류는 던지되 DB 가 준 글은 싣지 않는다", asyn
   for (const call of [() => store.listProperties(), () => store.insertProperty({}), () => store.loadSiteRows([P]),
     () => viaRpc.beginRun(P, 120), () => viaRpc.endRun(P, TOKEN), () => viaRpc.applyDaily(P, TOKEN, "sc-domain:example-a.co.kr", "all", "2026-12-01", "2026-12-20", []),
     () => viaRpc.applyItems(P, TOKEN, null, {}, false), () => viaRpc.applyChecks(P, TOKEN, "example-a.co.kr", []), () => viaRpc.saveLogs(P, "2026-12-22", [], []),
-    () => viaRpc.saveQuestions(P, []), () => viaRpc.changeAddress(P, "example-a.co.kr", true)]) {
+    () => viaRpc.saveQuestions(P, []), () => viaRpc.changeAddress(P, "example-a.co.kr", "example-b.co.kr", true),
+    () => viaRpc.connectSite(P, "example-a.co.kr", null, { connect_tried: true }), () => viaRpc.patchRun(P, TOKEN, { state: "ok" })]) {
     await assert.rejects(call, (error) => {
       assert.ok(error instanceof StoreError);
       assert.equal(error.code, UNIQUE_VIOLATION);
@@ -490,39 +511,182 @@ test("메모리: 목록·점검 묶음 저장 — 보낸 종류만 통째로, �
   }, NOW + 9000);
 });
 
-test("메모리: 주소 바꾸기 묶음 — clear 면 점검 결과·목록·시각을 함께 비우고, 돌던 실행의 표를 무효로 하며, 실패하면 전부 그대로다", async () => {
+test("메모리: 주소 바꾸기 묶음 — 주소가 그대로이고 연결한 적 없는 '권한 필요'일 때만, clear 면 점검 결과·목록·시각을 함께 비우고, 돌던 실행의 표를 무효로 하며, 실패하면 전부 그대로다", async () => {
   const other = "00000001-0000-4000-8000-000000000002";
-  const store = createMemoryStore({ properties: [seedOne({ google_site: null, state: "perm", check_tried_at: "2026-12-23T06:20:00+09:00" }).properties[0], { ...seedOne().properties[0], id: other, site_host: "example-b.co.kr" }] });
-  const fill = async (id, host) => held(store, id, async (token) => {
+  const store = createMemoryStore({ properties: [seedOne({ google_site: null, state: "perm", connect_tried: true, check_tried_at: "2026-12-23T06:20:00+09:00" }).properties[0], { ...seedOne().properties[0], id: other, site_host: "example-b.co.kr" }] });
+  const fill = async (id, host, site) => held(store, id, async (token) => {
     await store.applyChecks(id, token, host, [CHECK]);
-    await store.applyItems(id, token, (await store.getProperty(id)).google_site, { query: [ITEM] }, true);
+    await store.applyItems(id, token, site, { query: [ITEM] }, true);
   });
-  await fill(P, "example-a.co.kr");
-  await fill(other, "example-b.co.kr");
+  await fill(P, "example-a.co.kr", null);
+  await fill(other, "example-b.co.kr", SITE);
   await store.saveQuestions(P, ["질문"]);
   await store.saveLogs(P, "2026-12-22", [LOG], []);
   await store.saveWork(P, { work_date: "2026-12-23", title: "작업", url: "", is_public: true, done: true, scheduled: null });
   const counts = async (id = P) => Object.fromEntries(Object.entries((await store.loadSiteRows([id]))[id]).map(([name, rows]) => [name, rows.length]));
-  const marks = async () => { const row = await store.getProperty(P); return [row.site_host, Boolean(row.checked_at), Boolean(row.check_tried_at), Boolean(row.items_at)]; };
+  const marks = async () => { const row = await store.getProperty(P); return [row.site_host, row.connect_tried, Boolean(row.checked_at), Boolean(row.check_tried_at), Boolean(row.items_at)]; };
   const full = { daily: 0, items: 1, checks: 1, changes: 1, questions: 1, logs: 1 };
 
-  // clear 가 아니면(www 만 붙임) 주소만 바뀐다
-  assert.equal(await store.changeAddress(P, "www.example-a.co.kr", false), true);
-  assert.deepEqual([await marks(), await counts()], [["www.example-a.co.kr", true, true, true], full]);
+  // clear 가 아니면(www 만 붙임) 주소만 바뀐다. 연결 확인 표시는 같은 묶음에서 처음으로 돌아간다.
+  assert.equal(await store.changeAddress(P, "example-a.co.kr", "www.example-a.co.kr", false), true);
+  assert.deepEqual([await marks(), await counts()], [["www.example-a.co.kr", false, true, true, true], full]);
   // 실패: 같은 주소가 이미 있으면 23505, 주소 모양이 DB 조건에 안 맞으면 던진다 — 점검 결과·목록·시각 모두 그대로
-  await assert.rejects(() => store.changeAddress(P, "example-b.co.kr", true), (error) => error instanceof StoreError && error.code === UNIQUE_VIOLATION);
-  for (const host of ["Example-New.co.kr", "a.b", "", null]) await assert.rejects(() => store.changeAddress(P, host, true), StoreError);
-  assert.deepEqual([await marks(), await counts()], [["www.example-a.co.kr", true, true, true], full]);
-  assert.equal(await store.changeAddress("없는 곳", "example-new.co.kr", true), false);
+  await assert.rejects(() => store.changeAddress(P, "www.example-a.co.kr", "example-b.co.kr", true), (error) => error instanceof StoreError && error.code === UNIQUE_VIOLATION);
+  for (const host of ["Example-New.co.kr", "a.b", "", null]) await assert.rejects(() => store.changeAddress(P, "www.example-a.co.kr", host, true), StoreError);
+  assert.deepEqual([await marks(), await counts()], [["www.example-a.co.kr", false, true, true, true], full]);
+  // 거절(false): 없는 곳, 그 사이 주소가 이미 바뀜(기대한 주소가 아님), 구글에 연결됨, 확정일이 있음, '권한 필요'가 아님 — 아무것도 안 바뀐다
+  assert.equal(await store.changeAddress("없는 곳", "example-a.co.kr", "example-new.co.kr", true), false);
+  assert.equal(await store.changeAddress(P, "example-a.co.kr", "example-new.co.kr", true), false, "이미 www 로 바뀌었다");
+  for (const [patch, back] of [[{ google_site: SITE }, { google_site: null }], [{ final_through: "2026-12-20" }, { final_through: null }], [{ state: "ok" }, { state: "perm" }], [{ state: "error" }, { state: "perm" }]]) {
+    await store.updateProperty(P, patch);
+    assert.equal(await store.changeAddress(P, "www.example-a.co.kr", "example-new.co.kr", true), false, JSON.stringify(patch));
+    assert.deepEqual([(await marks())[0], await counts()], ["www.example-a.co.kr", full]);
+    await store.updateProperty(P, back);
+  }
+  assert.equal(await store.changeAddress(other, "example-b.co.kr", "example-c.co.kr", true), false, "연결된 곳");
 
   // 돌고 있던 점검: 주소가 바뀌는 순간 표가 무효가 돼 저장이 거절된다(주소를 원래대로 되돌려도)
   const running = await store.beginRun(P, 120, NOW);
-  assert.equal(await store.changeAddress(P, "example-new.co.kr", true), true);
-  assert.deepEqual([await marks(), await counts(), await counts(other)], [["example-new.co.kr", false, false, false], { ...full, items: 0, checks: 0 }, { ...full, changes: 0, questions: 0, logs: 0 }]);
+  assert.equal(await store.changeAddress(P, "www.example-a.co.kr", "example-new.co.kr", true), true);
+  assert.deepEqual([await marks(), await counts(), await counts(other)], [["example-new.co.kr", false, false, false, false], { ...full, items: 0, checks: 0 }, { ...full, changes: 0, questions: 0, logs: 0 }]);
   assert.equal(await store.applyChecks(P, running, "example-new.co.kr", [CHECK]), false);
-  assert.equal(await store.changeAddress(P, "www.example-a.co.kr", false), true);
+  assert.equal(await store.patchRun(P, running, { check_tried_at: "2026-12-23T00:00:00.000Z" }), false);
+  assert.equal(await store.changeAddress(P, "example-new.co.kr", "www.example-a.co.kr", false), true);
   assert.equal(await store.applyChecks(P, running, "www.example-a.co.kr", [CHECK]), false);
-  assert.equal((await counts()).checks, 0);
+  assert.deepEqual([(await counts()).checks, (await store.getProperty(P)).check_tried_at], [0, null]);
   // 표가 풀렸으니 새 점검은 바로 돌 수 있다
   assert.equal(typeof await store.beginRun(P, 120, NOW), "string");
+});
+
+test("메모리: 연결 저장(connectSite) — 확인을 시작할 때 본 주소·구글 속성이 그대로일 때만, 숫자를 받은 곳은 다른 속성으로 바꾸지 않고, 받은 적 없는 곳은 남은 줄을 지우고 처음부터", async () => {
+  const fresh = (overrides = {}) => createMemoryStore(seedOne({ google_site: null, google_kind: null, state: "perm", connect_tried: false, ...overrides }));
+  const row = (store) => store.getProperty(P);
+  const connected = { connect_tried: true, google_site: SITE, google_kind: "domain", state: "ok" };
+
+  // 처음 연결: 주소가 그대로이고 아직 연결 전일 때만 적용된다
+  let store = fresh();
+  assert.equal(await store.connectSite(P, "example-a.co.kr", null, { connect_tried: true }), true, "확인했다는 표시만");
+  assert.deepEqual([(await row(store)).connect_tried, (await row(store)).state, (await row(store)).google_site], [true, "perm", null]);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", undefined, connected), true);
+  assert.deepEqual([(await row(store)).google_site, (await row(store)).google_kind, (await row(store)).state], [SITE, "domain", "ok"]);
+  // 거절(false): 그 사이 주소가 바뀜 / 다른 실행이 이미 연결함(본 것은 '연결 전') / 다른 속성으로 연결돼 있음 / 멈춘 곳 / 없는 곳 — 아무것도 안 바뀐다
+  const before = JSON.stringify(await row(store));
+  assert.equal(await store.connectSite(P, "www.example-a.co.kr", SITE, { connect_tried: false }), false);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", null, { ...connected, google_site: "https://example-a.co.kr/", google_kind: "prefix" }), false);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", "https://example-a.co.kr/", { state: "perm" }), false);
+  await store.updateProperty(P, { paused: true });
+  assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, { state: "perm" }), false, "멈춘 곳");
+  await store.updateProperty(P, { paused: false });
+  assert.equal(await store.connectSite("없는 곳", "example-a.co.kr", SITE, { state: "perm" }), false);
+  assert.equal(JSON.stringify({ ...(await row(store)), updated_at: 0 }), JSON.stringify({ ...JSON.parse(before), updated_at: 0 }));
+  // 받을 수 없는 칸이 섞이면 던진다(부르는 쪽 실수). 값이 DB 조건에 안 맞아도 던진다. 어느 쪽이든 아무것도 안 바뀐다.
+  for (const patch of [{ final_through: null }, { connect_tried: true, paused: true }, { data_from: "2026-12-01" }, { busy_token: null }, null]) {
+    await assert.rejects(() => store.connectSite(P, "example-a.co.kr", SITE, patch), StoreError);
+  }
+  for (const patch of [{ state: "좋음" }, { google_kind: "other" }, { site_host: "Example-A.co.kr" }, { error_since: "어제" }]) {
+    await assert.rejects(() => store.connectSite(P, "example-a.co.kr", SITE, patch), StoreError);
+  }
+  assert.equal(JSON.stringify({ ...(await row(store)), updated_at: 0 }), JSON.stringify({ ...JSON.parse(before), updated_at: 0 }));
+
+  // 권한 잃음: 구글 속성 값은 그대로 두고 상태·오류 표시만
+  assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, { connect_tried: true, state: "perm", error_code: "google_site_missing", error_since: "2026-12-23" }), true);
+  assert.deepEqual([(await row(store)).state, (await row(store)).error_code, (await row(store)).error_since, (await row(store)).google_site], ["perm", "google_site_missing", "2026-12-23", SITE]);
+
+  // 숫자를 받은 적 없는 곳(자료 첫 날 없음)이 다른 속성으로: 같은 묶음에서 남은 날짜 숫자·목록을 지우고 '어디까지 받았는지'를 비운다. 돌던 실행의 표도 무효.
+  await held(store, P, async (token) => {
+    await store.applyDaily(P, token, SITE, "all", "2026-12-14", "2026-12-20", []); // 줄 없이 확정일만
+    await store.applyDaily(P, token, SITE, "ai", "2026-12-14", "2026-12-20", [{ day: "2026-12-20", impressions: 1, clicks: 0, position: null }]);
+    await store.applyItems(P, token, SITE, { query: [ITEM] }, true);
+    await store.applyChecks(P, token, "example-a.co.kr", [CHECK]);
+    await store.patchRun(P, token, { collected_at: "2026-12-23T00:00:00.000Z" });
+  });
+  await store.saveQuestions(P, ["질문"]);
+  assert.deepEqual([(await row(store)).final_through, (await row(store)).data_from, (await row(store)).ai_seen], ["2026-12-20", null, true]);
+  const running = await store.beginRun(P, 120, NOW);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, { ...connected, google_site: "https://example-a.co.kr/", google_kind: "prefix" }), true);
+  const switched = await row(store);
+  assert.deepEqual([switched.google_site, switched.google_kind, switched.final_through, switched.ai_final_through, switched.collected_at, switched.ai_collected_at, switched.ai_seen, switched.items_at],
+    ["https://example-a.co.kr/", "prefix", null, null, null, null, false, null]);
+  const left = (await store.loadSiteRows([P]))[P];
+  assert.deepEqual([left.daily, left.items, left.checks.length, left.questions.length, Boolean(switched.checked_at)], [[], [], 1, 1, true], "점검 결과·질문은 주소의 것이라 남는다");
+  assert.equal(await store.applyDaily(P, running, "https://example-a.co.kr/", "all", "2026-12-14", "2026-12-20", [day("2026-12-20")]), false, "돌던 실행의 표는 무효");
+  assert.equal(await store.patchRun(P, running, { state: "error" }), false);
+
+  // 숫자를 받은 곳(자료 첫 날 있음)은 다른 속성으로 바꾸지 않는다 — 읽은 값이 낡아 '받은 적 없음'으로 알고 온 저장도 거절된다
+  await held(store, P, (token) => store.applyDaily(P, token, "https://example-a.co.kr/", "all", "2026-12-14", "2026-12-20", [day("2026-12-19")]));
+  const kept = JSON.stringify([await row(store), (await store.loadSiteRows([P]))[P].daily]);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", "https://example-a.co.kr/", connected), false);
+  assert.equal(JSON.stringify([await row(store), (await store.loadSiteRows([P]))[P].daily]), kept);
+  // 같은 속성을 다시 확인하는 것은 바뀌는 것이 아니다: 숫자도 표도 그대로
+  const again = await store.beginRun(P, 120, NOW);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", "https://example-a.co.kr/", { connect_tried: true, google_site: "https://example-a.co.kr/", google_kind: "prefix", state: "ok" }), true);
+  assert.deepEqual([(await row(store)).final_through, (await row(store)).data_from, (await store.loadSiteRows([P]))[P].daily.length], ["2026-12-20", "2026-12-19", 1]);
+  assert.equal(await store.patchRun(P, again, { state: "ok" }), true, "표는 살아 있다");
+
+  // 처음 연결하는 것(구글 속성이 비어 있다가 생김)은 '교체'가 아니다: 거절하지도 줄을 지우지도 않는다(DB 함수와 같은 조건)
+  const odd = createMemoryStore({ ...seedOne({ google_site: null, state: "perm", data_from: "2026-12-19", final_through: "2026-12-20" }),
+    daily: [{ property_id: P, day: "2026-12-19", scope: "all", impressions: 3, clicks: 0, position: 2 }] });
+  assert.equal(await odd.connectSite(P, "example-a.co.kr", null, connected), true);
+  assert.deepEqual([(await odd.getProperty(P)).google_site, (await odd.getProperty(P)).final_through, (await odd.loadSiteRows([P]))[P].daily.length], [SITE, "2026-12-20", 1]);
+
+  // 구글에 등록된 주소로 바꾸기(주소 + 속성): 같은 주소가 이미 있으면 23505, 아니면 바꾸고 돌던 실행의 표를 무효로 한다
+  const two = createMemoryStore({ properties: [seedOne({ google_site: null, state: "perm" }).properties[0], { ...seedOne().properties[0], id: "00000001-0000-4000-8000-000000000002", site_host: "www.example-a.co.kr", google_site: null }] });
+  const adopt = { connect_tried: true, site_host: "www.example-a.co.kr", google_site: "https://www.example-a.co.kr/", google_kind: "prefix", state: "ok" };
+  await assert.rejects(() => two.connectSite(P, "example-a.co.kr", null, adopt), (error) => error instanceof StoreError && error.code === UNIQUE_VIOLATION);
+  assert.deepEqual([(await two.getProperty(P)).site_host, (await two.getProperty(P)).google_site], ["example-a.co.kr", null]);
+  store = fresh();
+  const checking = await store.beginRun(P, 120, NOW);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", null, adopt), true);
+  assert.deepEqual([(await row(store)).site_host, (await row(store)).google_site, await store.applyChecks(P, checking, "www.example-a.co.kr", [CHECK])], ["www.example-a.co.kr", "https://www.example-a.co.kr/", false]);
+});
+
+test("메모리: 표를 쥔 실행의 상태 저장(patchRun) — 내 표일 때만, 정해진 칸만", async () => {
+  const store = createMemoryStore(seedOne({ state: "error", error_code: "google_no_response", error_since: "2026-12-19" }));
+  const row = async () => { const found = await store.getProperty(P); return [found.state, found.error_code, found.error_since, found.collected_at ?? null, found.collect_tried_at ?? null, found.check_tried_at ?? null]; };
+  const token = await store.beginRun(P, 120, NOW);
+  assert.equal(await store.patchRun(P, token, { collect_tried_at: "2026-12-23T00:00:00.000Z" }), true);
+  assert.equal(await store.patchRun(P, token, { state: "ok", error_code: null, error_since: null, collected_at: "2026-12-23T00:00:01.000Z" }), true);
+  assert.deepEqual(await row(), ["ok", null, null, "2026-12-23T00:00:01.000Z", "2026-12-23T00:00:00.000Z", null]);
+  assert.equal(await store.patchRun(P, token, { check_tried_at: "2026-12-23T00:00:02.000Z" }), true);
+  // 받을 수 없는 칸(확정일·구글 속성·주소·멈춤 등)이 섞이면 던지고 아무것도 바꾸지 않는다
+  const before = await row();
+  for (const patch of [{ final_through: "2026-12-25" }, { state: "error", google_site: null }, { site_host: "example-b.co.kr" }, { paused: true }, { items_at: null }, { checked_at: null }, null]) {
+    await assert.rejects(() => store.patchRun(P, token, patch), StoreError);
+  }
+  await assert.rejects(() => store.patchRun(P, token, { state: "좋음" }), StoreError);
+  assert.deepEqual(await row(), before);
+  // 표를 놓았거나 잃은 실행(늦게 끝난 옛 실행)은 쓰지 못한다
+  await store.endRun(P, token);
+  assert.equal(await store.patchRun(P, token, { state: "error", error_code: "google_no_response", error_since: "2026-12-23" }), false);
+  const taker = await store.beginRun(P, 120, NOW);
+  assert.equal(await store.patchRun(P, token, { state: "error" }), false);
+  for (const lost of [null, undefined, "", "00000000-0000-4000-8000-000000000000"]) assert.equal(await store.patchRun(P, lost, { state: "error" }), false);
+  assert.equal(await store.patchRun("없는 곳", taker, { state: "error" }), false);
+  assert.deepEqual(await row(), before);
+  assert.equal(await store.patchRun(P, taker, { state: "error", error_code: "google_no_response", error_since: "2026-12-23" }), true);
+});
+
+test("메모리: 묶음에 빈 자리(null)가 섞여 오면 통째로 거절하고, 없는 홈페이지의 기록·질문 저장은 오류다", async () => {
+  const store = createMemoryStore(seedOne());
+  const snapshot = async () => JSON.stringify([await store.getProperty(P), (await store.loadSiteRows([P]))[P]]);
+  await store.saveQuestions(P, ["질문"]);
+  await store.saveLogs(P, "2026-12-22", [LOG], []);
+  await held(store, P, async (token) => {
+    await store.applyDaily(P, token, SITE, "all", "2026-12-14", "2026-12-20", [day("2026-12-20")]);
+    const before = await snapshot();
+    for (const attempt of [
+      () => store.applyDaily(P, token, SITE, "all", "2026-12-14", "2026-12-21", [day("2026-12-21"), null]),
+      () => store.applyItems(P, token, SITE, { query: [ITEM, null] }, true),
+      () => store.applyChecks(P, token, "example-a.co.kr", [CHECK, null]),
+      () => store.saveLogs(P, "2026-12-22", [{ ...LOG, question: "다른 질문" }, null], [{ ai: "chatgpt", question: "질문" }]),
+      () => store.saveLogs(P, "2026-12-22", [{ ...LOG, question: "다른 질문" }], [{ ai: "chatgpt", question: "질문" }, null]),
+      () => store.saveQuestions(P, ["새 질문", null]),
+    ]) {
+      await assert.rejects(attempt, (error) => error instanceof StoreError && error.code === "22023");
+      assert.equal(await snapshot(), before);
+    }
+  });
+  for (const attempt of [() => store.saveLogs("없는 곳", "2026-12-22", [LOG], []), () => store.saveLogs("없는 곳", "2026-12-22", [], []), () => store.saveQuestions("없는 곳", ["질문"]), () => store.saveQuestions("없는 곳", [])]) {
+    await assert.rejects(attempt, (error) => error instanceof StoreError && error.code === "P0002");
+  }
 });

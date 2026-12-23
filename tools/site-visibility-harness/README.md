@@ -1,0 +1,1 @@
+검색·AI 노출 화면 시험대(로컬 전용, 배포 묶음에 들어가지 않음): `node tools/site-visibility-harness/server.mjs` → http://127.0.0.1:8791 (포트가 쓰이고 있으면 `PORT=8793`, 목업 예시 자료 그대로 보려면 `--fake`) · 목업과 견주기 `node tools/site-visibility-harness/compare.mjs` · 눌러 보기 `node tools/site-visibility-harness/actions.mjs` (둘 다 `PLAYWRIGHT_DIR=<playwright 폴더>` 와 `HARNESS_URL` 을 받는다. 결과는 `out/`)

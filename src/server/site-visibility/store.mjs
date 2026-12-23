@@ -35,6 +35,11 @@ export class StoreError extends Error {
   }
 }
 
+// 대표가 SQL(표 7개)을 실행하기 전에는 표가 없다. 42P01 표 없음, PGRST205 스키마 캐시에 표 없음.
+// 열이 빠진 경우(42703·PGRST204)는 여기 넣지 않는다 — 그건 '준비 전'이 아니라 고쳐야 할 오류다.
+const SETUP_MISSING_CODES = new Set(["42P01", "PGRST205"]);
+export const isSetupMissing = (error) => error instanceof StoreError && SETUP_MISSING_CODES.has(error.code);
+
 const emptyRows = () => ({ daily: [], items: [], checks: [], changes: [], questions: [], logs: [] });
 
 function groupRows(propertyIds, lists) {

@@ -9,7 +9,7 @@ import { corsHeaders, protectedJson } from "../security.mjs";
 import { checkHomepage as defaultCheckHomepage } from "../site-visibility/check.mjs";
 import { collectProperty, runHomepageCheck } from "../site-visibility/collect.mjs";
 import { createSearchConsole } from "../site-visibility/google.mjs";
-import { createSupabaseStore } from "../site-visibility/store.mjs";
+import { createSupabaseStore, isSetupMissing } from "../site-visibility/store.mjs";
 import { kstDay } from "../site-visibility/summary.mjs";
 
 export const SITE_VISIBILITY_CRON_PATH = "/api/site-visibility-cron";
@@ -52,6 +52,7 @@ export async function runSiteVisibilityCron({
   const overBudget = () => clock() - startedAt >= budgetMs;
   const summary = {
     ok: true,
+    ready: true,
     checkedAt: nowIso,
     configured: searchConsole?.configured === true,
     sites: 0,
@@ -64,7 +65,15 @@ export async function runSiteVisibilityCron({
     codes: {},
   };
 
-  const active = (await store.listProperties()).filter((property) => property.paused !== true);
+  let properties;
+  try {
+    properties = await store.listProperties();
+  } catch (error) {
+    // 표가 아직 없다(대표 SQL 실행 전). 실패가 아니라 '준비 전'으로 답한다 — 매일 실패 메일이 가지 않게.
+    if (isSetupMissing(error)) return { ...summary, ready: false };
+    throw error;
+  }
+  const active = properties.filter((property) => property.paused !== true);
   summary.sites = active.length;
   // 수집: 구글에 연결된 곳만. 오늘 이미 시도한 곳은 건너뛴다. 오래 못 본 곳부터.
   const collectDue = active

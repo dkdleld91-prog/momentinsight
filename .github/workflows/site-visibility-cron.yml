@@ -51,6 +51,11 @@ jobs:
               console.error(`site-visibility-cron failed: HTTP ${response.status}`);
               process.exit(1);
             }
+            if (payload.ready === false) {
+              // 표를 만들기 전(대표 SQL 실행 전). 실패가 아니다.
+              console.log("::warning::site-visibility tables are not installed yet; nothing collected");
+              process.exit(0);
+            }
             totals.rounds = round;
             totals.sites = Math.max(totals.sites, Number(payload.sites) || 0);
             for (const key of ["collected", "noNew", "failed", "checks", "checkFailed"]) totals[key] += Number(payload[key]) || 0;

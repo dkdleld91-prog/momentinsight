@@ -345,8 +345,8 @@ test("응답에 열쇠·구글 원문·DB 가 준 글이 없다", async () => {
   const denied = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle({ dailyError: googleError("permission_denied") }) });
   assert.equal(denied.text.includes(SECRET) || denied.text.includes("구글이 보낸 글"), false);
   assert.equal(JSON.stringify(await store.getProperty(A)).includes(SECRET), false);
-  // DB 오류
-  const broken = new Proxy(store, { get: (target, name) => (name === "listProperties" ? async () => { throw new StoreError("42P01"); } : target[name]) });
+  // DB 오류(표가 없는 경우는 맨 아래 '준비 전' 시험에서 따로 본다)
+  const broken = new Proxy(store, { get: (target, name) => (name === "listProperties" ? async () => { throw new StoreError("08006"); } : target[name]) });
   const failed = await call("GET", undefined, OWNER, { store: broken });
   assert.deepEqual([failed.status, failed.body], [500, { ok: false, message: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." }]);
   const racing = new Proxy(store, { get: (target, name) => (name === "insertProperty" ? async () => { throw new StoreError(UNIQUE_VIOLATION); } : target[name]) });
@@ -641,4 +641,16 @@ test("점검 항목 제외·복원과 다시 점검", async () => {
   for (const key of [undefined, "없는 항목", 7]) assert.equal((await post({ action: "check-exclude", id: A, key })).status, 400);
   await store.updateProperty(A, { paused: true });
   assert.equal((await post({ action: "recheck", id: A })).status, 409);
+});
+
+test("표를 만들기 전이면 409 '준비 전'으로 답하고, 다른 DB 오류는 고정 문구 500 이다", async () => {
+  const broken = (code) => new Proxy({}, { get: () => async () => { throw new StoreError(code); } });
+  for (const code of ["42P01", "PGRST205"]) {
+    const response = await handleSiteVisibilityRequest(request("GET"), {}, { store: broken(code), nowMs: SAMPLE_NOW_MS });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { ok: false, code: "SITE_VISIBILITY_NOT_READY", message: "DB 표를 만들기 전입니다." });
+  }
+  const response = await handleSiteVisibilityRequest(request("GET"), {}, { store: broken("42703"), nowMs: SAMPLE_NOW_MS });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { ok: false, message: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." });
 });

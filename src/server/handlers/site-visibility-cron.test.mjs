@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { requiresCodeSession } from "../session-gate.mjs";
-import { createMemoryStore } from "../site-visibility/store.mjs";
+import { StoreError, createMemoryStore } from "../site-visibility/store.mjs";
 import { kstDay } from "../site-visibility/summary.mjs";
 import {
   SITE_VISIBILITY_CRON_PATH,
@@ -195,4 +195,37 @@ test("열쇠가 없으면 configured:false 로 알리고, 한 곳에서 난 내�
   assert.equal(second.collected, 1, "다른 곳은 계속 수집한다");
   assert.doesNotMatch(JSON.stringify(second), /sk_live|caller bug/u, "오류 글은 응답에 없다");
   assert.ok(Object.keys(second.codes).every((code) => /^[a-z_]+$/u.test(code)));
+});
+
+test("표를 만들기 전이면 실패가 아니라 ready:false 로 답하고, 다른 DB 오류는 500 이다", async () => {
+  const calls = [];
+  const missing = (code) => ({ listProperties: async () => { calls.push(code); throw new StoreError(code); } });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  for (const code of ["42P01", "PGRST205"]) {
+    const summary = await runSiteVisibilityCron({ store: missing(code), searchConsole, checkHomepage, nowMs: NOW_MS });
+    assert.equal(summary.ok, true);
+    assert.equal(summary.ready, false);
+    assert.equal(summary.sites, 0);
+    assert.equal(summary.remaining, 0);
+  }
+  assert.equal(searchConsole.calls.length, 0, "구글을 부르지 않는다");
+  assert.equal(checkHomepage.calls.length, 0, "홈페이지를 열지 않는다");
+
+  const post = (store) => handleSiteVisibilityCronRequest(
+    new Request(URL_, { method: "POST", headers: { authorization: `Bearer ${ENV.CRON_SECRET}` } }),
+    { supabaseAdmin: null },
+    { env: ENV, store, searchConsole, checkHomepage, nowMs: NOW_MS },
+  );
+  const notReady = await post(missing("PGRST205"));
+  assert.equal(notReady.status, 200);
+  assert.equal((await notReady.json()).ready, false);
+  // 열이 빠졌거나(42703) 권한이 없으면(42501) 준비 전이 아니라 오류다 — 조용히 넘어가지 않는다.
+  for (const code of ["42703", "42501", ""]) {
+    const failed = await post(missing(code));
+    assert.equal(failed.status, 500);
+    assert.equal((await failed.json()).ok, false);
+  }
+  const ready = await runSiteVisibilityCron({ store: createMemoryStore({ properties: [] }), searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.equal(ready.ready, true);
 });

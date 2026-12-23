@@ -3,7 +3,7 @@ import { PRIMARY_AGENCY_CODE } from "../owner-identity.mjs";
 import { protectedJson } from "../security.mjs";
 import { describeFinding } from "../site-visibility/check-catalog.mjs";
 import { collectProperty, googleErrorCode, runHomepageCheck } from "../site-visibility/collect.mjs";
-import { UNIQUE_VIOLATION, createSupabaseStore } from "../site-visibility/store.mjs";
+import { createSupabaseStore, isSetupMissing, UNIQUE_VIOLATION } from "../site-visibility/store.mjs";
 import { AIS, AI_LABELS, CHECK_KEYS, ERROR_REASONS, addDays, buildSite, isDay, kstDay, siteWindow } from "../site-visibility/summary.mjs";
 
 // '검색·AI 노출'(대표 승인 2026-12-23). 1단계는 총관리자 전용이다: 읽기(GET)도 총관리자만.
@@ -33,6 +33,7 @@ const TEXT = Object.freeze({
   duplicate: "이미 등록된 홈페이지입니다.",
   paused: "수집을 멈춘 홈페이지입니다.",
   stage: "2단계에서 엽니다.",
+  setup: "DB 표를 만들기 전입니다.",
 });
 
 class Reject extends Error {
@@ -577,6 +578,8 @@ export async function handleSiteVisibilityRequest(request, ctx, deps = {}) {
   } catch (error) {
     if (error instanceof Reject) return reply(request, { ok: false, message: error.message, ...error.extra }, error.status);
     if (error?.code === UNIQUE_VIOLATION) return reply(request, { ok: false, message: TEXT.duplicate }, 409);
+    // 표가 아직 없다(대표 SQL 실행 전). 오류가 아니라 '준비 전'으로 알린다.
+    if (isSetupMissing(error)) return reply(request, { ok: false, code: "SITE_VISIBILITY_NOT_READY", message: TEXT.setup }, 409);
     // DB·구글 모듈이 던진 글은 싣지 않는다.
     return reply(request, { ok: false, message: TEXT.failed }, 500);
   }

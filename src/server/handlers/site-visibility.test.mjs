@@ -1160,3 +1160,37 @@ test("유일 조건 오류(23505)를 '이미 등록된 홈페이지'로 읽는 �
   const matched = await post({ action: "match", id: D }, { searchConsole: google });
   assert.deepEqual([matched.status, matched.body, (await store.getProperty(D)).site_host, (await store.getProperty(D)).google_site], [409, duplicate, "example-d.co.kr", null]);
 });
+
+test("같은 옛 줄을 읽은 [다시 수집]·[다시 점검] 두 요청이 차례로 들어와도 두 번째는 구글·홈페이지에 묻지 않는다(409 '방금 …')", async () => {
+  const { post, store, rows } = harness();
+  // 둘째 요청은 첫 요청이 끝나기 전에 그 홈페이지 줄을 읽어 두었다(낡은 줄). 그 뒤에 읽는 것(작업 표를 쥔 뒤의 다시 읽기)은 지금 값이다.
+  const staleFirstRead = async (id) => {
+    const stale = await store.getProperty(id);
+    let reads = 0;
+    return new Proxy(store, { get: (target, name) => (name === "getProperty" ? async (...args) => { reads += 1; return reads === 1 ? stale : target.getProperty(...args); } : target[name]) });
+  };
+  const stored = Object.fromEntries((await rows(A)).daily.filter((row) => row.scope === "all").map((row) => [row.day, row.impressions]));
+  const late = await staleFirstRead(A);
+  const first = await post({ action: "recollect", id: A }, { searchConsole: fakeGoogle({ daily: stored }) });
+  assert.deepEqual([first.status, first.body.collected], [200, true]);
+  const google = fakeGoogle({ daily: stored });
+  const second = await post({ action: "recollect", id: A }, { searchConsole: google, store: late, nowMs: SAMPLE_NOW_MS + 2_000 });
+  assert.deepEqual([second.status, second.body, google.calls], [409, { ok: false, message: "방금 수집했습니다. 1분 뒤 다시 눌러 주세요." }, []]);
+  assert.equal((await store.getProperty(A)).collect_tried_at, new Date(SAMPLE_NOW_MS).toISOString(), "둘째 요청은 아무것도 적지 않았다");
+
+  const findings = CHECK_KEYS.map((key) => ({ key, status: "ok", code: "", where: "", count: null }));
+  const lateCheck = await staleFirstRead(A);
+  const checked = await post({ action: "recheck", id: A }, { checkHomepage: async () => ({ findings }) });
+  assert.equal(checked.status, 200);
+  let visits = 0;
+  const again = await post({ action: "recheck", id: A }, { checkHomepage: async () => { visits += 1; return { findings }; }, store: lateCheck, nowMs: SAMPLE_NOW_MS + 2_000 });
+  assert.deepEqual([again.status, again.body, visits], [409, { ok: false, message: "방금 점검했습니다. 1분 뒤 다시 눌러 주세요." }, 0]);
+  // 1분이 지나면 낡은 줄을 읽고 들어와도 된다
+  const later = await staleFirstRead(A);
+  const fine = await post({ action: "recheck", id: A }, { checkHomepage: async () => { visits += 1; return { findings }; }, store: later, nowMs: SAMPLE_NOW_MS + 60_000 });
+  assert.deepEqual([fine.status, visits], [200, 1]);
+  // [연결 확인]이 도는 수집은 이 규칙을 보지 않는다(방금 수집한 곳도 연결을 확인하면 숫자를 다시 읽는다)
+  const connected = fakeGoogle({ sites: [domainEntry("example-a.co.kr")], daily: stored });
+  const confirm = await post({ action: "connect", id: A }, { searchConsole: connected, nowMs: SAMPLE_NOW_MS + 3_000 });
+  assert.deepEqual([confirm.status, confirm.body.result, connected.calls.slice(0, 2)], [200, "ok", ["listSites", "daily:all"]]);
+});

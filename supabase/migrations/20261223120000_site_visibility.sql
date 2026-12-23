@@ -427,8 +427,10 @@ $$;
 
 -- 연결 확인이 쓰는 저장(확인했다는 표시 / 권한 잃음 / 연결됨). 행을 잠근 뒤, 확인을 시작할 때 본 주소·구글 속성이
 -- 그대로일 때만 적용한다 — 그 사이 주소가 바뀌었거나 다른 실행이 연결했으면 아무것도 바꾸지 않고 false.
--- 구글 속성이 다른 것으로 바뀌는 경우: 이미 숫자를 받은 곳(data_from)은 거절한다(세는 범위가 달라 숫자가 섞인다).
--- 받은 적 없는 곳은 같은 묶음에서 남은 줄을 지우고 '어디까지 받았는지'를 비워 새 속성을 처음부터 읽게 한다.
+-- 구글 속성이 다른 것으로 바뀌는 경우: 이미 숫자를 받은 곳(처음 자료일이 있거나 날짜 줄이 한 줄이라도 있음)은 거절한다
+-- (세는 범위가 달라 숫자가 섞인다). 받은 적 없는 곳은 같은 묶음에서 받아 둔 목록을 지우고 '어디까지 받았는지'를 비워
+-- 새 속성을 처음부터 읽게 한다. 돌고 있던 실행의 작업 표는 주소가 바뀌거나 쓰던 속성이 바뀔 때만 무효로 한다
+-- (처음 연결하는 것은 돌고 있던 홈페이지 점검을 취소하지 않는다).
 create or replace function public.site_visibility_connect(
   p_property uuid, p_expected_host text, p_expected_google_site text, p_patch jsonb)
 returns boolean
@@ -440,6 +442,8 @@ declare
   v_key text;
   v_site text;
   v_host text;
+  v_switch boolean;
+  v_void boolean;
 begin
   if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
     raise exception 'site_visibility_connect: bad patch' using errcode = '22023';
@@ -461,11 +465,14 @@ begin
   v_site := case when p_patch ? 'google_site' then p_patch ->> 'google_site' else v_row.google_site end;
   v_host := case when p_patch ? 'site_host' then p_patch ->> 'site_host' else v_row.site_host end;
 
-  if v_row.google_site is not null and v_site is distinct from v_row.google_site then
-    if v_row.data_from is not null then
+  v_switch := v_row.google_site is not null and v_site is distinct from v_row.google_site;
+  v_void := v_switch or v_host <> v_row.site_host;
+
+  if v_switch then
+    if v_row.data_from is not null
+       or exists (select 1 from public.site_visibility_daily where property_id = p_property) then
       return false;
     end if;
-    delete from public.site_visibility_daily where property_id = p_property;
     delete from public.site_visibility_items where property_id = p_property;
     update public.site_visibility_properties
        set final_through = null, ai_final_through = null, collected_at = null, ai_collected_at = null,
@@ -481,8 +488,8 @@ begin
          state = case when p_patch ? 'state' then p_patch ->> 'state' else state end,
          error_code = case when p_patch ? 'error_code' then p_patch ->> 'error_code' else error_code end,
          error_since = case when p_patch ? 'error_since' then (p_patch ->> 'error_since')::date else error_since end,
-         busy_token = case when v_site is distinct from v_row.google_site or v_host <> v_row.site_host then null else busy_token end,
-         busy_until = case when v_site is distinct from v_row.google_site or v_host <> v_row.site_host then null else busy_until end
+         busy_token = case when v_void then null else busy_token end,
+         busy_until = case when v_void then null else busy_until end
    where id = p_property;
   return true;
 end;

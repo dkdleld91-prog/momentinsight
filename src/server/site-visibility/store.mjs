@@ -182,8 +182,9 @@ export function createSupabaseStore(supabaseAdmin) {
     },
     // 연결 확인이 쓰는 저장 전부(확인했다는 표시만 / 권한 잃음 / 연결됨). patch 에 쓸 수 있는 칸은 CONNECT_COLUMNS 뿐이다.
     // 그 홈페이지의 주소가 expectedHost, 연결한 구글 속성이 expectedGoogleSite(없으면 null) 그대로이고 멈춘 곳이 아닐 때만 적용한다.
-    // 구글 속성이 다른 값으로 바뀌는 경우: 숫자를 받은 곳(data_from 있음)이면 거절(false), 아니면 같은 묶음에서 그 곳의 날짜 숫자·목록을 지우고
-    // 어디까지 받았는지를 비운다(새 속성은 처음부터 읽는다). 구글 속성이나 주소가 바뀌면 돌고 있던 실행의 작업 표도 무효가 된다.
+    // 쓰던 구글 속성이 다른 값으로 바뀌는 경우(속성 교체): 숫자를 받은 곳(data_from 이 있거나 날짜 줄이 한 줄이라도 있음)이면 거절(false),
+    // 아니면 같은 묶음에서 받아 둔 목록을 지우고 어디까지 받았는지를 비운다(새 속성은 처음부터 읽는다).
+    // 주소가 바뀌거나 속성이 교체되면 돌고 있던 실행의 작업 표도 무효가 된다. 처음 연결(비어 있다가 생김)은 표를 건드리지 않는다.
     async connectSite(id, expectedHost, expectedGoogleSite, patch) {
       return (await call(RPC.connect, { p_property: id, p_expected_host: expectedHost, p_expected_google_site: expectedGoogleSite ?? null, p_patch: { ...patch } })) === true;
     },
@@ -424,20 +425,22 @@ export function createMemoryStore(seed = {}) {
       const hostChanged = next.site_host !== found.site_host;
       // 쓰던 속성이 다른 것으로 바뀌는가(처음 연결하는 것은 바뀌는 것이 아니다)
       const switched = Boolean(found.google_site) && siteChanged;
-      // 숫자를 받은 곳은 다른 속성으로 바꾸지 않는다(속성이 바뀌면 세는 범위가 달라져 쌓인 숫자와 섞인다)
-      if (switched && found.data_from) return false;
+      // 숫자를 받은 곳은 다른 속성으로 바꾸지 않는다(속성이 바뀌면 세는 범위가 달라져 쌓인 숫자와 섞인다).
+      // 자료 첫 날이 없어도 날짜 줄이 한 줄이라도 있으면(AI 줄만 있는 경우 등) 받은 곳이다.
+      if (switched && (found.data_from || db.daily.some((row) => row.property_id === id))) return false;
       // DB 조건과 같게 먼저 다 본다(하나라도 틀리면 아무것도 바꾸지 않는다)
       if (!isHost(next.site_host) || !["perm", "ok", "error"].includes(next.state) || !(isMissing(next.google_kind) || ["domain", "prefix"].includes(next.google_kind))
         || !(isMissing(next.connect_tried) || typeof next.connect_tried === "boolean") || !(isMissing(next.error_since) || isDay(next.error_since))) throw bad();
       if (hostChanged && db.properties.some((row) => row !== found && row.site_host === next.site_host)) throw new StoreError(UNIQUE_VIOLATION);
       if (switched) {
-        // 새 속성은 처음부터 읽는다: 옛 속성의 날짜 숫자·목록과 '어디까지 받았는지'를 함께 비운다
-        remove("daily", (row) => row.property_id !== id);
+        // 새 속성은 처음부터 읽는다: 옛 속성으로 받아 둔 목록과 '어디까지 받았는지'를 함께 비운다(날짜 줄은 없다 — 있으면 위에서 거절했다)
         remove("items", (row) => row.property_id !== id);
         Object.assign(found, { final_through: null, ai_final_through: null, collected_at: null, ai_collected_at: null, ai_seen: false, items_at: null });
       }
       Object.assign(found, copy(patch), { updated_at: now() });
-      if (siteChanged || hostChanged) runs.delete(id); // 돌고 있던 실행의 저장은 거절된다
+      // 주소가 바뀌거나 속성이 교체될 때만 돌고 있던 실행의 표를 무효로 한다. 처음 연결(구글 속성이 비어 있다가 생김)은 무효로 하지 않는다 —
+      // 돌고 있던 홈페이지 점검(주소만 본다)의 저장이 거절되지 않게.
+      if (switched || hostChanged) runs.delete(id);
       return true;
     },
     async patchRun(id, token, patch) {

@@ -125,13 +125,18 @@ const HIDDEN_SURE = new Set([
   "blind", "sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text", "screen_out", "displaynone",
   "a11y-hidden",
 ]);
-// 어느 크기에서나 숨기는 이름. 같은 태그에 '어느 크기부터 보임'(md:block 등)이 있으면 그 크기에서는 보인다.
-const BARE_HIDE = /^(?:is-|u-|js-)?(?:hidden|hide|invisible|d-none)$/;
+// 어느 크기에서나 숨기는 이름. 자리를 없애는 것(display)과 자리는 두고 가리는 것(visibility)은 서로 다른 값이라
+// 따로 읽는다: `md:block` 은 `hidden` 은 풀어도 `invisible` 은 풀지 못한다.
+const BARE_DISPLAY_HIDE = /^(?:is-|u-|js-)?(?:hidden|hide|d-none)$/;
+const BARE_INVISIBLE = /^(?:is-|u-|js-)?invisible$/;
 // 기기 이름이 들어 있지만 숨김과 상관없는 틀 이름(아임웹이 모든 구역에 붙이는 `pc_section` 등. 실제 화면에서 확인).
 const FRAME_NAME = /^(?:pc|mobile)_section(?:_first)?$/;
 // 태그에 직접 적은 '언제나 숨김'. overflow:hidden·opacity·transform·animation·backface-visibility 같은
 // 연출용 꾸밈은 숨김이 아니다.
-const ALWAYS_HIDDEN_STYLE = /(?:^|[;\s])(?:display\s*:\s*none|(?:content-)?visibility\s*:\s*hidden)/i;
+const STYLE_GONE = /(?:^|[;\s])(?:display\s*:\s*none|content-visibility\s*:\s*hidden)/i;
+const STYLE_VISIBILITY = /(?:^|[;\s])visibility\s*:\s*([a-z-]+)/gi;
+// `sr-only` 를 푸는 이름(md:not-sr-only). 어느 크기에서 풀리는지는 읽지 않는다.
+const UNDO_SR_ONLY = /(?:^|:)!?not-sr-only!?$/;
 
 /*
  * 화면 크기별 보임. 화면 너비를 아래 경계로 나눈 칸마다 true(보임) · false(숨김) · null(모름)을 든다.
@@ -148,8 +153,9 @@ const BOOTSTRAP3_RANGE = { xs: [0, 768], sm: [768, 992], md: [992, 1200], lg: [1
 const DEVICE_RANGE = { mobile: [0, 768], pc: [1024, Infinity] };
 const DEVICE_GAP = [768, 1024];
 const DEVICE_WORD = { pc: "pc", desktop: "pc", mo: "mobile", mob: "mobile", mobile: "mobile" };
-const SHOW_UTILITY = new Set([
-  "block", "flex", "grid", "inline", "inline-block", "inline-flex", "table", "contents", "list-item", "visible",
+const DISPLAY_SHOW = new Set([
+  "block", "flex", "grid", "inline", "inline-block", "inline-flex", "inline-grid", "table", "contents", "list-item",
+  "flow-root",
 ]);
 const SIZE_WORD = "(xs|sm|md|lg|xl|xxl|2xl|pc|mo|mob|mobile|tablet|desktop|web)";
 const CLAIM_VERB_FIRST = new RegExp(`^(hidden|hide|visible|show|only|display)[-_]${SIZE_WORD}(?:[-_][a-z-]+)?$`); // only_mobile
@@ -161,8 +167,40 @@ const MAX_SIZE_RULES = 16;
 
 const and3 = (a, b) => (a === false || b === false ? false : a === null || b === null ? null : true);
 const inRange = (band, range) => BAND_EDGES[band] >= range[0] && BAND_EDGES[band] < range[1];
-// 위쪽 태그의 보임과 이 태그의 보임을 겹친다. null 은 '조건 없음(모든 크기에서 보임)'.
+// 두 보임을 겹친다(둘 다 보여야 보인다). null 은 '조건 없음(모든 크기에서 보임)'.
 const mergeBands = (outer, own) => (!own ? outer : !outer ? own : outer.map((value, band) => and3(value, own[band])));
+
+// 가림(visibility)은 위쪽 태그의 값을 물려받고, 자기 태그에 적은 값이 그 칸을 덮는다.
+// 칸 값: true · false · null(모름) · undefined(물려받음) · 아래 둘(못 읽는 조건이 걸려 있다).
+const MAYBE_HIDE = "가릴 수 있음";
+const MAYBE_SHOW = "풀 수 있음";
+const ALL_SHOWN = Object.freeze(new Array(BAND_COUNT).fill(true)); // 조건 없이 적은 `visible`
+const ALL_UNSURE = Object.freeze(new Array(BAND_COUNT).fill(null));
+// 한 태그까지의 보임: display(겹침) · visibility(물려받음) · dim(숨김이 기본인데 못 읽는 조건으로 되살아날 수 있다)
+const FREE = Object.freeze({ display: null, visibility: null, dim: false });
+const GONE = Object.freeze({ display: ALL_HIDDEN, visibility: null, dim: false });
+const UNSURE = Object.freeze({ display: ALL_UNSURE, visibility: null, dim: true });
+
+function nest(outer, own) {
+  if (!own) return outer;
+  let dim = outer.dim || own.dim;
+  let visibility = outer.visibility;
+  if (own.visibility === ALL_SHOWN) {
+    if (outer.visibility) visibility = ALL_SHOWN; // 위쪽에서 가린 것을 이 태그가 다시 보이게 한다
+  } else if (own.visibility) {
+    visibility = own.visibility.map((value, band) => {
+      const above = outer.visibility ? outer.visibility[band] : true;
+      if (value === undefined) return above;
+      if (value === MAYBE_HIDE) return and3(above, null);
+      if (value === MAYBE_SHOW) {
+        if (above === false) dim = true;
+        return above === true ? true : null;
+      }
+      return value;
+    });
+  }
+  return { display: mergeBands(outer.display, own.display), visibility, dim };
+}
 
 const MAX_DEPTH = 512;
 
@@ -276,55 +314,163 @@ function findRawClose(html, name, from) {
   return -1;
 }
 
-// 이름들에서 화면 크기별 보임을 읽는다. 크기와 상관있는 이름이 하나도 없으면 null.
+// 접두어들이 가리키는 화면 너비 [부터, 미만]. 확실히 읽는 것은 `md:` · `max-lg:` 와 그 둘의 짝(`md:max-lg:`)뿐이다.
+// 그 밖(dark: · hover: · min-[900px]: · 같은 쪽 접두어 둘)은 null → 어디에 걸리는지 모른다.
+function screenRange(variants) {
+  let min = 0;
+  let max = Infinity;
+  let mins = 0;
+  let maxes = 0;
+  for (const variant of variants) {
+    if (Object.hasOwn(TAILWIND_FROM, variant)) {
+      min = TAILWIND_FROM[variant];
+      mins += 1;
+    } else if (variant.startsWith("max-") && Object.hasOwn(TAILWIND_FROM, variant.slice(4))) {
+      max = TAILWIND_FROM[variant.slice(4)];
+      maxes += 1;
+    } else {
+      return null;
+    }
+  }
+  return mins <= 1 && maxes <= 1 ? [min, max] : null;
+}
+
+// 한 묶음의 규칙이 이 칸에 주는 값. 걸리는 규칙이 없으면 base(그것도 없으면 undefined).
+function layerAt(layer, band) {
+  const start = BAND_EDGES[band];
+  let fromMin = -1;
+  let belowMax = Infinity;
+  for (const rule of layer.rules) {
+    if (start < rule.min || start >= rule.max) continue;
+    if (rule.max === Infinity) fromMin = Math.max(fromMin, rule.min);
+    else if (rule.min === 0) belowMax = Math.min(belowMax, rule.max);
+  }
+  let shown = false;
+  let hidden = false;
+  for (const rule of layer.rules) {
+    if (start < rule.min || start >= rule.max) continue;
+    // '부터' 끼리는 넓은 기준이, '미만' 끼리는 좁은 기준이 이긴다
+    if (rule.max === Infinity ? rule.min !== fromMin : rule.min === 0 && rule.max !== belowMax) continue;
+    if (rule.shown) shown = true;
+    else hidden = true;
+  }
+  if (shown && hidden) return null; // 걸리는 규칙끼리 엇갈린다 → 어느 쪽이 이기는지 단정하지 않는다
+  if (shown || hidden) return shown;
+  return layer.base;
+}
+
+const newTrack = () => ({
+  normal: { base: undefined, rules: [] },
+  strong: { base: undefined, rules: [] }, // `!` 가 붙은 것. 안 붙은 것을 언제나 이긴다
+  mayHide: false, // 못 읽는 조건으로 숨길 수 있다
+  mayShow: false, // 못 읽는 조건으로 되살릴 수 있다
+  touched: false,
+});
+const trackAt = (track, band) => {
+  const strong = layerAt(track.strong, band);
+  return strong !== undefined ? strong : layerAt(track.normal, band);
+};
+
+// 이름들에서 화면 크기별 보임을 읽는다 → { display, visibility, dim }. 크기와 상관있는 이름이 하나도 없으면 null.
+// 숨김이 '확실'한 것은 가리는 규칙과 되살리는 규칙을 모두 읽었을 때뿐이다. 숨겨 놓고 우리가 못 읽는 조건으로
+// 되살릴 수 있는 이름이 붙어 있으면 그 칸은 숨김이 아니라 모름이다.
 function sizeBands(tokens) {
-  let base = true; // 아무 조건도 안 걸린 칸의 값
-  let touched = false;
-  let unclear = false; // 뜻을 확실히 모르는 이름이 섞였다 → 숨는 것이 분명한 칸만 남기고 나머지는 모름
-  const from = []; // [너비, 보임]: 그 너비부터
-  const below = []; // [너비, 보임]: 그 너비 아래
+  const display = newTrack();
+  const visibility = newTrack();
   const onlyIn = []; // 이 범위들에서만 보인다
   const patches = []; // { range, value, outside }: 이름으로 읽은 것. outside 면 범위 밖에 건다
-  const full = () => from.length + below.length + onlyIn.length + patches.length >= MAX_SIZE_RULES;
+  const lifts = []; // 이 범위에서는 숨김이 기본이어도 되살릴 수 있다
+  let count = 0;
+  const full = () => count >= MAX_SIZE_RULES;
+  const unsure = (track, hide, show) => {
+    if (hide) track.mayHide = true;
+    if (show) track.mayShow = true;
+    track.touched = true;
+  };
   for (const token of tokens) {
     if (FRAME_NAME.test(token)) continue;
-    if (BARE_HIDE.test(token)) {
-      base = false;
-      touched = true;
+    // 값을 직접 적은 이름(`[display:none]` · `md:[display:block]`): 어느 쪽인지 읽지 않는다
+    if (token.includes("[display:")) {
+      unsure(display, true, true);
       continue;
     }
-    if (token === "visible-print" || token.startsWith("visible-print-")) {
-      base = false; // 인쇄할 때만 보인다 → 화면에서는 언제나 숨김
-      touched = true;
+    if (token.includes("[visibility:")) {
+      unsure(visibility, true, true);
       continue;
     }
-    let found = /^((?:[^\s:]+:)+)([a-z-]+)$/.exec(token); // md:hidden · max-lg:block · dark:md:hidden
-    if (found) {
-      const shown = SHOW_UTILITY.has(found[2]);
-      if (!shown && found[2] !== "hidden" && found[2] !== "invisible") continue;
+    let found = /^((?:[^\s:]+:)*)(!?)([a-z0-9-]+)(!?)$/.exec(token); // md:hidden · max-lg:block · md:!block · hidden!
+    if (found && found[1]) {
+      const name = found[3];
+      const track = name === "hidden" || DISPLAY_SHOW.has(name) ? display : name === "invisible" || name === "visible" ? visibility : null;
+      if (!track) continue;
+      const shown = name !== "hidden" && name !== "invisible";
       const variants = found[1].slice(0, -1).split(":");
       if (variants.includes("print")) continue; // 화면과 상관없다
-      touched = true;
-      const width = variants.length === 1 ? variants[0] : "";
-      if (full()) unclear = true;
-      else if (width in TAILWIND_FROM) from.push([TAILWIND_FROM[width], shown]);
-      else if (width.startsWith("max-") && width.slice(4) in TAILWIND_FROM) below.push([TAILWIND_FROM[width.slice(4)], shown]);
-      else unclear = true; // dark: · hover: · 직접 적은 너비 등
+      const range = screenRange(variants);
+      if (!range || full()) {
+        unsure(track, !shown, shown);
+      } else {
+        track.touched = true;
+        if (range[0] < range[1]) {
+          (found[2] || found[4] ? track.strong : track.normal).rules.push({ min: range[0], max: range[1], shown });
+          count += 1;
+        }
+      }
+      continue;
+    }
+    if (found) {
+      const name = found[3];
+      const layer = found[2] || found[4] ? "strong" : "normal";
+      if (BARE_DISPLAY_HIDE.test(name)) {
+        display[layer].base = false;
+        display.touched = true;
+        continue;
+      }
+      if (BARE_INVISIBLE.test(name)) {
+        visibility[layer].base = false;
+        visibility.touched = true;
+        continue;
+      }
+      // 조건 없이 적은 보임은 크기 조건이 아니다. 같은 태그의 숨김보다 약하다(`!` 가 붙었을 때만 이긴다).
+      if (name === "visible") {
+        if (visibility[layer].base === undefined) visibility[layer].base = true;
+        continue;
+      }
+      if (layer === "strong" && DISPLAY_SHOW.has(name)) {
+        if (display.strong.base === undefined) display.strong.base = true;
+        continue;
+      }
+    }
+    if (token === "visible-print" || token.startsWith("visible-print-")) {
+      display.normal.base = false; // 인쇄할 때만 보인다 → 화면에서는 언제나 숨김
+      display.touched = true;
       continue;
     }
     found = /^d-(sm|md|lg|xl|xxl)-([a-z-]+)$/.exec(token); // d-md-none · d-lg-block
     if (found) {
-      touched = true;
-      if (full()) unclear = true;
-      else from.push([BOOTSTRAP_FROM[found[1]], found[2] !== "none"]);
+      const shown = found[2] !== "none";
+      if (full()) {
+        unsure(display, !shown, shown);
+      } else {
+        display.touched = true;
+        display.normal.rules.push({ min: BOOTSTRAP_FROM[found[1]], max: Infinity, shown });
+        count += 1;
+      }
       continue;
     }
     found = /^(hidden|visible)-(xs|sm|md|lg)(?:-(?:block|inline|inline-block))?$/.exec(token); // hidden-xs · visible-lg-block
     if (found) {
-      touched = true;
-      if (full()) unclear = true;
-      else if (found[1] === "hidden") patches.push({ range: BOOTSTRAP3_RANGE[found[2]], value: false, outside: false });
-      else onlyIn.push(BOOTSTRAP3_RANGE[found[2]]);
+      const range = BOOTSTRAP3_RANGE[found[2]];
+      if (full()) {
+        unsure(display, true, found[1] === "visible");
+      } else if (found[1] === "hidden") {
+        patches.push({ range, value: false, outside: false });
+      } else {
+        onlyIn.push(range);
+        lifts.push(range);
+      }
+      display.touched = true;
+      count += 1;
       continue;
     }
     let verb = "";
@@ -332,57 +478,98 @@ function sizeBands(tokens) {
     if ((found = CLAIM_VERB_FIRST.exec(token))) [, verb, size] = found;
     else if ((found = CLAIM_SIZE_FIRST.exec(token))) [, size, verb] = found;
     if (found) {
-      touched = true;
+      const hides = verb === "hidden" || verb === "hide" || verb === "none";
       const device = DEVICE_WORD[size];
       if (!device || full()) {
-        unclear = true; // hide-md · tablet-only · web_view: 어느 틀의 어느 너비인지 모른다
+        unsure(display, true, !hides); // hide-md · tablet-only · web_view: 어느 틀의 어느 너비인지 모른다
         continue;
       }
-      const other = device === "pc" ? "mobile" : "pc";
+      display.touched = true;
+      count += 1;
       patches.push({ range: DEVICE_GAP, value: null, outside: false });
-      if (verb === "hidden" || verb === "hide" || verb === "none") {
+      if (hides) {
         patches.push({ range: DEVICE_RANGE[device], value: false, outside: false });
-      } else if (verb === "only") {
-        patches.push({ range: DEVICE_RANGE[other], value: false, outside: false });
+        continue;
+      }
+      lifts.push(DEVICE_RANGE[device], DEVICE_GAP);
+      if (verb === "only") {
+        patches.push({ range: DEVICE_RANGE[device === "pc" ? "mobile" : "pc"], value: false, outside: false });
       } else {
         patches.push({ range: DEVICE_RANGE[device], value: null, outside: true }); // 그 기기에서 보인다는 것만 안다
       }
       continue;
     }
-    if (DEVICE_NAME.test(token)) {
-      touched = true;
-      unclear = true;
+    // 기기 이름이 든 그 밖의 이름(mobile-header · logo_pc): 기기별로 숨길 수 있다. '보인다'는 말이 없으므로
+    // 같은 태그의 숨김을 되살린다고는 보지 않는다(눌러야 열리는 `mobile-menu hidden` 같은 상자를 숨김으로 둔다).
+    if (DEVICE_NAME.test(token)) unsure(display, true, false);
+  }
+  let dim = false;
+  let shownBands = null;
+  if (display.touched) {
+    shownBands = new Array(BAND_COUNT);
+    for (let band = 0; band < BAND_COUNT; band += 1) {
+      let value = trackAt(display, band);
+      if (value === undefined) value = true;
+      if (value === false && lifts.some((range) => inRange(band, range))) {
+        value = null;
+        dim = true;
+      }
+      if (onlyIn.length && !onlyIn.some((range) => inRange(band, range))) value = false;
+      for (const patch of patches) {
+        if (inRange(band, patch.range) !== patch.outside) value = and3(value, patch.value);
+      }
+      if (display.mayHide && value === true) value = null;
+      if (display.mayShow && value === false) {
+        value = null;
+        dim = true;
+      }
+      shownBands[band] = value;
     }
   }
-  if (!touched) return null;
-  from.sort((a, b) => a[0] - b[0]); // 넓은 기준이 뒤에 와서 이긴다
-  below.sort((a, b) => b[0] - a[0]); // 좁은 기준이 뒤에 와서 이긴다
-  const bands = new Array(BAND_COUNT).fill(base);
-  for (let band = 0; band < BAND_COUNT; band += 1) {
-    let up;
-    let down;
-    for (const [width, shown] of from) if (BAND_EDGES[band] >= width) up = shown;
-    for (const [width, shown] of below) if (BAND_EDGES[band] < width) down = shown;
-    if (up !== undefined && down !== undefined && up !== down) bands[band] = null; // 두 조건이 엇갈린다
-    else if (down !== undefined) bands[band] = down;
-    else if (up !== undefined) bands[band] = up;
-    if (onlyIn.length && !onlyIn.some((range) => inRange(band, range))) bands[band] = false;
-    for (const patch of patches) {
-      if (inRange(band, patch.range) !== patch.outside) bands[band] = and3(bands[band], patch.value);
+  let visibleBands = null;
+  if (visibility.touched) {
+    visibleBands = new Array(BAND_COUNT);
+    for (let band = 0; band < BAND_COUNT; band += 1) {
+      let value = trackAt(visibility, band);
+      if (visibility.mayHide && visibility.mayShow) {
+        if (value !== null) dim = dim || value !== true;
+        value = null;
+      } else if (visibility.mayHide) {
+        if (value === true) value = null;
+        else if (value === undefined) value = MAYBE_HIDE;
+      } else if (visibility.mayShow) {
+        if (value === false) {
+          value = null;
+          dim = true;
+        } else if (value === undefined) {
+          value = MAYBE_SHOW;
+        }
+      }
+      visibleBands[band] = value;
     }
-    if (unclear && bands[band] !== false) bands[band] = null;
+  } else if (visibility.strong.base === true || visibility.normal.base === true) {
+    visibleBands = ALL_SHOWN;
   }
-  return bands;
+  if (!shownBands && !visibleBands) return null;
+  return { display: shownBands, visibility: visibleBands, dim };
 }
 
-// 이 태그가 안쪽을 숨기는가 → 화면 크기별 보임(칸마다 true·false·null). 조건이 없으면 null.
+// 이 태그가 안쪽을 숨기는가 → { display, visibility, dim }(칸마다 true·false·null). 조건이 없으면 null.
 function hiddenBy(attrs) {
-  if ("hidden" in attrs) return ALL_HIDDEN;
-  if (attrs.style && ALWAYS_HIDDEN_STYLE.test(attrs.style)) return ALL_HIDDEN;
-  if (!attrs.class) return null;
-  const tokens = attrs.class.toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.some((token) => HIDDEN_SURE.has(token))) return ALL_HIDDEN;
-  return sizeBands(tokens);
+  if ("hidden" in attrs) return GONE;
+  const style = attrs.style || "";
+  if (style && STYLE_GONE.test(style)) return GONE;
+  const tokens = attrs.class ? attrs.class.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  if (tokens.some((token) => HIDDEN_SURE.has(token))) {
+    return tokens.some((token) => UNDO_SR_ONLY.test(token)) ? UNSURE : GONE;
+  }
+  const own = tokens.length ? sizeBands(tokens) : null;
+  // 태그에 직접 적은 visibility 는 이름으로 준 값을 덮는다(여러 번 적었으면 마지막 것).
+  let declared = "";
+  if (style) for (const found of style.matchAll(STYLE_VISIBILITY)) declared = found[1].toLowerCase();
+  const visibility = declared === "hidden" || declared === "collapse" ? ALL_HIDDEN : declared === "visible" ? ALL_SHOWN : null;
+  if (!visibility) return own;
+  return { display: own ? own.display : null, visibility, dim: own ? own.dim : false };
 }
 
 /**
@@ -400,7 +587,9 @@ export function readHtml(source) {
     canonical: "",
     baseHref: "",
     h1Raw: 0, // 주석·script·template 밖에 있는 <h1> 수
-    h1: [], // { hide: 0 | 2 어느 크기에서도 안 보임, bands: 화면 크기별 보임(null 이면 조건 없음), key: 내용, logo: 로고 자리인가 }
+    // { hide: 0 | 2 어느 크기에서도 안 보임, bands: 화면 크기별 보임(null 이면 조건 없음),
+    //   dim: 숨김이 기본인데 되살아날 수 있음, key: 내용, logo: 로고 자리인가 }
+    h1: [],
     jsonLd: [],
     tagManager: false, // 태그 관리자(GTM)를 쓴다 → 검색용 정보를 나중에 넣을 수 있다
     ldInjected: false, // 스크립트가 검색용 정보(ld+json)를 만들어 넣는 흔적이 있다
@@ -410,11 +599,11 @@ export function readHtml(source) {
     textLength: 0,
   };
   const textParts = [];
-  const stack = []; // { name, bands, chrome } — 위쪽 태그의 숨김·머리 영역 여부까지 더한 값
+  const stack = []; // { name, shown, chrome } — 위쪽 태그의 숨김·머리 영역 여부까지 더한 값
   let heading = null;
   let anchor = null;
 
-  const currentBands = () => (stack.length ? stack[stack.length - 1].bands : null);
+  const currentShown = () => (stack.length ? stack[stack.length - 1].shown : FREE);
   const currentChrome = () => (stack.length ? stack[stack.length - 1].chrome : false);
   const addText = (text) => {
     if (!text) return;
@@ -434,7 +623,7 @@ export function readHtml(source) {
     // 글 없이 그림만 든 h1 은 로고로 본다.
     const logo = heading.logo || (!text && heading.images.length > 0);
     const never = !key || Boolean(heading.bands && heading.bands.every((value) => value === false));
-    if (page.h1.length < 50) page.h1.push({ hide: never ? 2 : 0, bands: heading.bands, key, logo });
+    if (page.h1.length < 50) page.h1.push({ hide: never ? 2 : 0, bands: heading.bands, dim: heading.dim, key, logo });
     heading = null;
   };
   const finishAnchor = () => {
@@ -464,7 +653,7 @@ export function readHtml(source) {
     const { name, attrs } = tag;
     // <html>·<body> 에 붙은 기기 이름(`<body class="pc">`)은 숨김 표시가 아니다.
     const outer = name === "html" || name === "body";
-    const bands = mergeBands(currentBands(), outer ? null : hiddenBy(attrs));
+    const shown = nest(currentShown(), outer ? null : hiddenBy(attrs));
     const chrome = currentChrome() || (!outer && isChromeTag(name, attrs));
     if (name === "html" || name === "head" || name === "body") page.isDocument = true;
     if (name === "meta") {
@@ -489,7 +678,8 @@ export function readHtml(source) {
       finishHeading();
       page.h1Raw += 1;
       // 머리 영역 안이거나 첫 화면으로 가는 링크 안이면 로고 자리로 본다.
-      heading = { bands, parts: [], images: [], logo: chrome || Boolean(anchor && isHomeHref(anchor.href)) };
+      const bands = mergeBands(shown.display, shown.visibility); // 자리도 있고 가려지지도 않아야 보인다
+      heading = { bands, dim: shown.dim, parts: [], images: [], logo: chrome || Boolean(anchor && isHomeHref(anchor.href)) };
     } else if (name === "a") {
       finishAnchor();
       if (heading && isHomeHref(attrs.href)) heading.logo = true; // h1 안에 첫 화면으로 가는 링크
@@ -508,7 +698,7 @@ export function readHtml(source) {
     breakText();
     // 너무 깊은 겹침은 더 쌓지 않는다(브라우저도 깊이를 제한한다. 닫는 태그마다 끝까지 뒤지는 일을 막는다).
     if (!VOID_ELEMENTS.has(name) && !(tag.selfClosing && NESTING_RAW.has(name)) && stack.length < MAX_DEPTH) {
-      stack.push({ name, bands, chrome });
+      stack.push({ name, shown, chrome });
     }
   };
   const rawElement = (tag, content) => {
@@ -1027,9 +1217,9 @@ function h1Verdict(home) {
   const at = (item, band) => (item.bands ? item.bands[band] : true);
   if (live.length === 1) {
     // 하나뿐이면 화면 크기별 이름이 있다는 것만으로는 숨김이 아니다. 보이는 크기가 하나도 확실하지 않으면서
-    // 숨는 크기는 있을 때만(숨겨 둔 제목일 수 있다) 단정하지 않는다.
-    const bands = live[0].bands;
-    return bands && !bands.includes(true) && bands.includes(false) ? unknown(key, "hidden") : good(key);
+    // 숨는 크기가 있거나, 숨김이 기본인데 못 읽는 조건으로만 되살아날 때(숨겨 둔 제목일 수 있다) 단정하지 않는다.
+    const { bands, dim } = live[0];
+    return bands && !bands.includes(true) && (bands.includes(false) || dim) ? unknown(key, "hidden") : good(key);
   }
   // 둘 이상인데 크기 조건이 붙은 것과 안 붙은 것이 섞여 있다. 한쪽에만 크기별 이름이 있다는 것은
   // PC용·휴대폰용 제목을 따로 두었다는 신호이고, 표시가 없는 쪽은 우리가 읽지 못하는 방식(꾸밈 파일의

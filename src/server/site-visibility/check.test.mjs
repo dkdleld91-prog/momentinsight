@@ -1289,6 +1289,75 @@ test("큰 제목: 하나뿐인 h1 이 모든 크기에서 숨는 것으로 읽�
   }
 });
 
+test("큰 제목: 자리를 없애는 숨김(display)과 가리는 숨김(visibility)은 따로 본다", async () => {
+  const OK = { key: "큰 제목", status: "ok", code: "h1_ok", where: "", count: null, reason: null };
+  const HIDDEN = { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" };
+  // `invisible` 은 `md:block` 으로 풀리지 않는다 → 첫 번째는 어느 크기에서도 안 보인다. '2개'가 아니다.
+  // 남은 하나는 넓은 화면에서 확실히 보이므로 하나뿐인 h1 로 본다.
+  assert.deepEqual(await h1Of(`<h1 class="invisible md:block">첫 번째</h1><h1 class="hidden md:block">두 번째</h1>`), OK);
+  // 가린 것만 있는 화면은 정상이 아니다
+  for (const html of [
+    `<h1 class="invisible md:block">가려 둔 제목</h1>`,
+    `<div class="invisible"><h1 class="md:block">가려 둔 제목</h1></div>`,
+    `<h1 class="hidden md:visible">자리를 없앤 제목</h1>`,
+    `<h1 class="is-invisible">가려 둔 제목</h1>`,
+  ]) {
+    assert.deepEqual(await h1Of(`${html}<p>본문 글입니다.</p>`), HIDDEN, html);
+  }
+  // 같은 갈래의 이름으로 풀었으면 그 크기에서는 보인다
+  const both = await h1Of(`<h1 class="invisible md:visible">첫 번째</h1><h1 class="hidden md:block">두 번째</h1>`);
+  assert.deepEqual(both, { key: "큰 제목", status: "bad", code: "h1_multiple", where: "첫 화면", count: 2, reason: null });
+  assert.deepEqual(await h1Of(`<h1 class="invisible md:visible">넓은 화면 제목</h1><h1 class="md:invisible">좁은 화면 제목</h1>`), OK);
+  // 가림은 안쪽 태그가 다시 풀 수 있다 → 위에서 가렸다고 안쪽 h1 을 숨김으로 빼지 않는다
+  assert.deepEqual(await h1Of(`<div class="invisible"><h1 class="visible">다시 보이게 한 제목</h1></div>`), OK);
+  for (const html of [
+    `<div class="invisible"><h1 class="visible">다시 보이게 한 제목</h1></div><h1>보이는 제목</h1>`,
+    `<div style="visibility:hidden"><h1 style="visibility: visible">다시 보이게 한 제목</h1></div><h1>보이는 제목</h1>`,
+  ]) {
+    assert.notEqual((await h1Of(html)).status, "ok", html);
+  }
+  // 자리를 없앤 것은 안쪽에서 되살리지 못한다 → 숨긴 것은 세지 않는다
+  assert.deepEqual(await h1Of(`<div style="display:none"><h1 style="visibility:visible">숨긴 제목</h1></div><h1>보이는 제목</h1>`), OK);
+  assert.deepEqual(await h1Of(`<div class="hidden"><h1 class="visible md:block">숨긴 제목</h1></div><h1>보이는 제목</h1>`), OK);
+  // `!` 가 붙은 이름은 안 붙은 이름을 이긴다
+  assert.deepEqual(await h1Of(`<h1 class="!hidden md:block">언제나 숨긴 제목</h1><h1 class="hidden md:block">두 번째</h1>`), OK);
+  assert.equal((await h1Of(`<h1 class="hidden md:!block">첫 번째</h1><h1 class="hidden md:block">두 번째</h1>`)).code, "h1_multiple");
+});
+
+test("큰 제목: 숨겨 놓고 못 읽는 조건으로 되살릴 수 있는 h1 은 언제나 숨김으로 빼지 않는다", async () => {
+  const OK = { key: "큰 제목", status: "ok", code: "h1_ok", where: "", count: null, reason: null };
+  const HIDDEN = { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" };
+  // 중간 화면에서만 보이는 제목 + 표시 없는 제목: 정상이 아니다(중간 화면에서 둘 다 보일 수 있다)
+  assert.deepEqual(await h1Of(`<h1 class="hidden md:max-lg:block">중간 화면 제목</h1><h1>공통 제목</h1>`), HIDDEN);
+  // 접두어 둘의 짝(`md:max-lg:`)은 768~1023 으로 정확히 읽는다
+  const middle = (other) => h1Of(`<h1 class="hidden md:max-lg:block">중간 화면 제목</h1><h1 class="${other}">다른 제목</h1>`);
+  assert.deepEqual(await middle("hidden md:block"), { key: "큰 제목", status: "bad", code: "h1_multiple", where: "첫 화면", count: 2, reason: null });
+  assert.deepEqual(await middle("md:max-lg:hidden"), OK); // 크기마다 하나씩
+  assert.deepEqual(await middle("md:hidden"), HIDDEN); // 1024 이상에서는 아무것도 안 보인다
+  assert.deepEqual(await h1Of(`<h1 class="hidden max-lg:md:block">중간 화면 제목</h1>`), OK);
+  // 못 읽는 조건(직접 적은 너비 · 모르는 접두어 · 뜻 모르는 이름)으로 되살릴 수 있다 → 숨김도 보임도 아니다
+  for (const names of [
+    "hidden min-[900px]:block", "hidden dark:block", "hidden group-hover:block", "hidden md:dark:block", "hidden lg:xl:block",
+    "hidden @md:block", "hidden md:[display:block]", "d-none show-md", "hidden tablet-only", "hide web_view",
+    "hidden visible-xs", "hidden pc-only", "sr-only md:not-sr-only", "invisible dark:visible", "invisible group-hover:visible",
+  ]) {
+    assert.deepEqual(await h1Of(`<h1 class="${names}">되살아날 수 있는 제목</h1><h1>공통 제목</h1>`), HIDDEN, names);
+    assert.deepEqual(await h1Of(`<div class="${names}"><h1>되살아날 수 있는 제목</h1></div><h1>공통 제목</h1>`), HIDDEN, names);
+    // 그것 하나뿐이어도 보인다고 하지 않는다
+    assert.deepEqual(await h1Of(`<h1 class="${names}">되살아날 수 있는 제목</h1><p>본문 글입니다.</p>`), HIDDEN, names);
+    // 크기 조건이 있는 다른 h1 과 함께여도 2개라고도 정상이라고도 하지 않는다
+    assert.deepEqual(await h1Of(`<h1 class="${names}">되살아날 수 있는 제목</h1><h1 class="hidden md:block">넓은 화면 제목</h1>`), HIDDEN, names);
+  }
+  // 되살리는 이름이 없거나 화면과 상관없으면(인쇄) 지금처럼 언제나 숨김이다 → 세지 않는다
+  // (기기 이름만 든 이름은 '보인다'는 말이 아니다: 눌러야 열리는 `mobile-menu hidden` 상자는 숨김으로 둔다)
+  for (const names of ["hidden print:block", "hidden dark:hidden", "hidden md:hidden", "sr-only", "invisible md:block", "mobile-menu hidden"]) {
+    assert.deepEqual(await h1Of(`<h1 class="${names}">숨긴 제목</h1><h1>보이는 제목</h1>`), OK, names);
+    assert.deepEqual(await h1Of(`<h1 class="${names}">숨긴 제목</h1><p>본문 글입니다.</p>`), HIDDEN, names);
+  }
+  // 보이는 것이 기본이고 못 읽는 조건으로 숨길 수 있을 뿐이면, 하나뿐인 h1 은 지금처럼 정상
+  assert.deepEqual(await h1Of(`<h1 class="dark:hidden">하나뿐인 제목</h1>`), OK);
+});
+
 test("자바스크립트로 그리는 화면(본문이 거의 없음)은 제목·큰 제목·검색용 정보·질문을 단정하지 않는다", async () => {
   const shell = `<!doctype html><html><head><meta charset="utf-8"><title>예시 상점</title><script src="/app.js"></script></head><body><div id="root"></div><noscript>자바스크립트를 켜 주세요. 이 사이트는 자바스크립트가 있어야 보입니다. 브라우저 설정을 확인해 주세요.</noscript></body></html>`;
   const result = await run(goodSite({ "/": shell, "/sitemap.xml": sitemapXml("/") }));

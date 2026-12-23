@@ -394,9 +394,12 @@ test("연결 저장: 확인을 시작할 때 본 주소·구글 속성이 그대
   await db.exec(`select public.site_visibility_change_address('${P}', 'a.example.com', 'b.example.com', true)`);
   assert.equal((await connect("a.example.com", null, { connect_tried: true, google_site: "https://a.example.com/", google_kind: "prefix", state: "ok" })).ok, false);
   assert.deepEqual(await state().then(({ site_host, google_site, state: value }) => [site_host, google_site, value]), ["b.example.com", null, "perm"]);
-  // 지금 주소 기준이면 연결된다
+  // 지금 주소 기준이면 연결된다. 처음 연결하는 것은 돌고 있던 홈페이지 점검을 취소하지 않는다(주소는 그대로다).
+  const checking = await begin(db);
   assert.equal((await connect("b.example.com", null, { connect_tried: true, google_site: "sc-domain:b.example.com", google_kind: "domain", state: "ok" })).ok, true);
   assert.deepEqual(await state().then(({ google_site, google_kind, state: value }) => [google_site, google_kind, value]), ["sc-domain:b.example.com", "domain", "ok"]);
+  assert.equal((await one(db, `select public.site_visibility_apply_checks('${P}', '${checking}', 'b.example.com', '${json([{ item_key: "접속", status: "ok", code: "access_ok", first_seen: "2026-12-23", last_seen: "2026-12-23" }])}'::jsonb) as ok`)).ok, true, "돌던 점검의 결과가 저장된다");
+  await db.exec(`select public.site_visibility_end('${P}', '${checking}')`);
   // 다른 실행이 이미 연결했는데 '연결 전'이라고 알고 온 저장은 거절
   assert.equal((await connect("b.example.com", null, { google_site: "https://b.example.com/", google_kind: "prefix", state: "ok" })).ok, false);
   // 숫자를 받기 전: 다른 속성으로 바꾸면 남은 줄과 '어디까지 받았는지'를 비우고, 돌던 실행의 표도 무효로 한다
@@ -405,6 +408,12 @@ test("연결 저장: 확인을 시작할 때 본 주소·구글 속성이 그대
     insert into public.site_visibility_daily (property_id, day, scope, impressions) values ('${P}', '2026-12-20', 'ai', 3);
     insert into public.site_visibility_items (property_id, kind, rank, name, range_start, range_end) values ('${P}', 'page', 1, '/', '2026-11-23', '2026-12-20');
     update public.site_visibility_properties set final_through = '2026-12-20', ai_final_through = '2026-12-20', collected_at = now(), items_at = now(), ai_seen = true where id = '${P}';`);
+  // 처음 자료일(data_from)은 비어 있어도 날짜 줄(AI 줄)이 한 줄이라도 있으면 받은 곳이다 → 교체하지 않고 줄도 지우지 않는다
+  assert.equal((await connect("b.example.com", "sc-domain:b.example.com", { google_site: "https://b.example.com/", google_kind: "prefix", state: "ok" })).ok, false);
+  assert.equal((await one(db, `select count(*)::int as n from public.site_visibility_daily where property_id = '${P}'`)).n, 1);
+  assert.equal((await state()).google_site, "sc-domain:b.example.com");
+  // 날짜 줄이 하나도 없으면(받아 둔 목록만 있음) 교체한다
+  await db.exec(`delete from public.site_visibility_daily where property_id = '${P}'`);
   assert.equal((await connect("b.example.com", "sc-domain:b.example.com", { google_site: "https://b.example.com/", google_kind: "prefix", state: "ok" })).ok, true);
   const switched = await state();
   assert.deepEqual([switched.google_site, switched.final_through, switched.busy_token], ["https://b.example.com/", null, null]);

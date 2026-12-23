@@ -37,6 +37,8 @@ const TEXT = Object.freeze({
   stage: "2단계에서 엽니다.",
   busy: "지금 수집·점검 중입니다. 잠시 뒤 다시 눌러 주세요.",
   changed: "그 사이 내용이 바뀌었습니다. 다시 눌러 주세요.",
+  collectedJust: "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.",
+  checkedJust: "방금 점검했습니다. 1분 뒤 다시 눌러 주세요.",
   setup: "DB 표를 만들기 전입니다.",
 });
 
@@ -401,9 +403,11 @@ function justTried(value, nowMs) {
 async function recollect(env, property) {
   if (property.paused === true) throw new Reject(409, TEXT.paused);
   if (!property.google_site) throw new Reject(409, "먼저 구글 연결을 확인해 주세요.");
-  if (justTried(property.collect_tried_at, env.nowMs)) throw new Reject(409, "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.");
-  const collected = await collectProperty({ store: env.store, searchConsole: await env.searchConsole(), property, todayKst: env.todayKst, nowMs: env.nowMs });
+  if (justTried(property.collect_tried_at, env.nowMs)) throw new Reject(409, TEXT.collectedJust);
+  // 같은 옛 줄을 읽은 두 요청이 차례로 들어올 수 있다. 수집이 작업 표를 쥐고 다시 읽은 줄로 60초 규칙을 한 번 더 본다(recent).
+  const collected = await collectProperty({ store: env.store, searchConsole: await env.searchConsole(), property, todayKst: env.todayKst, nowMs: env.nowMs, minGapMs: RETRY_GAP_MS });
   if (collected.code === "busy") throw new Reject(409, TEXT.busy);
+  if (collected.code === "recent") throw new Reject(409, TEXT.collectedJust);
   const site = await siteOf(env, property.id);
   if (!collected.ok) {
     const last = site.cur.filter((row) => !row.miss && !row.pre).at(-1)?.d;
@@ -415,14 +419,15 @@ async function recollect(env, property) {
 
 async function recheck(env, property) {
   if (property.paused === true) throw new Reject(409, TEXT.paused);
-  if (justTried(property.check_tried_at, env.nowMs)) throw new Reject(409, "방금 점검했습니다. 1분 뒤 다시 눌러 주세요.");
+  if (justTried(property.check_tried_at, env.nowMs)) throw new Reject(409, TEXT.checkedJust);
   const checkHomepage = await env.checkHomepage();
   // 점검 한 곳이 기본값으로 1~2분 걸린다. 예산을 넘으면 점검 모듈이 못 읽은 쪽을 '확인 못 함'으로 남긴다(화면은 130초까지 기다린다).
   // 전송 방법(fetchImpl)은 넘기지 않는다: 점검 모듈의 기본 전송이 확인한 IP 로만 붙는다.
   const done = checkHomepage
-    ? await runHomepageCheck({ store: env.store, checkHomepage, property, todayKst: env.todayKst, nowMs: env.nowMs, options: { budgetMs: RECHECK_BUDGET_MS } })
+    ? await runHomepageCheck({ store: env.store, checkHomepage, property, todayKst: env.todayKst, nowMs: env.nowMs, options: { budgetMs: RECHECK_BUDGET_MS }, minGapMs: RETRY_GAP_MS })
     : { ok: false };
   if (done.code === "busy") throw new Reject(409, TEXT.busy);
+  if (done.code === "recent") throw new Reject(409, TEXT.checkedJust);
   // 점검하지 못한 것은 예상되는 실패다(5xx 가 아니다). 지난 점검 결과는 그대로다.
   if (!done.ok) return { ok: false, message: "점검하지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
   const message = done.first ? "점검했습니다." : done.changed ? `다시 점검했습니다. 달라진 항목 ${done.changed}개.` : "다시 점검했습니다. 달라진 항목이 없습니다.";

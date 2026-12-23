@@ -568,7 +568,7 @@ test("겹쳐 돌 때(수집): 한 실행이 작업 표를 쥔 동안 다른 수�
   const pages = [];
   let seenAt = null;
   const first = interrupted(fakeConsole({ all, ai, items: ITEMS }), async () => {
-    // 구글에 묻기 전에 시도한 시각이 적혀 있다
+    // 구글에 묻는 동안에는 시도한 시각이 아직 적혀 있지 않다(구글이 답한 직후에 적는다)
     seenAt = (await site.property()).collect_tried_at;
     // 같은 순간의 다른 수집(정기 실행과 손으로 누른 것): 구글에 묻지 않는다. 표가 만료되기 전(180초)에는 계속 그렇다.
     for (const later of [0, 60_000, 180_000]) assert.deepEqual(await site.collect(second, { nowMs: NOW_MS + later }), { ok: false, newDays: 0, code: "busy" }, `${later}ms 뒤`);
@@ -579,7 +579,7 @@ test("겹쳐 돌 때(수집): 한 실행이 작업 표를 쥔 동안 다른 수�
     assert.deepEqual([(await site.property()).collect_tried_at, (await site.property()).check_tried_at, (await site.property()).state], [seenAt, null, "ok"]);
   });
   assert.deepEqual(await site.collect(first), { ok: true, newDays: 20, code: null, aiFailed: false, itemsFailed: false });
-  assert.deepEqual([seenAt, second.calls, pages], [new Date(NOW_MS).toISOString(), [], []]);
+  assert.deepEqual([seenAt, second.calls, pages, (await site.property()).collect_tried_at], [null, [], [], new Date(NOW_MS).toISOString()]);
   // 끝나면 표를 놓는다: 바로 다음 실행이 돈다(성공·실패·모름·예외 모두)
   assert.deepEqual(await site.collect(second), { ok: true, newDays: 0, code: null, aiFailed: false, itemsFailed: false });
   const free = async (label) => {
@@ -801,11 +801,11 @@ test("표를 잃은 옛 수집은 뒤늦게 상태를 쓰지 못한다: 새 실�
   saved = await late.property();
   assert.deepEqual([saved.final_through, saved.ai_final_through, saved.state, saved.error_since, saved.collected_at, saved.items_at], ["2026-12-20", "2026-12-15", "error", "2026-12-19", null, null]);
   assert.deepEqual(base.calls.filter((call) => call[0] === "items"), []);
-  // 시도한 시각조차 못 쓰는 경우(표를 쥐자마자 잃음)에는 구글에 묻지도 않는다
+  // 상태 저장만 거절되는 경우(날짜 숫자는 표가 내 것일 때 저장됨): '정상'도 시도한 시각도 적히지 않고 changed 로 끝난다
   const gone = await setup(seeded);
   const asked = fakeConsole({ all });
   assert.deepEqual(await collectProperty({ store: swap(gone.store, { patchRun: async () => false }), searchConsole: asked, property: await gone.property(), todayKst: TODAY, nowMs: NOW_MS }), { ok: false, newDays: 0, code: "changed" });
-  assert.deepEqual([asked.calls, (await gone.property()).collect_tried_at], [[], null]);
+  assert.deepEqual([asked.calls.map((call) => call[1]), (await gone.property()).collect_tried_at, (await gone.property()).collected_at, (await gone.property()).final_through], [["all", "ai"], null, null, "2026-12-20"]);
 });
 
 test("정기 실행(onlyIfDue): 표를 쥐고 다시 읽어 보니 오늘 이미 시도한 곳이면 구글에 묻지 않고 건너뛴다. 손으로 누른 실행은 그대로 돈다", async () => {
@@ -858,6 +858,22 @@ test("이번 실행에서 AI 날짜 조회가 실패했으면 AI 쪽 목록을 �
   const asked = fakeConsole(data);
   assert.deepEqual(await collectProperty({ store: failing, searchConsole: asked, property: await flaky.property(), todayKst: TODAY, nowMs: NOW_MS }), { ok: true, newDays: 0, code: null, aiFailed: true, itemsFailed: false });
   assert.deepEqual([asked.calls.filter((call) => call[0] === "items").map((call) => call[1]), (await names(flaky)).ai_page, (await flaky.property()).items_at], [["query", "page"], "지난 ai_page", "2026-12-10T06:00:00+09:00"]);
+  // 이번 AI 답이 12-17 까지만 확정이라 그날까지만 저장했다(저장은 성공). 예전에 12-20 까지 받아 둔 값(누적)은 그대로 12-20 이지만,
+  // 이번 실행이 실제로 덮은 것은 12-17 까지다 → AI 쪽 목록을 받지도 바꾸지도 않는다(빈 답으로 지워지지 않는다). 받은 시각도 그대로.
+  const partial = await setup(seeded, { items: keep, daily: dailyOf("ai", "2026-12-10", 11, 2) });
+  const plain = fakeConsole(data);
+  const aiCalls = [];
+  const lagging = { ...plain, calls: plain.calls, queryDaily: async (asked) => {
+    if (asked.scope === "all") return plain.queryDaily(asked);
+    aiCalls.push([asked.start, asked.end]);
+    return { rows: [{ day: "2026-12-17", impressions: 5, clicks: 0 }], finalThrough: "2026-12-17", firstIncomplete: "2026-12-18", googleToday: GOOGLE_TODAY, unsure: false };
+  } };
+  assert.deepEqual(await partial.collect(lagging), { ok: true, newDays: 0, code: null, aiFailed: false, itemsFailed: false });
+  assert.deepEqual([aiCalls, (await partial.property()).final_through, (await partial.property()).ai_final_through], [[["2026-12-14", TODAY]], "2026-12-20", "2026-12-20"]);
+  assert.deepEqual((await partial.rowsOf()).daily.filter((row) => row.scope === "ai").map((row) => [row.day.slice(8), row.impressions]),
+    [["10", 2], ["11", 2], ["12", 2], ["13", 2], ["17", 5], ["18", 2], ["19", 2], ["20", 2]], "AI 줄은 12-14 ~ 12-17 만 바꿔 끼웠다");
+  assert.deepEqual(plain.calls.filter((call) => call[0] === "items").map((call) => call[1]), ["query", "page"]);
+  assert.deepEqual([await names(partial), (await partial.property()).items_at], [{ query: "원목 식탁", page: "https://example-a.co.kr/", ai_page: "지난 ai_page" }, "2026-12-10T06:00:00+09:00"]);
   // AI 를 받은 날은 구글이 빈 목록을 주면 빈 목록으로 바꾼다(그것이 지금의 사실이다)
   const fine = await setup(seeded, { items: keep });
   assert.deepEqual(await fine.collect(fakeConsole(data)), { ok: true, newDays: 0, code: null, aiFailed: false, itemsFailed: false });
@@ -895,49 +911,107 @@ test("작업 표: 수집은 180초(더 긴 끝 시각을 받으면 남은 시간
   assert.deepEqual([calls, typeof await failed.store.beginRun(P, 120, NOW_MS)], [2, "string"]);
 });
 
-test("시작도 못 한 실패와 돌다가 난 실패를 가른다: 표를 쥐기 전·쥐는 중의 오류는 밖으로 던지고(아무것도 적지 않음), 쥔 뒤의 오류는 internal 로 돌려준다(표는 놓는다)", async () => {
+test("시작도 못 한 실패와 돌다가 난 실패를 가른다(수집): 구글에 묻기 전의 오류는 밖으로 던지고 시도한 시각을 적지 않으며, 구글에 물은 뒤의 오류는 internal 로 돌려준다", async () => {
   const data = { all: span("2026-12-01", 20, () => ({ impressions: 9, clicks: 1, position: 3 })), ai: span("2026-12-01", 20, () => ({ impressions: 1, clicks: 0 })), items: ITEMS };
-  // 1) 표를 쥐는 중에 실패(DB 가 답하지 않음): 예외가 밖으로 나오고 시도한 시각은 그대로다 → 부른 쪽이 잠시 뒤 다시 부른다
-  for (const error of [new StoreError("57014"), new TypeError("fetch failed")]) {
-    const site = await setup({ collect_tried_at: "2026-12-22T06:10:00+09:00" });
-    const google = fakeConsole(data);
-    await assert.rejects(collectProperty({ store: swap(site.store, { beginRun: async () => { throw error; } }), searchConsole: google, property: await site.property(), todayKst: TODAY, nowMs: NOW_MS }), (thrown) => thrown === error);
-    assert.deepEqual([google.calls, (await site.property()).collect_tried_at, (await site.property()).state], [[], "2026-12-22T06:10:00+09:00", "ok"]);
-  }
-  // 2) 표를 쥔 뒤: 저장소·구글 가짜가 어디서 던지든(우리 코드의 실수·DB 오류) 예외가 밖으로 나오지 않고 internal 이며, 표가 풀려 있다
   const boom = (error) => async () => { throw error; };
+  const before = { collect_tried_at: "2026-12-22T06:10:00+09:00" }; // 어제의 시도
+  // 표가 풀려 있는가(다음 실행이 바로 쥘 수 있는가)
+  const free = async (site, label) => {
+    const token = await site.store.beginRun(P, 120, NOW_MS);
+    assert.equal(typeof token, "string", `${label}: 표가 풀려 있다`);
+    await site.store.endRun(P, token);
+  };
+  // n 번째 호출만 실패하는 함수
+  const failNth = (real, nth, error) => { let n = 0; return async (...args) => { n += 1; if (n === nth) throw error; return real(...args); }; };
+
+  // ① 구글에 묻기 전: 표를 쥐는 중 / 표를 쥔 직후 다시 읽기 / (열쇠 없는 서버) 상태 저장이 실패
+  //    → 예외가 밖으로 나오고, 구글 호출 0회, 시도한 시각은 어제 그대로, 표는 풀려 있다. 부른 쪽(정기 실행)이 잠시 뒤 다시 부른다.
+  for (const [label, replace, searchConsole] of [
+    ["표를 쥐는 중(DB 오류)", { beginRun: boom(new StoreError("57014")) }, null],
+    ["표를 쥐는 중(연결 끊김)", { beginRun: boom(new TypeError("fetch failed")) }, null],
+    ["표를 쥔 직후 다시 읽기", (site) => ({ getProperty: failNth((...args) => site.store.getProperty(...args), 1, new StoreError("08006")) }), null],
+    ["열쇠 없는 서버의 상태 저장(바깥 요청 전 patchRun)", { patchRun: boom(new StoreError("57014")) }, { configured: false }],
+    ["열쇠 없는 서버의 다시 읽기", (site) => ({ getProperty: failNth((...args) => site.store.getProperty(...args), 2, new TypeError("x")) }), { configured: false }],
+  ]) {
+    const site = await setup(before);
+    const google = searchConsole ?? fakeConsole(data);
+    const store = swap(site.store, typeof replace === "function" ? replace(site) : replace);
+    await assert.rejects(collectProperty({ store, searchConsole: google, property: await site.property(), todayKst: TODAY, nowMs: NOW_MS }), (thrown) => thrown instanceof StoreError || thrown instanceof TypeError, label);
+    const saved = await site.property();
+    assert.deepEqual([google.calls ?? [], saved.collect_tried_at, saved.state, saved.error_code, (await site.rowsOf()).daily], [[], before.collect_tried_at, "ok", null, []], label);
+    await free(site, label);
+    // 그래서 정기 실행이 다시 부르면(onlyIfDue) 건너뛰지 않고 돈다
+    assert.equal((await collectProperty({ store: site.store, searchConsole: fakeConsole(data), property: await site.property(), todayKst: TODAY, nowMs: NOW_MS + 60_000, onlyIfDue: true })).ok, true, label);
+  }
+
+  // ③ 구글 답을 받은 직후의 시도 시각 저장이 실패(DB 가 잠깐 안 됨): 받은 답을 버리지 않고 끝까지 간다.
+  //    날짜 숫자가 저장되고, 끝의 상태 저장에서 시도한 시각이 함께 적힌다. 결과는 internal 이 아니다.
+  for (const error of [new StoreError("57014"), new TypeError("fetch failed")]) {
+    const site = await setup(before);
+    const patches = [];
+    const flaky = swap(site.store, { patchRun: failNth(async (...args) => { patches.push(args[2]); return site.store.patchRun(...args); }, 1, error) });
+    assert.deepEqual(await collectProperty({ store: flaky, searchConsole: fakeConsole(data), property: await site.property(), todayKst: TODAY, nowMs: NOW_MS }), { ok: true, newDays: 20, code: null, aiFailed: false, itemsFailed: false });
+    const saved = await site.property();
+    assert.deepEqual([saved.collect_tried_at, saved.collected_at, saved.final_through, saved.state, (await site.rowsOf()).daily.length], [new Date(NOW_MS).toISOString(), new Date(NOW_MS).toISOString(), "2026-12-20", "ok", 40]);
+    assert.deepEqual(patches, [{ state: "ok", error_code: null, error_since: null, collected_at: new Date(NOW_MS).toISOString(), collect_tried_at: new Date(NOW_MS).toISOString() }], "끝의 상태 저장에 시도한 시각을 함께 싣는다");
+  }
+  // 구글이 실패한 날도 같다: 직후 저장이 실패해도 '오류' 상태 저장에 시도한 시각이 실린다
+  const down = await setup(before);
+  const downStore = swap(down.store, { patchRun: failNth((...args) => down.store.patchRun(...args), 1, new StoreError("57014")) });
+  assert.deepEqual(await collectProperty({ store: downStore, searchConsole: fakeConsole({ fail: { all: googleError("network") } }), property: await down.property(), todayKst: TODAY, nowMs: NOW_MS }), { ok: false, newDays: 0, code: "google_no_response" });
+  assert.deepEqual([(await down.property()).state, (await down.property()).collect_tried_at], ["error", new Date(NOW_MS).toISOString()]);
+  // 확정일을 모르는 날(상태를 적지 않는 길)도 직후 저장이 실패했으면 끝에서 한 번 더 적는다
+  const unsure = await setup(before);
+  const unsureStore = swap(unsure.store, { patchRun: failNth((...args) => unsure.store.patchRun(...args), 1, new StoreError("57014")) });
+  assert.deepEqual(await collectProperty({ store: unsureStore, searchConsole: fakeConsole({ unsure: { all: true } }), property: await unsure.property(), todayKst: TODAY, nowMs: NOW_MS }), { ok: true, newDays: 0, code: null, noFinal: true });
+  assert.equal((await unsure.property()).collect_tried_at, new Date(NOW_MS).toISOString(), "구글에 묻기는 했다");
+  // 평소(저장이 되는 날)에는 구글이 답한 직후 한 번, 끝의 상태 저장에 한 번 싣는다
+  const usual = await setup(before);
+  const seen = [];
+  await collectProperty({ store: swap(usual.store, { patchRun: async (...args) => { seen.push(Object.keys(args[2]).join(",")); return usual.store.patchRun(...args); } }), searchConsole: fakeConsole(data), property: await usual.property(), todayKst: TODAY, nowMs: NOW_MS });
+  assert.deepEqual(seen, ["collect_tried_at", "state,error_code,error_since,collected_at,collect_tried_at"]);
+
+  // ④ 구글에 물은 뒤: 저장소·구글 가짜가 어디서 던지든(우리 코드의 실수·DB 오류) 예외가 밖으로 나오지 않고 internal 이며, 시도한 시각이 적히고 표가 풀려 있다
   const cases = [
-    ["처음 다시 읽기", (site) => swap(site.store, { getProperty: (() => { let n = 0; return async (...args) => { n += 1; if (n === 1) throw new StoreError("08006"); return site.store.getProperty(...args); }; })() }), fakeConsole(data)],
-    ["시도한 시각 적기", (site) => swap(site.store, { patchRun: boom(new StoreError("57014")) }), fakeConsole(data)],
-    ["구글 전체 조회", (site) => site.store, { ...fakeConsole(data), queryDaily: boom(new TypeError("x is not a function")) }],
-    ["구글 AI 조회", (site) => site.store, (() => { const plain = fakeConsole(data); return { ...plain, queryDaily: async (asked) => { if (asked.scope === "ai") throw new RangeError("x"); return plain.queryDaily(asked); } }; })()],
-    ["전체 저장", (site) => swap(site.store, { applyDaily: boom(new TypeError("x")) }), fakeConsole(data)],
-    ["구글 목록 조회", (site) => site.store, { ...fakeConsole(data), queryItems: boom(new TypeError("x")) }],
-    ["목록 저장", (site) => swap(site.store, { applyItems: boom(new TypeError("x")) }), fakeConsole(data)],
+    ["구글 전체 조회(우리 코드의 실수)", () => ({}), { ...fakeConsole(data), queryDaily: boom(new TypeError("x is not a function")) }],
+    ["구글 AI 조회", () => ({}), (() => { const plain = fakeConsole(data); return { ...plain, queryDaily: async (asked) => { if (asked.scope === "ai") throw new RangeError("x"); return plain.queryDaily(asked); } }; })()],
+    ["전체 저장(DB 오류)", () => ({ applyDaily: boom(new StoreError("57014")) }), fakeConsole(data)],
+    ["전체 저장(우리 코드의 실수)", () => ({ applyDaily: boom(new TypeError("x")) }), fakeConsole(data)],
+    ["상태 저장 전 다시 읽기", (site) => ({ getProperty: failNth((...args) => site.store.getProperty(...args), 2, new StoreError("08006")) }), fakeConsole(data)],
+    ["구글 목록 조회", () => ({}), { ...fakeConsole(data), queryItems: boom(new TypeError("x")) }],
+    ["목록 저장", () => ({ applyItems: boom(new TypeError("x")) }), fakeConsole(data)],
   ];
-  for (const [label, storeOf, searchConsole] of cases) {
-    const site = await setup();
-    const result = await collectProperty({ store: storeOf(site), searchConsole, property: await site.property(), todayKst: TODAY, nowMs: NOW_MS });
+  for (const [label, replace, searchConsole] of cases) {
+    const site = await setup(before);
+    const result = await collectProperty({ store: swap(site.store, replace(site)), searchConsole, property: await site.property(), todayKst: TODAY, nowMs: NOW_MS });
     assert.deepEqual(result, { ok: false, newDays: 0, code: "internal" }, label);
-    assert.equal(typeof await site.store.beginRun(P, 120, NOW_MS), "string", `${label}: 표가 풀려 있다`);
+    assert.equal((await site.property()).collect_tried_at, new Date(NOW_MS).toISOString(), `${label}: 오늘 시도함`);
+    await free(site, label);
     assert.equal(JSON.stringify(result).includes("x"), false, "오류 글은 싣지 않는다");
   }
+  // 상태 저장이 던지면(DB 오류) internal 이다. 날짜 숫자는 이미 한 묶음으로 저장돼 있다.
+  const late = await setup(before);
+  const lateStore = swap(late.store, { patchRun: failNth((...args) => late.store.patchRun(...args), 2, new StoreError("57014")) });
+  assert.deepEqual(await collectProperty({ store: lateStore, searchConsole: fakeConsole(data), property: await late.property(), todayKst: TODAY, nowMs: NOW_MS }), { ok: false, newDays: 0, code: "internal" });
+  assert.deepEqual([(await late.property()).final_through, (await late.property()).collected_at ?? null, (await late.property()).collect_tried_at], ["2026-12-20", null, new Date(NOW_MS).toISOString()]);
   // 날짜 숫자와 상태를 다 적은 뒤(목록 단계)에 난 오류여도 결과는 internal 이다. 저장된 숫자는 그대로 남는다.
   const kept = await setup();
   assert.equal((await collectProperty({ store: swap(kept.store, { applyItems: boom(new TypeError("x")) }), searchConsole: fakeConsole(data), property: await kept.property(), todayKst: TODAY, nowMs: NOW_MS })).code, "internal");
   assert.deepEqual([(await kept.property()).final_through, (await kept.property()).state, (await kept.property()).collect_tried_at, (await kept.rowsOf()).daily.length], ["2026-12-20", "ok", new Date(NOW_MS).toISOString(), 40]);
 });
 
-test("구글 답의 숫자가 DB 칸에 담을 수 없는 크기면 그 답 전체를 믿지 않는다(노출·클릭 0~2,147,483,647, 순위 0 이상 100000 미만)", async () => {
+test("구글 답의 숫자가 DB 칸에 담을 수 없는 크기면 그 답 전체를 믿지 않는다(노출·클릭 0~2,147,483,647, 순위는 소수 넷째 자리로 반올림해 0 이상 100000 미만)", async () => {
   const day = (over) => ({ day: "2026-12-20", impressions: 5, clicks: 1, position: 3, ...over });
   const replyWith = (row) => ({ ...fakeConsole(), queryDaily: async ({ scope }) => ({ rows: scope === "all" ? [day({ day: "2026-12-19" }), row] : [], finalThrough: "2026-12-20", firstIncomplete: "2026-12-21", googleToday: GOOGLE_TODAY, unsure: false }) });
-  for (const over of [{ impressions: 2_147_483_648 }, { impressions: 2_147_483_648, clicks: 2_147_483_648 }, { position: 100_000 }, { position: 1e9 }, { position: -0.1 }, { position: Infinity }]) {
+  // 순위 칸(numeric(9,4))은 DB 가 소수 넷째 자리로 반올림해 담는다: 99999.99995 는 100000.0000 이 되어 넘치고, −0.00005 는 −0.0001 이 된다
+  for (const over of [{ impressions: 2_147_483_648 }, { impressions: 2_147_483_648, clicks: 2_147_483_648 }, { position: 100_000 }, { position: 1e9 }, { position: -0.1 }, { position: Infinity },
+    { position: 99_999.99995 }, { position: 99_999.99999 }, { position: -0.00005 }, { position: -0.0001 }, { position: NaN }]) {
     const { collect, rowsOf, property } = await setup();
     assert.deepEqual(await collect(replyWith(day(over))), { ok: false, newDays: 0, code: "google_no_response" }, JSON.stringify(over));
     assert.deepEqual([(await rowsOf()).daily, (await property()).state, (await property()).final_through], [[], "error", null]);
   }
   // 끝값은 받는다
-  for (const over of [{ impressions: 2_147_483_647, clicks: 2_147_483_647 }, { position: 99_999.9 }, { position: 0 }, { impressions: 0, clicks: 0, position: null }]) {
+  for (const over of [{ impressions: 2_147_483_647, clicks: 2_147_483_647 }, { position: 99_999.9 }, { position: 99_999.99994 }, { position: 99_999.9999 }, { position: 0 }, { position: -0.00004 }, { impressions: 0, clicks: 0, position: null }]) {
     const { collect, rowsOf } = await setup({ items_at: "2026-12-22T06:00:00+09:00" });
     assert.equal((await collect(replyWith(day(over)))).ok, true, JSON.stringify(over));
     assert.deepEqual((await rowsOf()).daily.map((row) => row.day), ["2026-12-19", "2026-12-20"]);
@@ -949,7 +1023,8 @@ test("구글 답의 숫자가 DB 칸에 담을 수 없는 크기면 그 답 전�
     : { rows: [{ day: "2026-12-20", impressions: 3_000_000_000, clicks: 0 }], finalThrough: "2026-12-20", firstIncomplete: "2026-12-21", googleToday: GOOGLE_TODAY, unsure: false }) }),
     { ok: true, newDays: 1, code: null, aiFailed: true, itemsFailed: false });
   assert.deepEqual([(await badAi.property()).final_through, (await badAi.property()).ai_final_through], ["2026-12-20", null]);
-  for (const item of [{ name: "큰 숫자", impressions: 2_147_483_648, clicks: 0, position: 3 }, { name: "먼 순위", impressions: 1, clicks: 0, position: 100_000 }, { name: "음수 순위", impressions: 1, clicks: 0, position: -1 }]) {
+  for (const item of [{ name: "큰 숫자", impressions: 2_147_483_648, clicks: 0, position: 3 }, { name: "먼 순위", impressions: 1, clicks: 0, position: 100_000 }, { name: "반올림하면 넘침", impressions: 1, clicks: 0, position: 99_999.99995 },
+    { name: "음수 순위", impressions: 1, clicks: 0, position: -1 }]) {
     const site = await setup();
     assert.equal((await site.collect({ ...plain, queryItems: async (asked) => (asked.kind === "page" ? [item] : plain.queryItems(asked)) })).itemsFailed, true, item.name);
     assert.deepEqual([(await site.rowsOf()).items, (await site.property()).items_at], [[], null]);
@@ -1106,7 +1181,7 @@ test("겹쳐 돌 때(점검): 작업 표를 쥐고 돌며, 시도한 시각을 �
   });
   const at = Date.parse(`${TODAY}T06:20:00+09:00`);
 
-  // 1) 홈페이지에 접속하기 전에 시도한 시각이 적혀 있고, 도는 동안 다른 점검·수집은 busy 다(홈페이지·구글에 묻지 않는다)
+  // 1) 홈페이지를 읽는 동안에는 시도한 시각이 아직 없고(점검 모듈이 돌아온 직후에 적는다), 도는 동안 다른 점검·수집은 busy 다(홈페이지·구글에 묻지 않는다)
   const first = await setupCheck({ site_host: "example-a.co.kr" });
   let seenAt = "아직";
   const google = fakeConsole();
@@ -1115,7 +1190,7 @@ test("겹쳐 돌 때(점검): 작업 표를 쥐고 돌며, 시도한 시각을 �
     assert.deepEqual(await first.check(findingsWith()), { ok: false, changed: 0, code: "busy" });
     assert.deepEqual(await collectProperty({ store: first.store, searchConsole: google, property: await first.store.getProperty(P), todayKst: TODAY, nowMs: at + 119_000 }), { ok: false, newDays: 0, code: "busy" });
   }), { ok: true, first: true, changed: 7 });
-  assert.deepEqual([seenAt, first.hosts, google.calls], ["2026-12-22T21:20:00.000Z", [], []]);
+  assert.deepEqual([seenAt, first.hosts, google.calls, (await first.store.getProperty(P)).check_tried_at], [null, [], [], "2026-12-22T21:20:00.000Z"]);
   // 끝나면 표를 놓는다: 다음 점검이 돈다(실패로 끝나도, 점검이 죽어도)
   assert.deepEqual(await first.check(findingsWith(bad)), { ok: true, first: false, changed: 0 });
   await first.check(new Error("x"));
@@ -1192,7 +1267,7 @@ test("점검 모듈이 내부 오류를 알리며 돌려준 결과는 저장하�
   assert.equal((await paused.store.getProperty(P)).check_tried_at, null);
 });
 
-test("점검: 정기 실행(onlyIfDue)은 오늘 이미 시도했거나 점검한 곳을 건너뛰고, 표를 쥔 뒤의 오류는 internal, 쥐는 중의 오류만 밖으로 던지며, 놓기가 실패하면 한 번 더 놓는다", async () => {
+test("점검: 정기 실행(onlyIfDue)은 오늘 이미 시도했거나 점검한 곳을 건너뛰고, 접속하기 전의 오류는 밖으로 던지며(시도한 시각 없음), 접속한 뒤의 오류는 internal, 놓기가 실패하면 한 번 더 놓는다", async () => {
   const at = Date.parse(`${TODAY}T06:20:00+09:00`);
   // 1) onlyIfDue: 표를 쥐고 다시 읽어 보니 오늘 시도했거나(실패했어도) 점검한 곳이면 홈페이지에 접속하지 않는다
   for (const [seeded, skipped] of [
@@ -1213,30 +1288,99 @@ test("점검: 정기 실행(onlyIfDue)은 오늘 이미 시도했거나 점검�
   assert.deepEqual(await manual.check(okFindings()), { ok: true, first: false, changed: 0 });
   assert.deepEqual(await runHomepageCheck({ store: manual.store, checkHomepage: async () => { throw new Error("오늘 했는데 또 접속했다"); }, property: snapshot, todayKst: TODAY, nowMs: at + 600_000, onlyIfDue: true }), { ok: true, skipped: true });
 
-  // 2) 표를 쥐는 중에 실패: 예외가 밖으로 나오고 시도한 시각은 그대로다
-  const idle = await setupCheck({ site_host: "example-a.co.kr", check_tried_at: "2026-12-22T06:20:00+09:00" });
-  const error = new StoreError("57014");
-  await assert.rejects(runHomepageCheck({ store: swap(idle.store, { beginRun: async () => { throw error; } }), checkHomepage: async ({ host }) => { idle.hosts.push(host); return { findings: okFindings() }; },
-    property: await idle.store.getProperty(P), todayKst: TODAY, nowMs: at }), (thrown) => thrown === error);
-  assert.deepEqual([idle.hosts, (await idle.store.getProperty(P)).check_tried_at], [[], "2026-12-22T06:20:00+09:00"]);
-  // 3) 표를 쥔 뒤의 오류(저장소가 던짐): internal 로 돌려주고 표는 풀려 있다. 점검 모듈이 죽은 것은 전처럼 check_failed 다.
+  // 2) 홈페이지에 접속하기 전의 오류(표를 쥐는 중 / 표를 쥔 직후 다시 읽기): 예외가 밖으로 나오고, 접속 0회, 시도한 시각은 어제 그대로, 표는 풀려 있다
   const boom = (thrown) => async () => { throw thrown; };
-  for (const [label, replace, code] of [["시도한 시각 적기", { patchRun: boom(new StoreError("57014")) }, "internal"], ["저장된 줄 읽기", { loadSiteRows: boom(new TypeError("x")) }, "internal"],
-    ["결과 저장", { applyChecks: boom(new StoreError("23514")) }, "internal"], ["점검 모듈", {}, "check_failed"]]) {
-    const site = await setupCheck({ site_host: "example-a.co.kr" });
-    const result = await runHomepageCheck({ store: swap(site.store, replace), checkHomepage: code === "check_failed" ? boom(new Error("x")) : async () => ({ findings: okFindings() }), property: await site.store.getProperty(P), todayKst: TODAY, nowMs: at });
-    assert.deepEqual(result, { ok: false, changed: 0, code }, label);
-    assert.deepEqual([await site.checks(), (await site.store.getProperty(P)).checked_at, typeof await site.store.beginRun(P, 120, at)], [[], null, "string"], label);
+  const failNth = (real, nth, error) => { let n = 0; return async (...args) => { n += 1; if (n === nth) throw error; return real(...args); }; };
+  const yesterday = { site_host: "example-a.co.kr", check_tried_at: "2026-12-22T06:20:00+09:00" };
+  for (const [label, replace] of [
+    ["표를 쥐는 중", () => ({ beginRun: boom(new StoreError("57014")) })],
+    ["표를 쥔 직후 다시 읽기(DB 오류)", (site) => ({ getProperty: failNth((...args) => site.store.getProperty(...args), 1, new StoreError("08006")) })],
+    ["표를 쥔 직후 다시 읽기(연결 끊김)", (site) => ({ getProperty: failNth((...args) => site.store.getProperty(...args), 1, new TypeError("fetch failed")) })],
+  ]) {
+    const idle = await setupCheck(yesterday);
+    await assert.rejects(runHomepageCheck({ store: swap(idle.store, replace(idle)), checkHomepage: async ({ host }) => { idle.hosts.push(host); return { findings: okFindings() }; },
+      property: await idle.store.getProperty(P), todayKst: TODAY, nowMs: at }), (thrown) => thrown instanceof StoreError || thrown instanceof TypeError, label);
+    assert.deepEqual([idle.hosts, (await idle.store.getProperty(P)).check_tried_at, await idle.checks(), typeof await idle.store.beginRun(P, 120, at)], [[], yesterday.check_tried_at, [], "string"], label);
   }
-  // 시도한 시각을 적는 것부터 거절되면(표를 쥐자마자 잃음) 홈페이지에 접속하지 않는다
-  const lost = await setupCheck({ site_host: "example-a.co.kr" });
-  assert.deepEqual(await runHomepageCheck({ store: swap(lost.store, { patchRun: async () => false }), checkHomepage: async ({ host }) => { lost.hosts.push(host); return { findings: okFindings() }; },
-    property: await lost.store.getProperty(P), todayKst: TODAY, nowMs: at }), { ok: false, changed: 0, code: "changed" });
-  assert.deepEqual(lost.hosts, []);
+  // 3) 점검 모듈이 돌아온 직후의 시도 시각 저장이 실패: 받은 결과를 버리지 않고 저장까지 가고, 끝에서 시도한 시각을 다시 적는다
+  for (const error of [new StoreError("57014"), new TypeError("fetch failed")]) {
+    const site = await setupCheck(yesterday);
+    const flakyStore = swap(site.store, { patchRun: failNth((...args) => site.store.patchRun(...args), 1, error) });
+    assert.deepEqual(await runHomepageCheck({ store: flakyStore, checkHomepage: async () => ({ findings: okFindings() }), property: await site.store.getProperty(P), todayKst: TODAY, nowMs: at }), { ok: true, first: true, changed: 7 });
+    const saved = await site.store.getProperty(P);
+    assert.deepEqual([(await site.checks()).length, saved.checked_at, saved.check_tried_at], [7, new Date(at).toISOString(), new Date(at).toISOString()]);
+  }
+  // 점검이 죽은 날·일곱 항목이 다 오지 않은 날도 접속은 한 것이다: 시도한 시각을 적는다(직후 저장이 실패했으면 끝에서 한 번 더)
+  for (const [checkHomepage, code] of [[boom(new Error("x")), "check_failed"], [async () => ({ findings: okFindings(), error: "internal" }), "check_failed"], [async () => ({ findings: okFindings().slice(1) }), "bad_result"]]) {
+    for (const nth of [0, 1]) {
+      const site = await setupCheck(yesterday);
+      const store = nth ? swap(site.store, { patchRun: failNth((...args) => site.store.patchRun(...args), nth, new StoreError("57014")) }) : site.store;
+      assert.deepEqual(await runHomepageCheck({ store, checkHomepage, property: await site.store.getProperty(P), todayKst: TODAY, nowMs: at }), { ok: false, changed: 0, code });
+      assert.deepEqual([(await site.store.getProperty(P)).check_tried_at, (await site.store.getProperty(P)).checked_at, await site.checks()], [new Date(at).toISOString(), null, []], `${code} · 직후 저장 실패 ${nth}`);
+    }
+  }
+  // 4) 홈페이지에 접속한 뒤의 오류(저장소가 던짐): internal 로 돌려주고 표는 풀려 있다. 시도한 시각은 적혀 있다.
+  for (const [label, replace] of [["저장된 줄 읽기", { loadSiteRows: boom(new TypeError("x")) }], ["결과 저장(DB 오류)", { applyChecks: boom(new StoreError("23514")) }], ["결과 저장(우리 코드의 실수)", { applyChecks: boom(new TypeError("x")) }]]) {
+    const site = await setupCheck(yesterday);
+    const result = await runHomepageCheck({ store: swap(site.store, replace), checkHomepage: async () => ({ findings: okFindings() }), property: await site.store.getProperty(P), todayKst: TODAY, nowMs: at });
+    assert.deepEqual(result, { ok: false, changed: 0, code: "internal" }, label);
+    assert.deepEqual([await site.checks(), (await site.store.getProperty(P)).checked_at, (await site.store.getProperty(P)).check_tried_at, typeof await site.store.beginRun(P, 120, at)], [[], null, new Date(at).toISOString(), "string"], label);
+  }
+  // 시도한 시각 저장이 계속 실패해도(거절이든 오류든) 그것만으로 결과가 바뀌지 않는다
+  for (const patchRun of [async () => false, boom(new StoreError("57014"))]) {
+    const site = await setupCheck(yesterday);
+    assert.deepEqual(await runHomepageCheck({ store: swap(site.store, { patchRun }), checkHomepage: async ({ host }) => { site.hosts.push(host); return { findings: okFindings() }; },
+      property: await site.store.getProperty(P), todayKst: TODAY, nowMs: at }), { ok: true, first: true, changed: 7 });
+    assert.deepEqual([site.hosts, (await site.store.getProperty(P)).check_tried_at, (await site.store.getProperty(P)).checked_at], [["example-a.co.kr"], yesterday.check_tried_at, new Date(at).toISOString()]);
+  }
   // 4) 놓기가 실패하면 한 번 더 놓는다
   const flaky = await setupCheck({ site_host: "example-a.co.kr" });
   let calls = 0;
   const store = swap(flaky.store, { endRun: async (...args) => { calls += 1; if (calls === 1) throw new StoreError("57014"); return flaky.store.endRun(...args); } });
   assert.equal((await runHomepageCheck({ store, checkHomepage: async () => ({ findings: okFindings() }), property: await flaky.store.getProperty(P), todayKst: TODAY, nowMs: at })).ok, true);
   assert.deepEqual([calls, typeof await flaky.store.beginRun(P, 120, at)], [2, "string"]);
+});
+
+test("손으로 누른 실행의 60초 규칙(minGapMs)은 작업 표를 쥐고 다시 읽은 줄로 본다: 같은 옛 줄을 읽은 두 요청이 차례로 들어와도 두 번째는 묻지 않는다(recent)", async () => {
+  const data = { all: span("2026-12-01", 20, () => ({ impressions: 9, clicks: 1, position: 3 })), items: ITEMS };
+  const site = await setup();
+  const snapshot = await site.property(); // 두 요청이 똑같이 읽은 옛 줄(아직 시도한 적 없음)
+  const first = fakeConsole(data);
+  const second = fakeConsole(data);
+  const press = (google, nowMs, over = {}) => collectProperty({ store: site.store, searchConsole: google, property: snapshot, todayKst: TODAY, nowMs, minGapMs: 60_000, ...over });
+  assert.equal((await press(first, NOW_MS)).ok, true);
+  const before = JSON.stringify([await site.property(), await site.rowsOf()]);
+  // 첫 요청이 끝난 직후 둘째 요청이 표를 쥔다: 다시 읽어 보니 방금 시도한 곳이다 → 구글에 묻지 않고, 아무것도 적지 않는다
+  for (const later of [0, 1, 59_999]) assert.deepEqual(await press(second, NOW_MS + later), { ok: false, newDays: 0, code: "recent" }, `${later}ms 뒤`);
+  assert.deepEqual([second.calls, JSON.stringify([await site.property(), await site.rowsOf()])], [[], before]);
+  // 60초가 지나면 돈다. 표는 놓여 있었다.
+  assert.deepEqual(await press(second, NOW_MS + 60_000), { ok: true, newDays: 0, code: null, aiFailed: false, itemsFailed: false });
+  // 실패한 시도도 '방금 시도함'이다. 시각을 넘기지 않은 실행(정기 실행·연결 확인의 수집)은 이 규칙을 보지 않는다.
+  const failed = await setup();
+  await failed.collect(fakeConsole({ fail: { all: googleError("network") } }));
+  const again = fakeConsole(data);
+  assert.equal((await collectProperty({ store: failed.store, searchConsole: again, property: await failed.property(), todayKst: TODAY, nowMs: NOW_MS + 1_000, minGapMs: 60_000 })).code, "recent");
+  for (const minGapMs of [undefined, 0, -1, NaN]) {
+    assert.equal((await collectProperty({ store: failed.store, searchConsole: again, property: await failed.property(), todayKst: TODAY, nowMs: NOW_MS + 1_000, minGapMs })).ok, true, String(minGapMs));
+  }
+  // 시계가 어긋나 시도한 시각이 '지금'보다 뒤로 적혀 있으면 막지 않는다. 이상한 값도 막지 않는다.
+  for (const triedAt of [new Date(NOW_MS + 5_000).toISOString(), "이상한 글", null]) {
+    const odd = await setup({ collect_tried_at: triedAt });
+    assert.equal((await collectProperty({ store: odd.store, searchConsole: fakeConsole(data), property: await odd.property(), todayKst: TODAY, nowMs: NOW_MS, minGapMs: 60_000 })).ok, true, String(triedAt));
+  }
+
+  // 점검도 같다(시도한 시각 check_tried_at 으로 본다)
+  const checked = await setupCheck({ site_host: "example-a.co.kr" });
+  const old = await checked.store.getProperty(P);
+  const at = Date.parse(`${TODAY}T06:20:00+09:00`);
+  const recheck = (nowMs, over = {}) => runHomepageCheck({ store: checked.store, checkHomepage: async ({ host }) => { checked.hosts.push(host); return { findings: okFindings() }; }, property: old, todayKst: TODAY, nowMs, minGapMs: 60_000, ...over });
+  assert.deepEqual(await recheck(at), { ok: true, first: true, changed: 7 });
+  for (const later of [0, 59_999]) assert.deepEqual(await recheck(at + later), { ok: false, changed: 0, code: "recent" }, `${later}ms 뒤`);
+  assert.deepEqual(checked.hosts, ["example-a.co.kr"], "홈페이지에 다시 접속하지 않았다");
+  assert.deepEqual(await recheck(at + 60_000), { ok: true, first: false, changed: 0 });
+  assert.equal((await recheck(at + 60_001, { minGapMs: undefined })).ok, true, "시각을 넘기지 않으면 이 규칙을 보지 않는다");
+  // 점검이 죽은 시도도 '방금 시도함'이다
+  const dead = await setupCheck({ site_host: "example-a.co.kr" });
+  await dead.check(new Error("x"));
+  assert.equal((await runHomepageCheck({ store: dead.store, checkHomepage: async () => ({ findings: okFindings() }), property: await dead.store.getProperty(P), todayKst: TODAY, nowMs: at + 1_000, minGapMs: 60_000 })).code, "recent");
 });

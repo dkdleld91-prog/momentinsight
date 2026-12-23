@@ -592,7 +592,7 @@ test("메모리: 연결 저장(connectSite) — 확인을 시작할 때 본 주�
   assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, { connect_tried: true, state: "perm", error_code: "google_site_missing", error_since: "2026-12-23" }), true);
   assert.deepEqual([(await row(store)).state, (await row(store)).error_code, (await row(store)).error_since, (await row(store)).google_site], ["perm", "google_site_missing", "2026-12-23", SITE]);
 
-  // 숫자를 받은 적 없는 곳(자료 첫 날 없음)이 다른 속성으로: 같은 묶음에서 남은 날짜 숫자·목록을 지우고 '어디까지 받았는지'를 비운다. 돌던 실행의 표도 무효.
+  // 자료 첫 날은 없지만 날짜 줄이 한 줄이라도 있는 곳(AI 줄만 있는 경우)은 숫자를 받은 곳이다: 다른 속성으로 바꾸지 않고 줄도 그대로다
   await held(store, P, async (token) => {
     await store.applyDaily(P, token, SITE, "all", "2026-12-14", "2026-12-20", []); // 줄 없이 확정일만
     await store.applyDaily(P, token, SITE, "ai", "2026-12-14", "2026-12-20", [{ day: "2026-12-20", impressions: 1, clicks: 0, position: null }]);
@@ -602,8 +602,16 @@ test("메모리: 연결 저장(connectSite) — 확인을 시작할 때 본 주�
   });
   await store.saveQuestions(P, ["질문"]);
   assert.deepEqual([(await row(store)).final_through, (await row(store)).data_from, (await row(store)).ai_seen], ["2026-12-20", null, true]);
+  const other = { ...connected, google_site: "https://example-a.co.kr/", google_kind: "prefix" };
+  const withAi = JSON.stringify([await row(store), (await store.loadSiteRows([P]))[P]]);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, other), false);
+  assert.equal(JSON.stringify([await row(store), (await store.loadSiteRows([P]))[P]]), withAi, "AI 줄 1줄·목록·확정일 모두 그대로");
+
+  // 날짜 줄이 한 줄도 없는 곳(확정일만 잡힘)이 다른 속성으로: 같은 묶음에서 받아 둔 목록을 지우고 '어디까지 받았는지'를 비운다. 돌던 실행의 표도 무효.
+  await held(store, P, (token) => store.applyDaily(P, token, SITE, "ai", "2026-12-14", "2026-12-20", [])); // AI 줄이 사라짐(구글이 다시 답함)
+  assert.deepEqual([(await store.loadSiteRows([P]))[P].daily, (await row(store)).final_through, (await row(store)).ai_seen], [[], "2026-12-20", true]);
   const running = await store.beginRun(P, 120, NOW);
-  assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, { ...connected, google_site: "https://example-a.co.kr/", google_kind: "prefix" }), true);
+  assert.equal(await store.connectSite(P, "example-a.co.kr", SITE, other), true);
   const switched = await row(store);
   assert.deepEqual([switched.google_site, switched.google_kind, switched.final_through, switched.ai_final_through, switched.collected_at, switched.ai_collected_at, switched.ai_seen, switched.items_at],
     ["https://example-a.co.kr/", "prefix", null, null, null, null, false, null]);
@@ -622,6 +630,14 @@ test("메모리: 연결 저장(connectSite) — 확인을 시작할 때 본 주�
   assert.equal(await store.connectSite(P, "example-a.co.kr", "https://example-a.co.kr/", { connect_tried: true, google_site: "https://example-a.co.kr/", google_kind: "prefix", state: "ok" }), true);
   assert.deepEqual([(await row(store)).final_through, (await row(store)).data_from, (await store.loadSiteRows([P]))[P].daily.length], ["2026-12-20", "2026-12-19", 1]);
   assert.equal(await store.patchRun(P, again, { state: "ok" }), true, "표는 살아 있다");
+
+  // 처음 연결(구글 속성이 비어 있다가 생김)은 돌고 있던 실행의 표를 무효로 하지 않는다: 그때 돌던 홈페이지 점검의 저장이 그대로 된다
+  const first = fresh();
+  const checkRun = await first.beginRun(P, 120, NOW);
+  assert.equal(await first.connectSite(P, "example-a.co.kr", null, { connect_tried: true }), true);
+  assert.equal(await first.connectSite(P, "example-a.co.kr", null, connected), true);
+  assert.deepEqual([await first.applyChecks(P, checkRun, "example-a.co.kr", [CHECK]), await first.patchRun(P, checkRun, { check_tried_at: "2026-12-23T00:00:00.000Z" }), (await first.loadSiteRows([P]))[P].checks.length], [true, true, 1]);
+  assert.equal(await first.beginRun(P, 120, NOW), null, "표는 여전히 그 점검의 것이다");
 
   // 처음 연결하는 것(구글 속성이 비어 있다가 생김)은 '교체'가 아니다: 거절하지도 줄을 지우지도 않는다(DB 함수와 같은 조건)
   const odd = createMemoryStore({ ...seedOne({ google_site: null, state: "perm", data_from: "2026-12-19", final_through: "2026-12-20" }),

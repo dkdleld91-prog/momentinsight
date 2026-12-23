@@ -187,6 +187,28 @@ test("문제없는 홈페이지는 7가지 모두 정상", async () => {
   }
 });
 
+test("쉬는 시간 기본값은 3초, robots.txt 가 더 길게 적었으면 그것을 따른다", async () => {
+  const sleepsOf = async (routes) => {
+    const sleeps = [];
+    const calls = [];
+    const fetchImpl = async (href) => {
+      calls.push(href);
+      const route = routes[new URL(href).pathname];
+      if (!route) return new Response("없음", { status: 404, headers: { "content-type": "text/html" } });
+      return new Response(typeof route === "string" ? route : route.body, { headers: { "content-type": typeof route === "string" ? "text/html" : route.type } });
+    };
+    const result = await checkHomepage({ host: HOST, fetchImpl, lookup: publicLookup, sleep: async (ms) => { sleeps.push(ms); } });
+    assert.equal(result.findings.length, 7);
+    return { sleeps, calls };
+  };
+  const normal = await sleepsOf(goodSite());
+  assert.deepEqual(normal.sleeps, [3000, 3000, 3000]);
+  const slower = await sleepsOf(goodSite({ "/robots.txt": robotsTxt("User-agent: *\nCrawl-delay: 7\n") }));
+  assert.ok(slower.sleeps.length > 0 && slower.sleeps.every((ms) => ms === 7000), JSON.stringify(slower.sleeps));
+  const faster = await sleepsOf(goodSite({ "/robots.txt": robotsTxt("User-agent: *\nCrawl-delay: 1\n") }));
+  assert.ok(faster.sleeps.every((ms) => ms === 3000), "더 짧게 적혀 있어도 3초보다 빨리 가지 않는다");
+});
+
 test("요청 사이마다 intervalMs 만큼 쉰다", async () => {
   const result = await run(goodSite(), { intervalMs: 5000 });
   assert.deepEqual(result.sleeps, [5000, 5000, 5000], "요청 4번 사이에 3번");
@@ -217,7 +239,7 @@ test("요청은 보통 maxPages + 2 번, 읽는 쪽은 첫 화면까지 maxPages
   }
 });
 
-test("사이트맵을 못 찾아 다른 자리를 더 물어도, 이동이 끝없이 이어져도 요청은 maxPages + 4 번(기본 14번)을 넘지 않는다", async () => {
+test("사이트맵을 못 찾아 다른 자리를 더 물어도, 이동이 끝없이 이어져도 요청은 maxPages + 6 번(기본 16번)을 넘지 않는다", async () => {
   const links = Array.from({ length: 40 }, (_unused, index) => `<a href="/menu-${index}">메뉴 ${index}</a>`).join("");
   const routes = goodSite({ "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav>${links}</nav>` }), "/sitemap.xml": null });
   for (let index = 0; index < 40; index += 1) routes[`/menu-${index}`] = page({ title: `메뉴 ${index} | 예시 상점`, body: `<h1>메뉴 ${index}</h1><p>메뉴 ${index} 를 설명하는 글입니다.</p>` });
@@ -238,8 +260,8 @@ test("사이트맵을 못 찾아 다른 자리를 더 물어도, 이동이 끝�
     hopping[`/menu-${index}/`] = page({ title: `메뉴 ${index} | 예시 상점`, body: `<h1>메뉴 ${index}</h1><p>메뉴 ${index} 를 설명하는 글입니다.</p>` });
   }
   const hopped = await run(hopping);
-  assert.equal(hopped.calls.length, 14);
-  assert.equal(hopped.requests, 14);
+  assert.equal(hopped.calls.length, 16);
+  assert.equal(hopped.requests, 16);
   assert.equal(hopped.findings.length, 7);
 });
 
@@ -665,15 +687,134 @@ test("검색 허용: 첫 화면이 다른 주소로 넘어가면 도착한 주�
   assert.equal(half.reason, "manual");
   // "/" 가 막혔고 첫 화면을 읽지 못했으면 robots.txt 만으로 고칠 것
   assert.deepEqual(await indexOf(googleRobots("Disallow: /$"), { "/": { status: 500, body: "" } }), ROBOTS_BAD);
-  // 다른 호스트(www)로 넘어갔는데 그쪽 robots.txt 는 읽지 않았다: 정상이라고 하지 않는다
-  const www = { "/": page({ head: ORG }), "/sitemap.xml": null };
-  const apex = { "/robots.txt": robotsTxt(), "/": { status: 301, type: "", headers: { location: `https://www.${HOST}/` } } };
-  const other = await run({ [HOST]: apex, [`www.${HOST}`]: www });
-  assert.equal(other.by["접속"].status, "ok");
-  assert.equal(other.by["검색 허용"].status, "unknown");
-  assert.equal(other.by["검색 허용"].reason, "manual");
-  const otherNoindex = await run({ [HOST]: apex, [`www.${HOST}`]: { ...www, "/": page({ head: `${ORG}<meta name="robots" content="noindex">` }) } });
-  assert.deepEqual(otherNoindex.by["검색 허용"], { key: "검색 허용", status: "bad", code: "noindex", where: "첫 화면", count: null, reason: null });
+});
+
+// 등록한 주소(example-a.co.kr)의 robots.txt 는 넘어가지 않고, 첫 화면만 www 로 넘어가는 홈페이지(아주 흔하다)
+const toWww = (path) => ({ status: 301, type: "", headers: { location: `https://www.${HOST}${path}` } });
+const wwwSite = (www = {}, apex = {}) => ({
+  [HOST]: { "/robots.txt": robotsTxt(), "/": toWww("/"), ...apex },
+  [`www.${HOST}`]: {
+    "/robots.txt": robotsTxt(),
+    "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav><a href="/about">회사 소개</a></nav>` }),
+    "/sitemap.xml": { type: "application/xml", body: `<?xml version="1.0"?><urlset><url><loc>https://www.${HOST}/about</loc></url></urlset>` },
+    "/about": page({ title: "회사 소개 | 예시 상점", body: "<h1>회사 소개</h1><p>예시 상점을 소개하는 글입니다.</p>" }),
+    ...www,
+  },
+});
+
+test("첫 화면이 www 로 넘어가면 도착한 호스트의 robots.txt 를 한 번 더 읽고 그 규칙으로 판정한다", async () => {
+  const result = await run(wwwSite());
+  assert.deepEqual(result.calls, [
+    `${ORIGIN}/robots.txt`,
+    `${ORIGIN}/`,
+    `https://www.${HOST}/`,
+    `https://www.${HOST}/robots.txt`,
+    `https://www.${HOST}/sitemap.xml`,
+    `https://www.${HOST}/about`,
+  ]);
+  assert.equal(result.sleeps.length, 4, "이동은 쉬지 않고, 요청 5번 사이에 4번 쉰다");
+  for (const key of CHECK_KEYS) assert.equal(result.by[key].status, "ok", key);
+  assert.equal(result.pages[0].url, `https://www.${HOST}/`);
+  // 도착한 호스트에 robots.txt 가 없는 것(404)은 분명하다 → 정상
+  assert.equal((await run(wwwSite({ "/robots.txt": null }))).by["검색 허용"].status, "ok");
+});
+
+test("도착한 호스트의 규칙이 등록한 호스트의 규칙과 다르면 도착한 쪽을 따른다", async () => {
+  // 등록한 호스트는 열려 있는데 도착한 호스트가 구글봇에게 첫 화면을 막았다
+  const shut = await run(wwwSite({ "/robots.txt": googleRobots("Disallow: /$") }));
+  assert.deepEqual(shut.by["검색 허용"], ROBOTS_BAD);
+  assert.equal(shut.by["큰 제목"].status, "ok", "우리는 읽을 수 있으니 나머지는 본다");
+  // 등록한 호스트는 /about 을 막았지만 도착한 호스트는 /private 만 막았다 → 쪽 읽기는 도착한 쪽 규칙
+  const rules = await run(
+    wwwSite(
+      {
+        "/robots.txt": robotsTxt(`User-agent: *\nDisallow: /private/\nSitemap: https://www.${HOST}/maps/pages.xml\n`),
+        "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav><a href="/about">회사 소개</a><a href="/private/a">비공개</a></nav>` }),
+        "/maps/pages.xml": { type: "application/xml", body: `<?xml version="1.0"?><urlset><url><loc>https://www.${HOST}/guide</loc></url></urlset>` },
+        "/guide": page({ title: "이용 안내 | 예시 상점" }),
+        "/private/a": page({ title: null }),
+      },
+      { "/robots.txt": robotsTxt("User-agent: *\nDisallow: /about\nSitemap: https://example-a.co.kr/old-map.xml\n") },
+    ),
+  );
+  assert.deepEqual(rules.paths, ["/robots.txt", "/", "/", "/robots.txt", "/maps/pages.xml", "/about", "/guide"]);
+  assert.equal(rules.by["사이트맵"].status, "ok", "사이트맵 줄도 도착한 호스트의 것을 쓴다");
+  assert.equal(rules.by["제목"].status, "ok");
+  // 도착한 호스트가 더 천천히 오라고 하면 그때부터 그것을 따른다
+  const slow = await run(wwwSite({ "/robots.txt": robotsTxt("User-agent: *\nCrawl-delay: 9\n") }));
+  assert.deepEqual(slow.sleeps.slice(0, 2), [5000, 5000]);
+  assert.ok(slow.sleeps.slice(2).every((ms) => ms === 9000), JSON.stringify(slow.sleeps));
+  // 등록한 주소의 "/" 는 구글봇에게 막혀 있는데 도착한 주소는 열려 있다: 사람이 본다
+  const half = await run(wwwSite({}, { "/robots.txt": googleRobots("Disallow: /") }));
+  assert.equal(half.by["검색 허용"].status, "unknown");
+  assert.equal(half.by["검색 허용"].reason, "manual");
+});
+
+test("도착한 호스트의 robots.txt 를 읽지 못했을 때만 확인 못 함", async () => {
+  // 서버 오류·시간 초과·429: 그 호스트의 화면으로는 아무것도 단정하지 않는다(접속만 사실대로)
+  for (const [route, reason, options] of [
+    [{ status: 503, body: "" }, "server", {}],
+    [{ status: 429, body: "" }, "blocked", {}],
+    [hang, "slow", { timeoutMs: 30 }],
+  ]) {
+    const result = await run(wwwSite({ "/robots.txt": route }), options);
+    assert.equal(result.by["접속"].status, "ok", reason);
+    for (const key of CHECK_KEYS.slice(1)) {
+      assert.equal(result.by[key].status, "unknown", `${key} ${reason}`);
+      assert.equal(result.by[key].reason, reason, `${key} ${reason}`);
+    }
+    assert.equal(result.calls.length, 4, "더 읽지 않는다");
+  }
+  // 거절(403): 구글봇에게 무엇을 주는지 모른다 → 검색 허용만 확인 못 함, 나머지는 본다
+  const refused = await run(wwwSite({ "/robots.txt": { status: 403, body: "" } }));
+  assert.equal(refused.by["검색 허용"].status, "unknown");
+  assert.equal(refused.by["검색 허용"].reason, "blocked");
+  assert.equal(refused.by["큰 제목"].status, "ok");
+  // 그래도 첫 화면의 차단 표시는 확실하다
+  const marked = await run(wwwSite({ "/robots.txt": { status: 403, body: "" }, "/": page({ head: `${ORG}<meta name="robots" content="noindex">` }) }));
+  assert.deepEqual(marked.by["검색 허용"], { key: "검색 허용", status: "bad", code: "noindex", where: "첫 화면", count: null, reason: null });
+  // 도착한 호스트가 우리에게 첫 화면을 막았다: 이미 받은 글은 쓰지 않는다
+  const forUs = await run(wwwSite({ "/robots.txt": robotsTxt("User-agent: Googlebot\nAllow: /\n\nUser-agent: *\nDisallow: /\n") }));
+  assert.equal(forUs.calls.length, 4);
+  assert.equal(forUs.by["접속"].status, "ok");
+  for (const key of CHECK_KEYS.slice(1)) assert.equal(forUs.by[key].reason, "robots", key);
+  const forAll = await run(wwwSite({ "/robots.txt": robotsTxt("User-agent: *\nDisallow: /\n") }));
+  assert.deepEqual(forAll.by["검색 허용"], ROBOTS_BAD);
+  assert.equal(forAll.by["큰 제목"].reason, "robots");
+  // 시간이 모자라 도착한 호스트의 robots.txt 를 읽지 못했다
+  let clock = 0;
+  const cut = await run(wwwSite(), { now: () => clock, sleep: async (ms) => { clock += ms; }, budgetMs: 9000 });
+  assert.equal(cut.calls.length, 3);
+  assert.equal(cut.by["검색 허용"].reason, "skipped");
+});
+
+test("www 로 넘어가고 사이트맵도 없는 홈페이지: 요청은 16번(maxPages + 6)이고 읽으려던 9쪽을 다 읽는다", async () => {
+  const links = Array.from({ length: 40 }, (_unused, index) => `<a href="/menu-${index}">메뉴 ${index}</a>`).join("");
+  const www = { "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav>${links}</nav>` }), "/sitemap.xml": null };
+  for (let index = 0; index < 40; index += 1) www[`/menu-${index}`] = page({ title: `메뉴 ${index} | 예시 상점`, body: `<h1>메뉴 ${index}</h1><p>메뉴 ${index} 를 설명하는 글입니다.</p>` });
+  const result = await run(wwwSite(www));
+  assert.equal(result.calls.length, 16, "robots 1 + 첫 화면 2 + 도착 robots 1 + 사이트맵 자리 3 + 쪽 9");
+  assert.equal(result.requests, 16);
+  assert.equal(result.pages.length, 10);
+  assert.equal(result.sleeps.length, 14);
+  assert.equal(result.by["사이트맵"].code, "sitemap_missing");
+  assert.equal(result.by["제목"].status, "ok", "상한 안에서 읽으려던 쪽을 다 읽었다");
+  assert.ok(result.calls.slice(3).every((href) => new URL(href).hostname === `www.${HOST}`));
+});
+
+test("다른 하위 호스트의 쪽은 읽지 않고, www 유무만 다른 주소는 지금 읽는 호스트로 맞춘다", async () => {
+  const result = await run(
+    wwwSite({
+      "/": page({ head: ORG, body: `<h1>예시 상점</h1><nav><a href="https://${HOST}/about">회사 소개</a><a href="https://blog.${HOST}/post">블로그</a><a href="https://shop.${HOST}/">상점</a></nav>` }),
+      "/sitemap.xml": { type: "application/xml", body: `<?xml version="1.0"?><urlset><url><loc>https://${HOST}/guide</loc></url><url><loc>https://blog.${HOST}/other</loc></url></urlset>` },
+      "/guide": page({ title: "이용 안내 | 예시 상점" }),
+      // 쪽 하나가 다른 하위 호스트로 넘어간다 → 따라가지 않는다
+      "/about": { status: 302, type: "", headers: { location: `https://shop.${HOST}/about` } },
+    }),
+  );
+  assert.deepEqual(result.calls.slice(4), [`https://www.${HOST}/sitemap.xml`, `https://www.${HOST}/about`, `https://www.${HOST}/guide`]);
+  assert.deepEqual(result.pages[1], { url: `https://www.${HOST}/about`, name: "회사 소개", ok: false, reason: "robots" });
+  assert.equal(result.by["사이트맵"].status, "ok");
 });
 
 test("검색 허용: robots.txt 를 읽지 못했으면 정상이라고 하지 않는다", async () => {
@@ -884,7 +1025,7 @@ test("큰 제목: 숨긴 것은 세지 않고, 숨었는지 모르면 단정하�
     assert.equal(finding.status, "unknown", body);
     assert.equal(finding.reason, "hidden", body);
   }
-  for (const names of ["header-mobile", "logo_pc", "mo_view", "only_mobile", "visible-xs-block", "max-lg:hidden", "d-md-none", "is-hidden", "tablet"]) {
+  for (const names of ["header-mobile", "logo_pc", "mo_view", "only_mobile", "visible-xs-block", "max-lg:hidden", "d-md-none", "mobile_hide", "hidden lg:flex", "tablet"]) {
     const finding = await h1Of(`<div class="${names}"><h1>화면 크기에 따라 보이는 제목</h1></div><h1>보이는 제목</h1>`);
     assert.equal(finding.status, "unknown", names);
   }
@@ -903,6 +1044,81 @@ test("큰 제목: 숨긴 것은 세지 않고, 숨었는지 모르면 단정하�
   const mixed = await h1Of(`<h1>예시 상점</h1><h1>예시 상점</h1><h1>본문 제목</h1>`);
   assert.equal(mixed.code, "h1_multiple");
   assert.equal(mixed.count, 2);
+});
+
+// 아임웹으로 만든 홈페이지의 틀을 본뜬 것(실제 화면에서 본 구조. 글은 예시다):
+// <body> 와 모든 구역에 기기 이름이 든 이름(mobile-nav-on, pc_section)이 붙고, h1 안은 줄마다 연출용 태그로 싸여 있다.
+const builderHome = (sections) =>
+  `<!doctype html><html><head><meta charset="utf-8"><title>예시 상점</title>${ORG}</head>
+  <body id="doz_body" class="page_ready doz_sys mobile-nav-on mobile_nav_dep1 new_header_overlay page fix" style=";">
+  <header id="doz_header_wrap"><div class="new_org_header"><a href="/"><img src="/logo.png" alt="예시 상점"></a><nav><a href="/about">회사 소개</a></nav></div></header>
+  ${sections}${FOOTER}</body></html>`;
+const builderSection = (inner, names = "") =>
+  `<div id="s1" class="section_wrap pc_section ${names} side_basic grid_gutter_0"><main><div class="doz_row"><div class="col-dz col-dz-12"><div class="_widget_data">${inner}</div></div></div></main></div>`;
+const HERO_H1 = `<section class="hero-only"><div class="hero-only-inner"><h1 class="hero-title"> <span><i class="hero-line" style="--step: 2;">좋은 물건을</i></span> <span><i class="hero-line" style="--step: 3;"><strong>정직하게 팝니다</strong></i></span> </h1></div></section>`;
+const bigTitleOf = async (html) => (await run(goodSite({ "/": html }))).by["큰 제목"];
+
+test("큰 제목: h1 이 하나뿐이면 위쪽에 화면 크기별 이름이 있어도 정상 (아임웹의 pc_section)", async () => {
+  assert.deepEqual(await bigTitleOf(builderHome(builderSection(HERO_H1))), { key: "큰 제목", status: "ok", code: "h1_ok", where: "", count: null, reason: null });
+  // 화면 크기에 따라 보였다 숨었다 하는 이름이 자기나 위쪽에 있는 것만으로는 숨김이 아니다
+  for (const names of ["mobile_hide", "pc-only", "pc_hide", "hidden-xs", "visible-lg", "md:hidden", "d-md-none", "hidden md:block", "d-none d-lg-block", "mobile", "only_pc", "header-mobile"]) {
+    assert.equal((await bigTitleOf(builderHome(builderSection(HERO_H1, names)))).status, "ok", names);
+    assert.equal((await h1Of(`<div class="${names}"><p>앞 글</p><h1 class="${names}">하나뿐인 제목</h1></div>`)).status, "ok", names);
+  }
+  // 연출·가림용 꾸밈은 숨김이 아니다
+  for (const style of ["overflow:hidden", "opacity:0", "transform: translateY(100%)", "animation: rise .6s both", "--step: 2", "backface-visibility: hidden; opacity: 0", "clip-path: inset(0)", "height:0;overflow:hidden", "color: hidden-ish"]) {
+    assert.equal((await h1Of(`<div style="${style}"><h1 style="${style}">하나뿐인 제목</h1></div>`)).status, "ok", style);
+  }
+});
+
+test("큰 제목: 하나뿐인 h1 이 언제나 숨겨져 있을 때만 단정하지 않는다", async () => {
+  for (const wrap of [
+    [`<div hidden>`, `</div>`],
+    [`<div style="display:none">`, `</div>`],
+    [`<div style="color:red; DISPLAY : NONE !important">`, `</div>`],
+    [`<div style="visibility:hidden">`, `</div>`],
+    [`<div style="content-visibility: hidden">`, `</div>`],
+    [`<div class="sr-only">`, `</div>`],
+    [`<div class="blind">`, `</div>`],
+    [`<section class="displaynone"><div>`, `</div></section>`],
+    [`<div class="hidden">`, `</div>`],
+    [`<div class="d-none">`, `</div>`],
+    [`<div class="is-hidden">`, `</div>`],
+  ]) {
+    const finding = await h1Of(`${wrap[0]}<h1>하나뿐인 제목</h1>${wrap[1]}<p>본문 글입니다.</p>`);
+    assert.deepEqual(finding, { key: "큰 제목", status: "unknown", code: "h1_unknown", where: "", count: null, reason: "hidden" }, wrap[0]);
+  }
+  for (const own of [`hidden`, `style="display:none"`, `class="visually-hidden"`, `class="screen-reader-text"`]) {
+    assert.equal((await h1Of(`<h1 ${own}>하나뿐인 제목</h1>`)).reason, "hidden", own);
+  }
+  // 그림만 든 로고 h1 과 빈 h1 은 '하나뿐'을 세는 데서 구분한다: 빈 것은 없는 것, 그림은 내용
+  assert.equal((await h1Of(`<h1></h1><h1>하나뿐인 제목</h1><h1> </h1>`)).status, "ok");
+});
+
+test("큰 제목: 화면 크기별 이름은 h1 이 둘 이상일 때 PC용·휴대폰용 짝을 가리는 데만 쓴다", async () => {
+  const second = `<h2>작은 제목</h2><h1>이달의 새 물건</h1>`;
+  // 구역이 달라도 모든 h1 에 똑같이 붙은 이름(pc_section)은 짝을 가르지 못한다 → 본문 h1 2개는 고칠 것
+  const both = await bigTitleOf(builderHome(builderSection(HERO_H1) + builderSection(second)));
+  assert.deepEqual(both, { key: "큰 제목", status: "bad", code: "h1_multiple", where: "첫 화면", count: 2, reason: null });
+  // 한쪽 구역만 휴대폰에서 숨는다 → 휴대폰에서는 하나다. 단정하지 않는다
+  const oneHides = await bigTitleOf(builderHome(builderSection(HERO_H1, "mobile_hide") + builderSection(second)));
+  assert.equal(oneHides.status, "unknown");
+  assert.equal(oneHides.reason, "hidden");
+  // PC용 하나·휴대폰용 하나
+  const pair = await h1Of(`<div class="pc_title"><h1>넓은 화면에 보이는 긴 제목</h1></div><div class="mobile_title"><h1>좁은 화면 제목</h1></div>`);
+  assert.equal(pair.reason, "hidden");
+  // 둘 다 같은 이름 아래 있으면(둘 다 PC 에서만 보임) PC 에서는 둘 다 보인다 → 고칠 것
+  const samePc = await h1Of(`<div class="pc-only"><h1>하나</h1></div><div class="pc-only"><h1>둘</h1></div>`);
+  assert.equal(samePc.code, "h1_multiple");
+  // 언제나 숨긴 것은 세지 않는다
+  assert.equal((await h1Of(`<div class="is-hidden"><h1>숨긴 제목</h1></div><h1>보이는 제목</h1>`)).status, "ok");
+  // 화면 크기별 이름이 터무니없이 많은 화면: 느려지지 않고, 단정하지도 않는다
+  const names = Array.from({ length: 500 }, (_unused, index) => `pc_${index}`).join(" ");
+  const started = Date.now();
+  const flooded = await h1Of(`${`<div class="${names}">`.repeat(40)}<h1>하나</h1>${"</div>".repeat(40)}<div class="${names}"><h1>둘</h1></div>`);
+  assert.ok(Date.now() - started < 3000);
+  assert.equal(flooded.status, "unknown");
+  assert.equal(flooded.reason, "hidden");
 });
 
 test("자바스크립트로 그리는 화면(본문이 거의 없음)은 제목·큰 제목·검색용 정보·질문을 단정하지 않는다", async () => {
@@ -1228,10 +1444,10 @@ test("사이트맵: 없다고 단정할 수 없으면 확인 못 함", async () 
   const shut = await run(goodSite({ "/robots.txt": robotsTxt("User-agent: *\nDisallow: /sitemap.xml\n") }));
   assert.equal(shut.by["사이트맵"].reason, "robots");
   assert.equal(shut.paths.includes("/sitemap.xml"), false);
-  // 요청 수가 모자라 읽지 못했다(첫 화면이 세 번 넘어가 상한 5번을 다 썼다)
+  // 요청 수가 모자라 읽지 못했다(첫 화면이 세 번 넘어가 상한 7번을 다 썼다)
   const hop = (location) => ({ status: 301, type: "", headers: { location } });
-  const tight = await run(goodSite({ "/": hop("/a"), "/a": hop("/b"), "/b": hop("/main"), "/main": page({ head: ORG }) }), { maxPages: 1 });
-  assert.equal(tight.calls.length, 5);
+  const tight = await run(goodSite({ "/": hop("/a"), "/a": hop("/b"), "/b": hop("/main"), "/main": page({ head: ORG }), "/sitemap.xml": null }), { maxPages: 1 });
+  assert.equal(tight.calls.length, 7, "robots 1 + 첫 화면 4 + 사이트맵 자리 2 에서 상한(1 + 6)");
   assert.equal(tight.by["접속"].status, "ok");
   assert.equal(tight.by["사이트맵"].reason, "skipped");
   assert.equal(describeFinding(tight.by["사이트맵"]).fix, "이번에는 읽지 않음 · 내일 다시 확인");
@@ -1252,10 +1468,11 @@ test("로그인·장바구니·약관 같은 쪽과 다른 도메인 링크는 �
           <a href="/about">회사 소개</a></nav>`,
       }),
       "/plain": page({ title: "옛 주소 쪽" }),
-      "www.example-a.co.kr": {},
+      "/www-page": page({ title: "www 로 적힌 쪽" }),
     }),
   );
-  assert.deepEqual(result.calls.slice(3), [`${ORIGIN}/plain`, `https://www.${HOST}/www-page`, `${ORIGIN}/about`]);
+  // www 로 적힌 링크는 지금 읽는 호스트(www 없는 쪽)로 맞춰 읽는다
+  assert.deepEqual(result.calls.slice(3), [`${ORIGIN}/plain`, `${ORIGIN}/www-page`, `${ORIGIN}/about`]);
 });
 
 test("쪽을 읽다가 막히기 시작하면 더 두드리지 않는다", async () => {
@@ -1455,14 +1672,15 @@ test("요청 수 상한·중간에 멈춤으로 열지 못한 쪽이 남아도 �
   const full = await run(many);
   assert.equal(full.pages.length, 10);
   for (const key of MULTI_PAGE_KEYS) assert.equal(full.by[key].status, "ok", key);
-  // 쪽마다 한 번씩 더 넘어가 요청 수 상한(14번)에 걸렸다: 9쪽 가운데 6쪽만 읽었다
+  // 쪽마다 한 번씩 더 넘어가 요청 수 상한(16번)에 걸렸다: 9쪽 가운데 6쪽만 읽었다
   const hopping = { ...many };
   for (let index = 0; index < 40; index += 1) {
     hopping[`/menu-${index}`] = { status: 302, type: "", headers: { location: `/menu-${index}/` } };
     hopping[`/menu-${index}/`] = many[`/menu-${index}`];
   }
   const capped = await run(hopping);
-  assert.equal(capped.calls.length, 14);
+  assert.equal(capped.calls.length, 16);
+  assert.equal(capped.pages.length, 7);
   assert.ok(capped.pages.length < 10);
   for (const key of MULTI_PAGE_KEYS) {
     assert.equal(capped.by[key].status, "unknown", key);

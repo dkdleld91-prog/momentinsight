@@ -5,11 +5,13 @@
  * 원칙은 하나다: **확실할 때만 '고칠 것'(bad), 실제로 확인했을 때만 '정상'(ok),
  * 나머지는 전부 '확인 못 함'(unknown)**.
  *
- * 읽는 순서 (요청 사이마다 intervalMs 를 쉰다. 요청은 이동까지 모두 합쳐 maxPages + 4 번을 넘지 않는다.
- *            보통은 maxPages + 2 번이고, 사이트맵을 못 찾아 다른 자리 두 곳을 더 물을 때만 늘어난다)
+ * 읽는 순서 (요청 사이마다 intervalMs(기본 3초)를 쉰다. 요청은 이동까지 모두 합쳐 maxPages + 6 번을 넘지 않는다.
+ *            보통은 maxPages + 2 번이다. 첫 화면이 www 같은 다른 호스트로 넘어가면 이동 1번과 그 호스트의
+ *            robots.txt 1번이, 사이트맵을 못 찾으면 다른 자리 두 곳을 묻는 2번이 더 든다)
  *   1) /robots.txt — 우리 이름(MomentInsightSiteCheck)의 규칙, 없으면 `*` 규칙을 지킨다.
  *      막힌 쪽은 읽지 않는다. robots.txt 를 읽지 못하면(5xx·시간 초과·429) 그날은 아무것도 읽지 않는다.
- *   2) 첫 화면
+ *   2) 첫 화면 — 같은 홈페이지의 다른 호스트(www 유무 등)로 넘어가면 그 호스트의 robots.txt 를
+ *      한 번 더 읽고, 그 뒤로는 그 규칙을 따른다. 다른 하위 호스트의 쪽은 읽지 않는다.
  *   3) 사이트맵 — robots.txt 의 Sitemap 줄, 없거나 404 면 /sitemap.xml. 그것도 404 면 흔한 다른 자리
  *      (/sitemap_index.xml, /sitemap-index.xml)를 한 번씩만 더 묻는다. 색인 파일이면 한 단계만.
  *   4) 첫 화면의 링크와 사이트맵에서 고른 쪽 — 첫 화면까지 합쳐 maxPages 쪽.
@@ -118,17 +120,20 @@ const NESTING_RAW = new Set(["template", "svg", "math"]);
 const VOID_ELEMENTS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
 ]);
-// 화면에 보이지 않는 것이 분명한 이름
+// 언제나 보이지 않는 것이 분명한 이름
 const HIDDEN_SURE = new Set([
   "blind", "sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text", "screen_out", "displaynone",
   "a11y-hidden",
 ]);
+// 그냥 숨기는 이름. 같은 태그에 '어느 크기부터 보임'(md:block 등)이 함께 있으면 크기에 따라 갈리는 것이다.
+const BARE_HIDE = /^(?:is-|u-|js-)?(?:hidden|hide|invisible|d-none)$/;
+const SHOWN_AT_SIZE =
+  /^(?:[a-z0-9-]+:)+(?:block|flex|grid|inline|inline-block|inline-flex|table|contents|list-item|visible)$|^d-(?:sm|md|lg|xl|xxl)-(?:block|flex|grid|inline|inline-block|inline-flex|table)$/;
 // 화면 크기에 따라 보일 수도 숨을 수도 있는 이름. `overflow-hidden` 처럼 숨김과 상관없는 이름은 넣지 않는다.
 const SCREEN_SIZE = "(?:xs|sm|md|lg|xl|xxl|2xl|pc|mo|mob|mobile|tablet|desktop|web|print)";
 const DEVICE = "(?:pc|mo|mob|mobile|tablet|desktop)";
-const HIDDEN_MAYBE = new RegExp(
+const SIZED_NAME = new RegExp(
   [
-    "^(?:is-|u-|js-)?(?:hidden|hide|invisible|d-none)$", // hidden · hide · d-none · is-hidden
     "^(?:[a-z0-9-]+:)+hidden$", // md:hidden · max-lg:hidden
     `^d-${SCREEN_SIZE}-none$`, // d-md-none
     `^(?:hidden|hide|visible|show|only|display)[-_]${SCREEN_SIZE}(?:[-_][a-z-]+)?$`, // hidden-xs · visible-xs-block · only_mobile
@@ -138,6 +143,11 @@ const HIDDEN_MAYBE = new RegExp(
     `^[a-z0-9_-]+[-_]${DEVICE}$`, // header-mobile · logo_pc
   ].join("|"),
 );
+// 기기 이름이 들어 있지만 숨김과 상관없는 틀 이름(아임웹이 모든 구역에 붙이는 `pc_section` 등. 실제 화면에서 확인).
+const FRAME_NAME = /^(?:pc|mobile)_section(?:_first)?$/;
+// 태그에 직접 적은 '언제나 숨김'. overflow:hidden·opacity·transform·animation·backface-visibility 같은
+// 연출용 꾸밈은 숨김이 아니다.
+const ALWAYS_HIDDEN_STYLE = /(?:^|[;\s])(?:display\s*:\s*none|(?:content-)?visibility\s*:\s*hidden)/i;
 
 const MAX_DEPTH = 512;
 
@@ -251,20 +261,44 @@ function findRawClose(html, name, from) {
   return -1;
 }
 
-function hideLevelOf(attrs) {
-  if ("hidden" in attrs) return 2;
-  const style = attrs.style;
-  if (style && /display\s*:\s*none|visibility\s*:\s*hidden/i.test(style)) return 2;
-  let level = 0;
-  const names = attrs.class;
-  if (names) {
-    for (const token of names.toLowerCase().split(/\s+/)) {
-      if (!token) continue;
-      if (HIDDEN_SURE.has(token)) return 2;
-      if (HIDDEN_MAYBE.test(token)) level = 1;
+const NO_NAMES = Object.freeze([]);
+const MAX_SIZED_NAMES = 64;
+let overflowCount = 0;
+
+// 위쪽에서 내려온 이름에 이 태그의 이름을 더한다(같은 이름은 한 번만). 터무니없이 많으면 더 쌓지 않고,
+// 그 아래 h1 은 '크기에 따라 갈릴 수 있음'으로 남도록 하나뿐인 표시를 붙인다(단정하지 않는 쪽).
+function addNames(inherited, own) {
+  if (!own.length) return inherited;
+  let merged = inherited;
+  for (const name of own) {
+    if (merged.includes(name)) continue;
+    if (merged.length >= MAX_SIZED_NAMES) {
+      overflowCount += 1;
+      return [...merged, `많음#${overflowCount}`];
     }
+    merged = [...merged, name];
   }
-  return level;
+  return merged;
+}
+
+// 이 태그가 안쪽을 숨기는가 → { always: 언제나 숨김, sized: 화면 크기에 따라 갈리게 하는 이름들 }
+function hiddenBy(attrs) {
+  if ("hidden" in attrs) return { always: true, sized: NO_NAMES };
+  if (attrs.style && ALWAYS_HIDDEN_STYLE.test(attrs.style)) return { always: true, sized: NO_NAMES };
+  if (!attrs.class) return { always: false, sized: NO_NAMES };
+  let bare = "";
+  let shownAtSize = false;
+  let sized = NO_NAMES;
+  for (const token of attrs.class.toLowerCase().split(/\s+/)) {
+    if (!token) continue;
+    if (HIDDEN_SURE.has(token)) return { always: true, sized: NO_NAMES };
+    if (BARE_HIDE.test(token)) bare = token;
+    else if (SHOWN_AT_SIZE.test(token)) shownAtSize = true;
+    else if (SIZED_NAME.test(token) && !FRAME_NAME.test(token)) sized = [...sized, token];
+  }
+  if (bare && !shownAtSize) return { always: true, sized: NO_NAMES };
+  if (bare) sized = [...sized, bare];
+  return { always: false, sized };
 }
 
 /**
@@ -282,7 +316,7 @@ export function readHtml(source) {
     canonical: "",
     baseHref: "",
     h1Raw: 0, // 주석·script·template 밖에 있는 <h1> 수
-    h1: [], // { hide: 0 보임 | 1 모름 | 2 숨김, key: 내용, logo: 로고 자리로 보이는가 }
+    h1: [], // { hide: 0 | 2 언제나 숨김, sized: 화면 크기에 따라 갈리게 하는 이름들, key: 내용, logo: 로고 자리인가 }
     jsonLd: [],
     tagManager: false, // 태그 관리자(GTM)를 쓴다 → 검색용 정보를 나중에 넣을 수 있다
     ldInjected: false, // 스크립트가 검색용 정보(ld+json)를 만들어 넣는 흔적이 있다
@@ -292,11 +326,12 @@ export function readHtml(source) {
     textLength: 0,
   };
   const textParts = [];
-  const stack = []; // { name, hide, chrome } — 위쪽 태그의 숨김·머리 영역 여부까지 더한 값
+  const stack = []; // { name, hide, sized, chrome } — 위쪽 태그의 숨김·머리 영역 여부까지 더한 값
   let heading = null;
   let anchor = null;
 
   const currentHide = () => (stack.length ? stack[stack.length - 1].hide : 0);
+  const currentSized = () => (stack.length ? stack[stack.length - 1].sized : NO_NAMES);
   const currentChrome = () => (stack.length ? stack[stack.length - 1].chrome : false);
   const addText = (text) => {
     if (!text) return;
@@ -315,7 +350,7 @@ export function readHtml(source) {
     const key = text ? `글:${text}` : heading.images.length ? `그림:${heading.images[0]}` : "";
     // 글 없이 그림만 든 h1 은 로고로 본다.
     const logo = heading.logo || (!text && heading.images.length > 0);
-    if (page.h1.length < 50) page.h1.push({ hide: key ? heading.hide : 2, key, logo });
+    if (page.h1.length < 50) page.h1.push({ hide: key ? heading.hide : 2, sized: heading.sized, key, logo });
     heading = null;
   };
   const finishAnchor = () => {
@@ -345,7 +380,9 @@ export function readHtml(source) {
     const { name, attrs } = tag;
     // <html>·<body> 에 붙은 기기 이름(`<body class="pc">`)은 숨김 표시가 아니다.
     const outer = name === "html" || name === "body";
-    const hide = Math.max(currentHide(), outer ? 0 : hideLevelOf(attrs));
+    const own = outer ? { always: false, sized: NO_NAMES } : hiddenBy(attrs);
+    const hide = own.always ? 2 : currentHide();
+    const sized = addNames(currentSized(), own.sized);
     const chrome = currentChrome() || (!outer && isChromeTag(name, attrs));
     if (name === "html" || name === "head" || name === "body") page.isDocument = true;
     if (name === "meta") {
@@ -370,7 +407,7 @@ export function readHtml(source) {
       finishHeading();
       page.h1Raw += 1;
       // 머리 영역 안이거나 첫 화면으로 가는 링크 안이면 로고 자리로 본다.
-      heading = { hide, parts: [], images: [], logo: chrome || Boolean(anchor && isHomeHref(anchor.href)) };
+      heading = { hide, sized, parts: [], images: [], logo: chrome || Boolean(anchor && isHomeHref(anchor.href)) };
     } else if (name === "a") {
       finishAnchor();
       if (heading && isHomeHref(attrs.href)) heading.logo = true; // h1 안에 첫 화면으로 가는 링크
@@ -389,7 +426,7 @@ export function readHtml(source) {
     breakText();
     // 너무 깊은 겹침은 더 쌓지 않는다(브라우저도 깊이를 제한한다. 닫는 태그마다 끝까지 뒤지는 일을 막는다).
     if (!VOID_ELEMENTS.has(name) && !(tag.selfClosing && NESTING_RAW.has(name)) && stack.length < MAX_DEPTH) {
-      stack.push({ name, hide, chrome });
+      stack.push({ name, hide, sized, chrome });
     }
   };
   const rawElement = (tag, content) => {
@@ -902,16 +939,25 @@ function h1Verdict(home) {
   if (home.thin) return unknown(key, "script");
   if (!home.doc.isDocument) return unknown(key, "unreadable");
   if (home.doc.h1Raw === 0) return bad(key, "h1_missing", HOME_NAME);
-  const visible = home.doc.h1.filter((item) => item.hide === 0);
-  const maybe = home.doc.h1.filter((item) => item.hide === 1);
+  const filled = home.doc.h1.filter((item) => item.key); // 글이나 그림이 든 h1
+  if (!filled.length) return unknown(key, "hidden"); // 빈 h1 뿐이다
+  // 내용이 든 h1 이 하나뿐이면, 그것이 언제나 숨겨져 있을 때만 단정하지 않는다.
+  // 화면 크기별 이름(pc-only 등)이 위쪽에 있다는 것만으로는 숨김이 아니다.
+  if (filled.length === 1) return filled[0].hide === 2 ? unknown(key, "hidden") : good(key);
+  const shown = filled.filter((item) => item.hide !== 2); // 언제나 숨긴 것은 뺀다
+  if (!shown.length) return unknown(key, "hidden");
+  if (shown.length === 1) return good(key);
+  // 둘 이상이 보일 수 있다. 화면 크기별 이름은 여기서만 쓴다: 'PC용 하나·휴대폰용 하나' 같은 짝을 가린다.
+  // 모든 h1 에 똑같이 걸린 이름은 짝을 가르지 못하므로 보지 않는다.
+  const everywhere = shown[0].sized.filter((name) => shown.every((item) => item.sized.includes(name)));
+  const steady = shown.filter((item) => item.sized.every((name) => everywhere.includes(name)));
   // 본문에 있는(로고 자리가 아닌) 서로 다른 h1 이 2개 이상일 때만 '고칠 것'.
-  const inBody = new Set(visible.filter((item) => !item.logo).map((item) => item.key));
+  const inBody = new Set(steady.filter((item) => !item.logo).map((item) => item.key));
   if (inBody.size >= 2) return bad(key, "h1_multiple", HOME_NAME, inBody.size);
   // 로고 자리의 h1 이 섞여 2개 이상: 제작 도구가 준 것일 수 있어 사람이 판단한다.
-  if (new Set(visible.map((item) => item.key)).size >= 2) return unknown(key, "manual");
-  if (visible.length >= 2) return unknown(key, "repeat");
-  if (visible.length === 1 && maybe.length === 0) return good(key);
-  return unknown(key, "hidden");
+  if (new Set(steady.map((item) => item.key)).size >= 2) return unknown(key, "manual");
+  if (steady.length >= 2) return unknown(key, "repeat");
+  return unknown(key, "hidden"); // 화면 크기에 따라 갈리는 h1 이 섞여 있다
 }
 
 function orgVerdict(home) {
@@ -985,7 +1031,7 @@ const clampInt = (value, fallback, low, high) => {
  * @param {Function} [options.now]
  * @param {Function} [options.sleep] `(ms) => Promise`
  * @param {number} [options.maxPages] 첫 화면까지 합쳐 읽을 쪽 수(기본 10)
- * @param {number} [options.intervalMs] 요청 사이에 쉬는 시간(기본 5000)
+ * @param {number} [options.intervalMs] 요청 사이에 쉬는 시간(기본 3000). robots.txt 의 Crawl-delay 가 더 길면 그것을 따른다
  * @param {number} [options.budgetMs] 전체에 쓸 시간(기본 제한 없음). 다음 요청을 시작할 시간이 없으면 더 읽지 않고,
  *   기다리던 응답도 이 시간에서 끊는다. 그래서 못 본 항목은 이유 `skipped`(이번에는 읽지 않음)로 남는다.
  * @param {number} [options.timeoutMs] 요청 한 번(이동 포함)에 쓸 시간(기본 8000)
@@ -1004,16 +1050,17 @@ export async function checkHomepage(options = {}) {
 
 async function runCheck(options) {
   const maxPages = clampInt(options.maxPages, 10, 1, 30);
-  const intervalMs = clampInt(options.intervalMs, 5000, 0, 60000);
+  const intervalMs = clampInt(options.intervalMs, 3000, 0, 60000);
   const budgetMs = Number(options.budgetMs) > 0 ? Number(options.budgetMs) : 0;
   const now = typeof options.now === "function" ? options.now : Date.now;
   const sleep =
     typeof options.sleep === "function" ? options.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const timeoutMs = clampInt(options.timeoutMs, 8000, 1, 60000);
   const startedAt = now();
-  // 보통은 robots.txt + 사이트맵 + 쪽(maxPages) = maxPages + 2 번. 사이트맵을 못 찾았을 때
-  // 다른 자리 두 곳을 더 묻는 몫으로 2번을 더 둔다(이동까지 모두 합친 상한).
-  const requestCap = maxPages + 4;
+  // 보통은 robots.txt + 사이트맵 + 쪽(maxPages) = maxPages + 2 번. 여기에 사이트맵을 못 찾았을 때
+  // 다른 자리 두 곳을 묻는 2번, 첫 화면이 다른 호스트(www 등)로 넘어갈 때의 이동 1번과
+  // 그 호스트의 robots.txt 1번을 더 둔다(이동까지 모두 합친 상한).
+  const requestCap = maxPages + 6;
 
   const verdicts = new Map();
   const pages = [];
@@ -1066,7 +1113,11 @@ async function runCheck(options) {
       return fallback;
     }
   };
-  // 우리 홈페이지 안의 주소만 URL 로 돌려준다(http 는 https 로 바꿔 본다).
+  // 지금 읽는 호스트. 첫 화면이 다른 호스트(www 등)로 넘어가면 그 호스트로 바뀐다.
+  let siteHost = host;
+  const bare = (name) => name.replace(/^www\./, "");
+  // 우리 홈페이지 안의 주소만 URL 로 돌려준다(http 는 https 로 바꿔 본다). www 유무만 다른 주소는
+  // 지금 읽는 호스트로 맞추고, 다른 하위 호스트는 그쪽 robots.txt 를 읽지 않았으므로 돌려주지 않는다.
   const siteUrl = (raw, base) => {
     let url;
     try {
@@ -1077,44 +1128,66 @@ async function runCheck(options) {
     if (url.protocol === "http:" && !url.port) url.protocol = "https:";
     if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
     if (!hostInDomain(url.hostname, domain.base)) return null;
+    if (url.hostname !== siteHost) {
+      if (bare(url.hostname) !== bare(siteHost)) return null;
+      url.hostname = siteHost;
+    }
     url.hash = "";
     return url;
   };
 
   /* 1) robots.txt */
-  let origin = `https://${host}`;
-  const robotsGot = await politeGet(`${origin}/robots.txt`);
-  let robots = null; // null = robots.txt 가 없다(모두 허용)
-  // 404·410 은 '없다'가 분명하다. 401·403 같은 거절은 있는지 없는지 모른다(사이트맵 줄이 있을 수 있다).
-  const robotsRefused = ["http_401", "http_403", "http_4xx"].includes(robotsGot.reason);
-  if (robotsGot.ok) {
-    robots = parseRobots(robotsGot.text);
-  } else if (!["http_401", "http_403", "http_404", "http_410", "http_4xx"].includes(robotsGot.reason)) {
-    // 읽지 못한 robots.txt 는 '전부 막음'으로 본다(RFC 9309). 오늘은 여기서 멈춘다.
-    return finish(unknownReasonOf(robotsGot.reason));
-  }
-  origin = originOf(robotsGot.url, origin);
-  const ours = robots ? rulesFor(robots, OUR_AGENT) : { rules: [], delay: 0 };
-  const google = robots ? rulesFor(robots, "googlebot") : { rules: [], delay: 0 };
-  const allowedForUs = (url) => robotsAllows(ours.rules, `${url.pathname}${url.search}`);
-  allowHop = allowedForUs;
-  // 구글봇 묶음(없으면 `*` 묶음)의 규칙을 주소에 실제로 맞춰 본다(가장 긴 규칙, 같으면 허용, `*`·`$`).
-  const googleAllows = (path) => robotsAllows(google.rules, path);
-  const robotsHost = (() => {
-    try {
-      return new URL(robotsGot.url).hostname;
-    } catch {
-      return host;
+  // 한 장을 읽는다. 404·410 은 '없다'가 분명하다(모두 허용). 401·403 같은 거절은 있는지 없는지
+  // 모르는 것이고, 그 밖(5xx·시간 초과·429·시간 예산)은 읽지 못한 것이다.
+  const readRobots = async (base) => {
+    const got = await politeGet(`${base}/robots.txt`);
+    if (got.ok) return { state: "read", got, parsed: parseRobots(got.text) };
+    if (got.reason === "http_404" || got.reason === "http_410") return { state: "none", got, parsed: null };
+    if (["http_401", "http_403", "http_4xx"].includes(got.reason)) return { state: "refused", got, parsed: null };
+    return { state: "unreadable", got, parsed: null };
+  };
+  // 지금 따르는 규칙 한 벌. 첫 화면이 다른 호스트로 넘어가면 그 호스트의 것으로 바꾼다.
+  let sheet = null;
+  const useRobots = (read, sheetHost) => {
+    const nothing = { rules: [], delay: 0 };
+    sheet = {
+      host: sheetHost,
+      ours: read.parsed ? rulesFor(read.parsed, OUR_AGENT) : nothing,
+      google: read.parsed ? rulesFor(read.parsed, "googlebot") : nothing, // 구글봇 묶음, 없으면 `*` 묶음
+      sitemaps: read.parsed ? read.parsed.sitemaps : [],
+      refused: read.state === "refused" ? unknownReasonOf(read.got.reason) : "", // 거절당했으면 그 까닭
+    };
+    siteHost = sheetHost;
+    interval = intervalMs;
+    getCap = requestCap;
+    if (sheet.ours.delay * 1000 > interval) {
+      // 홈페이지가 더 천천히 오라고 적어 두었다. 그만큼 쉬고, 쉬는 시간 합이 늘지 않게 읽는 수를 줄인다.
+      const slower = Math.min(sheet.ours.delay * 1000, MAX_CRAWL_DELAY_MS);
+      getCap = Math.max(3, Math.min(requestCap, Math.floor(((maxPages + 1) * intervalMs) / slower) + 1));
+      interval = slower;
     }
-  })();
-  if (ours.delay * 1000 > interval) {
-    // 홈페이지가 더 천천히 오라고 적어 두었다. 그만큼 쉬고, 쉬는 시간 합이 늘지 않게 읽는 수를 줄인다.
-    const slower = Math.min(ours.delay * 1000, MAX_CRAWL_DELAY_MS);
-    getCap = Math.max(3, Math.min(requestCap, Math.floor(((maxPages + 1) * intervalMs) / slower) + 1));
-    interval = slower;
-  }
-  // 첫 화면 주소("/")가 구글봇에게 막혀 있다. 첫 화면을 읽지 못하고 끝나도 이 판정은 남는다.
-  if (!googleAllows("/")) verdicts.set("검색 허용", bad("검색 허용", "noindex", "robots.txt"));
+  };
+  const allowedForUs = (url) => robotsAllows(sheet.ours.rules, `${url.pathname}${url.search}`);
+  // 구글봇 규칙을 주소에 실제로 맞춰 본다(가장 긴 규칙, 같으면 허용, `*`·`$`).
+  const googleAllows = (path) => robotsAllows(sheet.google.rules, path);
+  const hostOf = (href, fallback) => {
+    try {
+      return new URL(href).hostname;
+    } catch {
+      return fallback;
+    }
+  };
+
+  let origin = `https://${host}`;
+  const firstRobots = await readRobots(origin);
+  // 읽지 못한 robots.txt 는 '전부 막음'으로 본다(RFC 9309). 오늘은 여기서 멈춘다.
+  if (firstRobots.state === "unreadable") return finish(unknownReasonOf(firstRobots.got.reason));
+  origin = originOf(firstRobots.got.url, origin);
+  useRobots(firstRobots, hostOf(origin, host));
+  allowHop = allowedForUs;
+  // 등록한 주소의 첫 화면("/")이 구글봇에게 막혀 있다. 첫 화면을 읽지 못하고 끝나도 이 판정은 남는다.
+  const rootShut = !googleAllows("/");
+  if (rootShut) verdicts.set("검색 허용", bad("검색 허용", "noindex", "robots.txt"));
 
   /* 2) 첫 화면 */
   const homeUrl = new URL(`${origin}/`);
@@ -1130,6 +1203,26 @@ async function runCheck(options) {
   if (homeOdd) return finish(homeOdd); // 본래 화면이 아닐 수 있다. 막혔다고도 정상이라고도 하지 않는다
   verdicts.set("접속", good("접속"));
   origin = originOf(homeGot.url, origin);
+  const homeFinal = new URL(homeGot.url);
+  const finalPath = `${homeFinal.pathname}${homeFinal.search}`;
+
+  /* 2-1) 첫 화면이 같은 홈페이지의 다른 호스트(www 유무 등)로 넘어갔다 → 도착한 호스트의 robots.txt */
+  if (homeFinal.hostname !== sheet.host) {
+    const arrival = await readRobots(homeFinal.origin);
+    // 등록한 호스트의 규칙으로 내린 판정은 접는다. 도착한 호스트의 규칙으로 다시 본다.
+    verdicts.delete("검색 허용");
+    // 도착한 호스트의 robots.txt 를 읽지 못했다. 그 호스트의 화면으로는 아무것도 단정하지 않는다.
+    if (arrival.state === "unreadable") return finish(unknownReasonOf(arrival.got.reason));
+    useRobots(arrival, homeFinal.hostname);
+    if (!allowedForUs(homeFinal)) {
+      // 도착한 호스트가 우리에게 첫 화면을 막았다. 이미 받은 글은 쓰지 않는다.
+      if (!googleAllows(finalPath)) verdicts.set("검색 허용", bad("검색 허용", "noindex", "robots.txt"));
+      return finish("robots");
+    }
+  }
+  siteHost = homeFinal.hostname;
+  // 이제부터는 도착한 호스트 안에서만 움직인다(다른 호스트의 robots.txt 는 읽지 않았다).
+  allowHop = (url) => url.hostname === sheet.host && allowedForUs(url);
   if (!homeDoc) return finish("unreadable");
 
   const makePage = (url, doc, anchorText, homeTitle) => {
@@ -1152,27 +1245,21 @@ async function runCheck(options) {
       pathKey: pathKeyOf(url),
     };
   };
-  const homeFinal = new URL(homeGot.url);
   const home = makePage(homeFinal, homeDoc, "", "");
   pages.push(home);
 
   /* 검색 허용 */
   {
     const key = "검색 허용";
-    const finalPath = `${homeFinal.pathname}${homeFinal.search}`;
-    if (homeFinal.hostname !== robotsHost) {
-      // 첫 화면이 다른 호스트(예: www)로 넘어갔는데 우리는 그쪽 robots.txt 를 읽지 않았다.
-      if (headerNoindex(homeGot.robotsTag) || home.noindex) verdicts.set(key, bad(key, "noindex", HOME_NAME));
-      else verdicts.set(key, unknown(key, "manual"));
-    } else if (!googleAllows(finalPath)) {
+    if (!googleAllows(finalPath)) {
       verdicts.set(key, bad(key, "noindex", "robots.txt")); // 구글봇이 도착하는 첫 화면 주소가 막혀 있다
     } else if (headerNoindex(homeGot.robotsTag) || home.noindex) {
       verdicts.set(key, bad(key, "noindex", HOME_NAME));
-    } else if (!googleAllows("/")) {
-      verdicts.set(key, unknown(key, "manual")); // "/" 는 막혔는데 넘어간 주소는 열려 있다: 사람이 본다
-    } else if (robotsRefused) {
+    } else if (rootShut) {
+      verdicts.set(key, unknown(key, "manual")); // 등록한 주소의 "/" 는 막혔는데 도착한 주소는 열려 있다: 사람이 본다
+    } else if (sheet.refused) {
       // robots.txt 를 거절당했다(401·403 등). 구글봇에게 무엇을 주는지 모른다.
-      verdicts.set(key, unknown(key, unknownReasonOf(robotsGot.reason)));
+      verdicts.set(key, unknown(key, sheet.refused));
     } else {
       verdicts.set(key, good(key));
     }
@@ -1184,10 +1271,10 @@ async function runCheck(options) {
     const key = "사이트맵";
     // '없음'은 robots.txt 에 Sitemap 줄이 하나도 없고(robots.txt 가 없거나, 읽었는데 그 줄이 없음)
     // 아래 자리들이 모두 404 일 때만 말한다. 단정할 수 없는 까닭이 있으면 unsure 에 채운다.
-    let unsure = robotsRefused ? "manual" : "";
+    let unsure = sheet.refused ? "manual" : "";
     const standard = new URL(`${origin}/sitemap.xml`);
     const candidates = [];
-    for (const line of robots ? robots.sitemaps : []) {
+    for (const line of sheet.sitemaps) {
       unsure = "manual"; // 사이트맵을 따로 적어 둔 홈페이지다. 그 주소가 안 열려도 '없음'이라고 하지 않는다
       const url = siteUrl(line, origin);
       if (url && !candidates.length) candidates.push(url); // 우리 홈페이지 안의 첫 줄만 읽는다

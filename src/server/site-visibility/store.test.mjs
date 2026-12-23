@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { CONFLICT, StoreError, TABLES, UNIQUE_VIOLATION, createMemoryStore, createSupabaseStore } from "./store.mjs";
+import { RPC, StoreError, TABLES, UNIQUE_VIOLATION, createMemoryStore, createSupabaseStore } from "./store.mjs";
 import { sampleSeed, samplePropertyId } from "./sample.mjs";
 
 // site-notice 시험과 같은 방식의 가짜 supabase: 부른 표와 순서를 적어 두고, 정해 준 답을 돌려준다.
-function fakeSupabase(answer = () => ({ data: [], error: null })) {
+// rpc(이름, 인자)는 rpcs 에 적고 rpcAnswer 의 답을 준다.
+function fakeSupabase(answer = () => ({ data: [], error: null }), rpcAnswer = () => ({ data: null, error: null })) {
   const calls = [];
+  const rpcs = [];
   return {
     calls,
+    rpcs,
     client: {
       from(table) {
         const call = { table, steps: [] };
@@ -23,28 +27,34 @@ function fakeSupabase(answer = () => ({ data: [], error: null })) {
         });
         return builder;
       },
+      rpc(name, args) {
+        rpcs.push([name, args]);
+        return Promise.resolve().then(() => rpcAnswer(name, args));
+      },
     },
   };
 }
 const shape = (calls) => calls.map((call) => [call.table, ...call.steps.map((step) => step.join(" | "))]);
 const P = "00000001-0000-4000-8000-000000000001";
+const NOW = Date.parse("2026-12-23T06:10:00+09:00");
 
 test("두 저장층은 같은 함수 집합을 가진다", () => {
   const supabase = Object.keys(createSupabaseStore(fakeSupabase().client)).sort();
   const memory = Object.keys(createMemoryStore()).sort();
   assert.deepEqual(memory, supabase);
-  assert.deepEqual(supabase, ["clearChecks", "clearItems", "deleteLog", "deleteLogs", "deleteProperty", "deleteWork", "getProperty", "getWork", "insertProperty", "listAdvertisers",
-    "listProperties", "loadSiteRows", "raiseDay", "replaceDailyRange", "replaceItems", "saveQuestions", "saveWork", "setCheckExcluded", "updateProperty", "upsertChecks", "upsertLogs"]);
+  assert.deepEqual(supabase, ["applyChecks", "applyDaily", "applyItems", "beginRun", "changeAddress", "deleteLog", "deleteProperty", "deleteWork", "endRun", "getProperty", "getWork",
+    "insertProperty", "listAdvertisers", "listProperties", "loadSiteRows", "saveLogs", "saveQuestions", "saveWork", "setCheckExcluded", "updateProperty"]);
 });
 
-test("표 이름과 겹침 기준은 명세 2장과 같다", () => {
+test("표 이름과 DB 함수 이름은 명세와 같다", () => {
   assert.deepEqual(TABLES, {
     properties: "site_visibility_properties", daily: "site_visibility_daily", items: "site_visibility_items", checks: "site_visibility_checks",
     logs: "ai_answer_logs", questions: "site_visibility_questions", changes: "site_visibility_changes", clients: "clients",
   });
-  assert.deepEqual(CONFLICT, {
-    daily: "property_id,day,scope", items: "property_id,kind,rank", checks: "property_id,item_key",
-    logs: "property_id,asked_on,ai,question", questions: "property_id,position",
+  assert.deepEqual(RPC, {
+    begin: "site_visibility_begin", end: "site_visibility_end", applyDaily: "site_visibility_apply_daily", applyItems: "site_visibility_apply_items",
+    applyChecks: "site_visibility_apply_checks", saveLogs: "site_visibility_save_logs", replaceQuestions: "site_visibility_replace_questions",
+    changeAddress: "site_visibility_change_address",
   });
 });
 
@@ -107,45 +117,82 @@ test("Supabase: 여러 곳의 줄을 표마다 한 번에 읽고, 1,000줄 상�
   assert.equal(idle.calls.length, 0);
 });
 
-test("Supabase: 쓰기는 명세의 겹침 기준으로 덮어쓰고, 통째로 바꿀 때는 덮어쓴 뒤 남는 꼬리만 지운다", async () => {
-  const fake = fakeSupabase((call) => ({ data: call.steps.some(([method]) => method === "delete" || method === "update") ? [{ id: "x", ai: "chatgpt", question: "질문" }] : null, error: null }));
-  const store = createSupabaseStore(fake.client);
-  await store.replaceItems(P, "query", [{ name: "첫째", impressions: 9, clicks: 1, position: 3, range_start: "2026-11-23", range_end: "2026-12-20" }, { name: "둘째", impressions: 5, clicks: 0, position: 7, range_start: "2026-11-23", range_end: "2026-12-20" }]);
-  await store.replaceItems(P, "ai_page", []);
-  const check = { property_id: P, item_key: "제목", status: "bad", code: "title_missing", where_label: "첫 화면", count: null, first_seen: "2026-12-11", last_seen: "2026-12-23" };
-  await store.upsertChecks([check]);
+// 묶음 저장이 부르는 DB 함수의 이름·인자 이름·인자 모양. SQL(마이그레이션 8번)과 글자까지 같아야 한다.
+const TOKEN = "00000009-0000-4000-8000-000000000009";
+const ITEM = { name: "첫째", impressions: 9, clicks: 1, position: 3, range_start: "2026-11-23", range_end: "2026-12-20" };
+const CHECK = { item_key: "제목", status: "bad", code: "title_missing", where_label: "첫 화면", count: null, first_seen: "2026-12-11", last_seen: "2026-12-23" };
+const LOG = { ai: "chatgpt", question: "질문", named: true, cited: false, cite_url: "", method: "manual" };
+async function callEveryRpc(store) {
+  return [
+    await store.beginRun(P, 120, NOW),
+    await store.endRun(P, TOKEN),
+    await store.applyDaily(P, TOKEN, "sc-domain:example-a.co.kr", "all", "2026-12-14", "2026-12-20", [
+      { day: "2026-12-19", impressions: 10, clicks: 1, position: 8.25, property_id: "다른 칸", scope: "ai", fetched_at: "x" }, { day: "2026-12-20", impressions: 0, clicks: 0 }]),
+    await store.applyItems(P, TOKEN, "sc-domain:example-a.co.kr", { query: [{ ...ITEM, rank: 9, kind: "page" }, { ...ITEM, name: "둘째", position: undefined }], ai_page: [] }, true),
+    await store.applyChecks(P, TOKEN, "example-a.co.kr", [{ ...CHECK, property_id: P, excluded: true, plan_date: "2026-12-28" }]),
+    await store.saveLogs(P, "2026-12-22", [{ ...LOG, property_id: P, asked_on: "2026-12-01" }], [{ ai: "gemini", question: "질문", id: "x" }]),
+    await store.saveQuestions(P, ["질문 가", "질문 나"]),
+    await store.changeAddress(P, "example-new.co.kr", true),
+  ];
+}
+const EXPECTED_RPCS = [
+  ["site_visibility_begin", { p_property: P, p_seconds: 120 }],
+  ["site_visibility_end", { p_property: P, p_token: TOKEN }],
+  ["site_visibility_apply_daily", { p_property: P, p_token: TOKEN, p_google_site: "sc-domain:example-a.co.kr", p_scope: "all", p_from: "2026-12-14", p_to: "2026-12-20",
+    p_rows: [{ day: "2026-12-19", impressions: 10, clicks: 1, position: 8.25 }, { day: "2026-12-20", impressions: 0, clicks: 0, position: null }] }],
+  ["site_visibility_apply_items", { p_property: P, p_token: TOKEN, p_google_site: "sc-domain:example-a.co.kr", p_lists: { query: [ITEM, { ...ITEM, name: "둘째", position: null }], ai_page: [] }, p_done: true }],
+  ["site_visibility_apply_checks", { p_property: P, p_token: TOKEN, p_site_host: "example-a.co.kr", p_rows: [CHECK] }],
+  ["site_visibility_save_logs", { p_property: P, p_day: "2026-12-22", p_rows: [LOG], p_delete: [{ ai: "gemini", question: "질문" }] }],
+  ["site_visibility_replace_questions", { p_property: P, p_questions: ["질문 가", "질문 나"] }],
+  ["site_visibility_change_address", { p_property: P, p_site_host: "example-new.co.kr", p_clear: true }],
+];
+
+test("Supabase: 묶음 저장은 DB 함수를 한 번씩 부른다 — 함수 이름·인자 이름이 SQL 과 같고, 정해진 칸만 보낸다", async () => {
+  const answers = { site_visibility_begin: TOKEN, site_visibility_end: true, site_visibility_apply_daily: true, site_visibility_apply_items: true, site_visibility_apply_checks: true,
+    site_visibility_save_logs: [{ ai: "gemini", question: "질문", extra: "DB 가 더 준 칸" }], site_visibility_replace_questions: null, site_visibility_change_address: true };
+  const fake = fakeSupabase(undefined, (name) => ({ data: answers[name], error: null }));
+  assert.deepEqual(await callEveryRpc(createSupabaseStore(fake.client)), [TOKEN, true, true, true, true, [{ ai: "gemini", question: "질문" }], undefined, true]);
+  assert.deepEqual(fake.rpcs, EXPECTED_RPCS);
+  assert.equal(fake.calls.length, 0, "표를 직접 고치는 호출은 없다(한 호출 = 한 묶음)");
+  // 점검 결과를 보낼 때 제외 표시와 예정일 칸은 보내지 않는다(= 그대로 남는다). 줄에 딸려 온 다른 칸도 보내지 않는다.
+  assert.deepEqual(Object.keys(fake.rpcs[4][1].p_rows[0]), ["item_key", "status", "code", "where_label", "count", "first_seen", "last_seen"]);
+
+  // DB 가 '아니오'라고 답하면: 표를 못 쥠 → null, 표를 잃음·속성이나 주소가 바뀜·없는 곳 → false, 지운 줄 없음 → []
+  const refused = fakeSupabase(undefined, (name) => ({ data: name === "site_visibility_save_logs" ? null : name === "site_visibility_begin" ? null : false, error: null }));
+  assert.deepEqual(await callEveryRpc(createSupabaseStore(refused.client)), [null, false, false, false, false, [], undefined, false]);
+  // 참이 아닌 답(글자 "true" 등)을 성공으로 읽지 않는다
+  const odd = fakeSupabase(undefined, () => ({ data: "true", error: null }));
+  const results = await callEveryRpc(createSupabaseStore(odd.client));
+  assert.deepEqual([results[1], results[2], results[3], results[4], results[7]], [false, false, false, false, false]);
+  // 표 하나만 바꾸는 것은 그대로 표를 부른다
+  const plain = fakeSupabase((call) => ({ data: call.steps.some(([method]) => method === "delete" || method === "update") ? [{ id: "x" }] : null, error: null }));
+  const store = createSupabaseStore(plain.client);
   assert.equal(await store.setCheckExcluded(P, "제목", { excluded: true, excluded_by: "owner", excluded_at: "2026-12-23T00:00:00.000Z" }), true);
-  await store.saveQuestions(P, ["질문 가", "질문 나"]);
-  await store.saveQuestions(P, []);
-  const log = { property_id: P, asked_on: "2026-12-22", ai: "chatgpt", question: "질문", named: true, cited: false, cite_url: "", method: "manual" };
-  await store.upsertLogs([log]);
-  assert.deepEqual(await store.deleteLogs(P, "2026-12-22", [{ ai: "chatgpt", question: "질문" }]), [{ id: "x", ai: "chatgpt", question: "질문" }]);
   assert.equal(await store.deleteLog(P, "l1"), true);
-  assert.deepEqual(shape(fake.calls), [
-    ["site_visibility_items", "upsert | [object Object],[object Object] | [object Object]"],
-    ["site_visibility_items", "delete", `eq | property_id | ${P}`, "eq | kind | query", "gt | rank | 2"],
-    ["site_visibility_items", "delete", `eq | property_id | ${P}`, "eq | kind | ai_page", "gt | rank | 0"],
-    ["site_visibility_checks", "upsert | [object Object] | [object Object]"],
+  assert.deepEqual(shape(plain.calls), [
     ["site_visibility_checks", "update | [object Object]", `eq | property_id | ${P}`, "eq | item_key | 제목", "select | id"],
-    ["site_visibility_questions", "upsert | [object Object],[object Object] | [object Object]"],
-    ["site_visibility_questions", "delete", `eq | property_id | ${P}`, "gt | position | 2"],
-    ["site_visibility_questions", "delete", `eq | property_id | ${P}`, "gt | position | 0"],
-    ["ai_answer_logs", "upsert | [object Object] | [object Object]"],
-    ["ai_answer_logs", "delete", `eq | property_id | ${P}`, "eq | asked_on | 2026-12-22", "eq | ai | chatgpt", "eq | question | 질문", "select | id, ai, question"],
     ["ai_answer_logs", "delete", `eq | property_id | ${P}`, "eq | id | l1", "select | id"],
   ]);
-  const upserts = fake.calls.filter((call) => call.steps[0][0] === "upsert").map((call) => [call.table, call.steps[0][1], call.steps[0][2]]);
-  assert.deepEqual(upserts, [
-    ["site_visibility_items", [
-      { name: "첫째", impressions: 9, clicks: 1, position: 3, range_start: "2026-11-23", range_end: "2026-12-20", property_id: P, kind: "query", rank: 1 },
-      { name: "둘째", impressions: 5, clicks: 0, position: 7, range_start: "2026-11-23", range_end: "2026-12-20", property_id: P, kind: "query", rank: 2 },
-    ], { onConflict: "property_id,kind,rank" }],
-    ["site_visibility_checks", [check], { onConflict: "property_id,item_key" }],
-    ["site_visibility_questions", [{ property_id: P, position: 1, question: "질문 가" }, { property_id: P, position: 2, question: "질문 나" }], { onConflict: "property_id,position" }],
-    ["ai_answer_logs", [log], { onConflict: "property_id,asked_on,ai,question" }],
-  ]);
-  // 점검 결과를 덮어쓸 때 제외 표시와 예정일 칸은 보내지 않는다(= 그대로 남는다)
-  assert.equal(["excluded", "excluded_by", "excluded_at", "plan_date"].some((column) => Object.hasOwn(check, column)), false);
+});
+
+test("Supabase: 보내는 인자 이름이 마이그레이션 SQL 의 함수 선언과 같다(파일이 있을 때)", async (t) => {
+  const folder = new URL("../../../supabase/migrations/", import.meta.url);
+  let sql = "";
+  try {
+    const file = readdirSync(folder).find((name) => /site_visibility\.sql$/u.test(name));
+    sql = file ? readFileSync(new URL(file, folder), "utf8") : "";
+  } catch {
+    sql = "";
+  }
+  if (!sql.includes("site_visibility_begin")) return t.skip("마이그레이션에 DB 함수가 아직 없다");
+  const fake = fakeSupabase(undefined, () => ({ data: null, error: null }));
+  await callEveryRpc(createSupabaseStore(fake.client));
+  for (const [name, args] of fake.rpcs) {
+    const declared = new RegExp(`create or replace function public\\.${name}\\(([^)]*)\\)`, "u").exec(sql);
+    assert.ok(declared, `${name} 선언이 SQL 에 없다`);
+    const names = declared[1].split(",").map((part) => part.trim().split(/\s+/u)[0]).filter(Boolean);
+    assert.deepEqual(Object.keys(args), names, name);
+  }
 });
 
 test("Supabase: 작업은 그 홈페이지의 것만 고치고 지운다", async () => {
@@ -167,7 +214,12 @@ test("Supabase: 작업은 그 홈페이지의 것만 고치고 지운다", async
 
 test("Supabase: DB 오류는 던지되 DB 가 준 글은 싣지 않는다", async () => {
   const store = createSupabaseStore(fakeSupabase(() => ({ data: null, error: { code: "23505", message: "duplicate key value violates unique constraint \"site_visibility_properties_host_key\"", details: "Key (site_host)=(example-a.co.kr)" } })).client);
-  for (const call of [() => store.listProperties(), () => store.insertProperty({}), () => store.replaceDailyRange(P, "all", "2026-12-01", "2026-12-20", [{}]), () => store.raiseDay(P, "final_through", "2026-12-20"), () => store.clearChecks(P), () => store.loadSiteRows([P]), () => store.deleteLogs(P, "2026-12-22", [{ ai: "chatgpt", question: "q" }])]) {
+  const refuse = () => ({ data: null, error: { code: "23505", message: "duplicate key value violates unique constraint \"site_visibility_properties_host_key\"", details: "Key (site_host)=(example-a.co.kr)" } });
+  const viaRpc = createSupabaseStore(fakeSupabase(refuse, refuse).client);
+  for (const call of [() => store.listProperties(), () => store.insertProperty({}), () => store.loadSiteRows([P]),
+    () => viaRpc.beginRun(P, 120), () => viaRpc.endRun(P, TOKEN), () => viaRpc.applyDaily(P, TOKEN, "sc-domain:example-a.co.kr", "all", "2026-12-01", "2026-12-20", []),
+    () => viaRpc.applyItems(P, TOKEN, null, {}, false), () => viaRpc.applyChecks(P, TOKEN, "example-a.co.kr", []), () => viaRpc.saveLogs(P, "2026-12-22", [], []),
+    () => viaRpc.saveQuestions(P, []), () => viaRpc.changeAddress(P, "example-a.co.kr", true)]) {
     await assert.rejects(call, (error) => {
       assert.ok(error instanceof StoreError);
       assert.equal(error.code, UNIQUE_VIOLATION);
@@ -202,7 +254,18 @@ test("메모리: 예시 자료를 곳별로 나눠 돌려주고, 돌려준 줄�
   assert.equal(await store.getProperty("없는 곳"), null);
 });
 
-test("메모리: DB 와 같은 규칙 — 겹치면 덮어쓰기, 유일 조건, 함께 지우기", async () => {
+// 표를 쥐고 일한 뒤 놓는 도우미(수집·점검이 하는 방식 그대로)
+async function held(store, id, work, nowMs = NOW) {
+  const token = await store.beginRun(id, 120, nowMs);
+  assert.equal(typeof token, "string");
+  try {
+    return await work(token);
+  } finally {
+    await store.endRun(id, token);
+  }
+}
+
+test("메모리: DB 와 같은 규칙 — 유일 조건, 함께 지우기, 작업·질문·기록", async () => {
   const store = createMemoryStore();
   const first = await store.insertProperty({ client_id: "c1", label: "", site_host: "example-a.co.kr" });
   assert.deepEqual([first.state, first.paused, first.is_public, first.final_through, first.ai_collected_at, typeof first.id], ["perm", false, false, null, null, "string"]);
@@ -215,45 +278,13 @@ test("메모리: DB 와 같은 규칙 — 겹치면 덮어쓰기, 유일 조건,
   assert.equal((await store.updateProperty(first.id, { paused: true })).paused, true);
   const P1 = first.id;
 
-  // 같은 날 두 번 넣어도 줄이 늘지 않는다. 다시 읽은 구간에서 이번 답에 없는 날의 옛 줄은 지워진다(구간 밖·다른 범위·다른 곳은 그대로).
-  const day = { property_id: P1, day: "2026-12-20", scope: "all", impressions: 10, clicks: 1, position: 8 };
-  const dailyOf = async (id = P1) => (await store.loadSiteRows([id]))[id].daily.map((row) => [row.day.slice(5), row.scope, row.impressions]).sort((a, b) => `${a[1]}${a[0]}`.localeCompare(`${b[1]}${b[0]}`));
-  assert.equal(await store.replaceDailyRange(P1, "all", "2026-12-14", "2026-12-20", [{ ...day, day: "2026-12-10" }, { ...day, day: "2026-12-14" }, { ...day, day: "2026-12-17" }, day]), 0);
-  await store.replaceDailyRange(P1, "ai", "2026-12-14", "2026-12-20", [{ ...day, day: "2026-12-17", scope: "ai", impressions: 2, clicks: 0, position: null }]);
-  await store.replaceDailyRange(own.id, "all", "2026-12-14", "2026-12-20", [{ ...day, property_id: own.id, day: "2026-12-17" }]);
-  assert.equal(await store.replaceDailyRange(P1, "all", "2026-12-14", "2026-12-20", [{ ...day, impressions: 12 }, { ...day, day: "2026-12-14" }]), 1, "12-17 한 줄이 지워진다");
-  assert.deepEqual(await dailyOf(), [["12-17", "ai", 2], ["12-10", "all", 10], ["12-14", "all", 10], ["12-20", "all", 12]]);
-  assert.deepEqual(await dailyOf(own.id), [["12-17", "all", 10]]);
-  assert.equal(await store.replaceDailyRange(P1, "all", "2026-12-15", "2026-12-20", []), 1, "답이 비면 그 구간의 옛 줄을 지운다");
-  assert.deepEqual(await dailyOf(), [["12-17", "ai", 2], ["12-10", "all", 10], ["12-14", "all", 10]]);
-
-  // 확정일은 뒤로 가지 않는다: 없거나 더 이른 날일 때만 올린다(늦게 끝난 옛 실행이 덮지 못한다)
-  assert.equal(await store.raiseDay(P1, "final_through", "2026-12-19"), true);
-  assert.equal(await store.raiseDay(P1, "final_through", "2026-12-20"), true);
-  assert.equal(await store.raiseDay(P1, "final_through", "2026-12-19"), false, "늦게 끝난 옛 실행");
-  assert.equal(await store.raiseDay(P1, "final_through", "2026-12-20"), false, "같은 날은 올린 것이 아니다");
-  assert.equal(await store.raiseDay(P1, "ai_final_through", "2026-12-18"), true);
-  assert.deepEqual([(await store.getProperty(P1)).final_through, (await store.getProperty(P1)).ai_final_through], ["2026-12-20", "2026-12-18"]);
-  assert.equal(await store.raiseDay("없는 곳", "final_through", "2026-12-20"), false);
-  for (const [column, value] of [["data_from", "2026-12-20"], ["final_through", "2026-12-20,id.neq.x"], ["final_through", null]]) {
-    await assert.rejects(() => store.raiseDay(P1, column, value), TypeError);
-  }
-
-  // 목록은 통째로 바뀐다(줄어들면 꼬리가 지워진다). 다른 종류는 그대로다.
-  const item = (name) => ({ name, impressions: 1, clicks: 0, position: 1, range_start: "2026-11-23", range_end: "2026-12-20" });
-  await store.replaceItems(P1, "query", [item("가"), item("나"), item("다")]);
-  await store.replaceItems(P1, "page", [item("/")]);
-  await store.replaceItems(P1, "query", [item("라")]);
-  assert.deepEqual((await store.loadSiteRows([P1]))[P1].items.map((row) => [row.kind, row.rank, row.name]), [["query", 1, "라"], ["page", 1, "/"]]);
-
   // 점검 결과를 다시 써도 제외 표시는 남는다
-  const check = { property_id: P1, item_key: "제목", status: "bad", code: "title_missing", where_label: "첫 화면", count: null, first_seen: "2026-12-11", last_seen: "2026-12-22" };
-  await store.upsertChecks([check]);
+  await held(store, P1, (token) => store.applyChecks(P1, token, "example-a.co.kr", [CHECK]));
   assert.equal(await store.setCheckExcluded(P1, "제목", { excluded: true, excluded_by: "owner", excluded_at: "2026-12-22T00:00:00.000Z" }), true);
   assert.equal(await store.setCheckExcluded(P1, "사이트맵", { excluded: true }), false);
-  await store.upsertChecks([{ ...check, status: "ok", code: "title_ok", last_seen: "2026-12-23" }]);
+  await held(store, P1, (token) => store.applyChecks(P1, token, "example-a.co.kr", [{ ...CHECK, status: "ok", code: "", last_seen: "2026-12-24" }]));
   const [saved] = (await store.loadSiteRows([P1]))[P1].checks;
-  assert.deepEqual([saved.status, saved.excluded, saved.excluded_by, saved.last_seen, saved.plan_date], ["ok", true, "owner", "2026-12-23", null]);
+  assert.deepEqual([saved.status, saved.excluded, saved.excluded_by, saved.last_seen, saved.plan_date], ["ok", true, "owner", "2026-12-24", null]);
 
   // 작업: 다른 홈페이지의 작업은 고치거나 지울 수 없다
   const work = await store.saveWork(P1, { work_date: "2026-12-23", title: "첫 작업", url: "", is_public: true, done: true, scheduled: null });
@@ -263,89 +294,235 @@ test("메모리: DB 와 같은 규칙 — 겹치면 덮어쓰기, 유일 조건,
   assert.equal(await store.deleteWork(own.id, work.id), false);
   assert.equal((await store.getWork(P1, work.id)).title, "고친 작업");
 
-  // 질문: 줄이면 남는 자리가 지워진다
+  // 질문: 통째로 바뀐다(자리 = 배열 순서). 6개·빈 글·81자는 DB 조건에 걸려 아무것도 바뀌지 않는다.
+  const questions = async (id = P1) => (await store.loadSiteRows([id]))[id].questions.map((row) => [row.position, row.question]);
   await store.saveQuestions(P1, ["가", "나", "다"]);
+  await store.saveQuestions(own.id, ["남의 질문"]);
   await store.saveQuestions(P1, ["나"]);
-  assert.deepEqual((await store.loadSiteRows([P1]))[P1].questions.map((row) => [row.position, row.question]), [[1, "나"]]);
+  assert.deepEqual([await questions(), await questions(own.id)], [[[1, "나"]], [[1, "남의 질문"]]]);
+  for (const broken of [["1", "2", "3", "4", "5", "6"], ["가", ""], ["가", "글".repeat(81)], ["가", 7]]) {
+    await assert.rejects(() => store.saveQuestions(P1, broken), StoreError);
+    assert.deepEqual(await questions(), [[1, "나"]]);
+  }
+  await store.saveQuestions(P1, []);
+  assert.deepEqual(await questions(), []);
+  await store.saveQuestions(P1, ["나"]);
 
-  // 기록: 같은 날·AI·질문은 덮어쓴다
-  const log = { property_id: P1, asked_on: "2026-12-22", ai: "chatgpt", question: "가", named: false, cited: false, cite_url: "" };
-  await store.upsertLogs([log, { ...log, ai: "gemini" }]);
-  await store.upsertLogs([{ ...log, named: true }]);
-  const logs = (await store.loadSiteRows([P1]))[P1].logs;
-  assert.deepEqual(logs.map((row) => [row.ai, row.named]), [["chatgpt", true], ["gemini", false]]);
-  assert.deepEqual((await store.deleteLogs(P1, "2026-12-22", [{ ai: "gemini", question: "가" }, { ai: "naver", question: "가" }])).map((row) => row.ai), ["gemini"]);
-  assert.equal(await store.deleteLog(own.id, logs[0].id), false);
-  assert.equal(await store.deleteLog(P1, logs[0].id), true);
-
-  // 주소가 바뀐 곳: 점검 결과와 받아 둔 목록만 지운다(그 홈페이지 것만)
-  await store.upsertChecks([{ ...check, property_id: own.id }]);
-  await store.replaceItems(own.id, "query", [item("남의 것")]);
-  await store.clearChecks(P1);
-  await store.clearItems(P1);
-  const cleared = (await store.loadSiteRows([P1, own.id]));
-  assert.deepEqual([cleared[P1].checks, cleared[P1].items, cleared[own.id].checks.length, cleared[own.id].items.length], [[], [], 1, 1]);
-  assert.deepEqual([cleared[P1].questions.length, cleared[P1].changes.length], [1, 1], "질문·작업은 남는다");
+  // 기록: 같은 날·AI·질문은 덮어쓴다. 저장과 지우기는 한 묶음이고 지운 줄을 돌려준다.
+  const logs = async () => (await store.loadSiteRows([P1]))[P1].logs.map((row) => [row.asked_on.slice(5), row.ai, row.question, row.named]).sort();
+  assert.deepEqual(await store.saveLogs(P1, "2026-12-22", [{ ...LOG, question: "가", named: false }, { ...LOG, ai: "gemini", question: "가", named: false }], []), []);
+  assert.deepEqual(await store.saveLogs(P1, "2026-12-22", [{ ai: "chatgpt", question: "가", named: true }], [{ ai: "gemini", question: "가" }, { ai: "naver", question: "가" }]), [{ ai: "gemini", question: "가" }]);
+  assert.deepEqual(await logs(), [["12-22", "chatgpt", "가", true]]);
+  const [stored] = (await store.loadSiteRows([P1]))[P1].logs;
+  assert.deepEqual([stored.cited, stored.cite_url, stored.method, typeof stored.id], [false, "", "manual", "string"], "빠진 칸은 DB 기본값과 같게");
+  // 다른 날·다른 곳의 같은 질문은 지워지지 않는다
+  await store.saveLogs(P1, "2026-12-15", [{ ...LOG, question: "가" }], []);
+  await store.saveLogs(own.id, "2026-12-22", [{ ...LOG, question: "가" }], []);
+  assert.deepEqual(await store.saveLogs(P1, "2026-12-22", [], [{ ai: "chatgpt", question: "가" }]), [{ ai: "chatgpt", question: "가" }]);
+  assert.deepEqual([await logs(), (await store.loadSiteRows([own.id]))[own.id].logs.length], [[["12-15", "chatgpt", "가", true]], 1]);
+  // 묶음: 줄 하나가 틀리면(모르는 AI·빈 질문·같은 줄 두 번) 던지고, 함께 보낸 저장·지우기 모두 일어나지 않는다
+  for (const broken of [[{ ...LOG, question: "나" }, { ...LOG, ai: "다른 AI", question: "나" }], [{ ...LOG, question: "나" }, { ...LOG, question: "" }], [{ ...LOG, question: "나" }, { ...LOG, question: "나" }]]) {
+    await assert.rejects(() => store.saveLogs(P1, "2026-12-15", broken, [{ ai: "chatgpt", question: "가" }]), StoreError);
+    assert.deepEqual(await logs(), [["12-15", "chatgpt", "가", true]]);
+  }
+  const [last] = (await store.loadSiteRows([P1]))[P1].logs;
+  assert.equal(await store.deleteLog(own.id, last.id), false);
+  assert.equal(await store.deleteLog(P1, last.id), true);
 
   // 홈페이지를 지우면 딸린 줄도 모두 사라진다
   await store.deleteProperty(P1);
   assert.equal(await store.getProperty(P1), null);
   assert.deepEqual((await store.loadSiteRows([P1]))[P1], { daily: [], items: [], checks: [], changes: [], questions: [], logs: [] });
   assert.equal((await store.listProperties()).length, 2);
+  assert.equal(await store.beginRun(P1, 120, NOW), null, "없는 곳의 표는 쥘 수 없다");
 });
 
-test("Supabase: 날짜 구간 바꿔 끼우기는 저장 → 저장된 날 읽기 → 답에 없는 날 삭제 순서다", async () => {
-  const row = (day) => ({ property_id: P, day, scope: "all", impressions: 1, clicks: 0, position: 3, fetched_at: "2026-12-23T00:00:00.000Z" });
-  const stored = (days) => fakeSupabase((call) => ({ data: call.steps.some(([method]) => method === "range") ? days.map((day) => ({ day })) : null, error: null }));
-  const fake = stored(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-18"]);
-  const rows = [row("2026-12-14"), row("2026-12-18")];
-  assert.equal(await createSupabaseStore(fake.client).replaceDailyRange(P, "all", "2026-12-14", "2026-12-20", rows), 2);
-  assert.deepEqual(shape(fake.calls), [
-    ["site_visibility_daily", "upsert | [object Object],[object Object] | [object Object]"],
-    ["site_visibility_daily", "select | day", `eq | property_id | ${P}`, "eq | scope | all", "gte | day | 2026-12-14", "lte | day | 2026-12-20", "order | day", "range | 0 | 999"],
-    ["site_visibility_daily", "delete", `eq | property_id | ${P}`, "eq | scope | all", "in | day | 2026-12-15,2026-12-16"],
-  ]);
-  assert.deepEqual([fake.calls[0].steps[0][1], fake.calls[0].steps[0][2]], [rows, { onConflict: "property_id,day,scope" }]);
-  assert.deepEqual(fake.calls[2].steps.at(-1)[2], ["2026-12-15", "2026-12-16"]);
-  // 답과 저장된 날이 같으면 지우지 않는다. 답이 비면 저장 없이 그 구간의 옛 줄을 지운다.
-  const same = stored(["2026-12-14", "2026-12-18"]);
-  assert.equal(await createSupabaseStore(same.client).replaceDailyRange(P, "all", "2026-12-14", "2026-12-20", rows), 0);
-  assert.deepEqual(same.calls.map((call) => call.steps[0][0]), ["upsert", "select"]);
-  const empty = stored(["2026-12-15"]);
-  assert.equal(await createSupabaseStore(empty.client).replaceDailyRange(P, "ai", "2026-12-14", "2026-12-20", []), 1);
-  assert.deepEqual(empty.calls.map((call) => call.steps[0][0]), ["select", "delete"]);
-  // 많이 지울 때는 100일씩 나눈다
-  const many = Array.from({ length: 230 }, (_, index) => new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10));
-  const big = stored(many);
-  assert.equal(await createSupabaseStore(big.client).replaceDailyRange(P, "all", "2026-01-01", "2026-12-20", []), 230);
-  assert.deepEqual(big.calls.filter((call) => call.steps[0][0] === "delete").map((call) => call.steps.at(-1)[2].length), [100, 100, 30]);
-  // 삭제가 실패하면 던진다(수집이 실패로 끝나고 확정일을 올리지 않는다)
-  const broken = fakeSupabase((call) => (call.steps[0][0] === "delete" ? { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } }
-    : { data: call.steps.some(([method]) => method === "range") ? [{ day: "2026-12-15" }] : null, error: null }));
-  await assert.rejects(() => createSupabaseStore(broken.client).replaceDailyRange(P, "all", "2026-12-14", "2026-12-20", rows), (error) => error instanceof StoreError && error.code === "57014");
+const seedOne = (overrides = {}) => ({ properties: [{ id: P, client_id: null, label: "우리 홈페이지", site_host: "example-a.co.kr", google_site: "sc-domain:example-a.co.kr", google_kind: "domain",
+  state: "ok", paused: false, data_from: null, final_through: null, ai_final_through: null, ai_seen: false, ai_collected_at: null, items_at: null, checked_at: null, check_tried_at: null,
+  created_at: "2026-12-01T00:00:00.000Z", ...overrides }] });
+const SITE = "sc-domain:example-a.co.kr";
+const day = (date, impressions = 10) => ({ day: date, impressions, clicks: 1, position: 8 });
+
+test("메모리: 작업 표 — 쥔 동안 다른 실행은 못 쥐고, 놓거나 만료되면 가져가며, 표를 잃은 실행의 저장은 아무것도 바꾸지 않는다", async () => {
+  const store = createMemoryStore(seedOne());
+  const snapshot = async () => JSON.stringify([await store.getProperty(P), (await store.loadSiteRows([P]))[P]]);
+  const first = await store.beginRun(P, 120, NOW);
+  assert.match(first, /^[0-9a-f-]{36}$/u);
+  // 쥐고 있는 동안: 만료 시각(120초 뒤)까지는 못 쥔다. 그 순간을 지나야 가져간다.
+  for (const later of [0, 1, 119_999, 120_000]) assert.equal(await store.beginRun(P, 120, NOW + later), null, `${later}ms 뒤`);
+  // 남의 표 번호로는 놓지도 저장하지도 못한다
+  assert.equal(await store.endRun(P, "00000000-0000-4000-8000-000000000000"), false);
+  assert.equal(await store.applyDaily(P, "00000000-0000-4000-8000-000000000000", SITE, "all", "2026-12-14", "2026-12-20", [day("2026-12-20")]), false);
+  for (const token of [null, undefined, ""]) assert.equal(await store.applyDaily(P, token, SITE, "all", "2026-12-14", "2026-12-20", [day("2026-12-20")]), false);
+  // 내 표로는 저장한다. 놓으면 바로 다시 쥘 수 있다.
+  assert.equal(await store.applyDaily(P, first, SITE, "all", "2026-12-14", "2026-12-20", [day("2026-12-20")]), true);
+  assert.equal(await store.endRun(P, first), true);
+  assert.equal(await store.endRun(P, first), false, "이미 놓은 표");
+  const second = await store.beginRun(P, 120, NOW);
+  assert.notEqual(second, first);
+  // 놓은 표 번호로는 저장하지 못한다
+  const before = await snapshot();
+  assert.equal(await store.applyDaily(P, first, SITE, "all", "2026-12-14", "2026-12-21", [day("2026-12-21")]), false);
+  assert.equal(await snapshot(), before);
+
+  // 만료: 놓지 않고 죽은 실행의 표는 시간이 지나면 다른 실행이 가져간다. 옛 실행이 뒤늦게 저장하려 해도 전부 거절된다.
+  const taker = await store.beginRun(P, 120, NOW + 120_001);
+  assert.equal(typeof taker, "string");
+  for (const refused of [
+    () => store.applyDaily(P, second, SITE, "all", "2026-12-14", "2026-12-22", [day("2026-12-22", 99)]),
+    () => store.applyDaily(P, second, SITE, "ai", "2026-12-14", "2026-12-20", [day("2026-12-20", 99)]),
+    async () => store.applyItems(P, second, (await store.getProperty(P)).google_site, { query: [ITEM] }, true),
+    () => store.applyChecks(P, second, "example-a.co.kr", [CHECK]),
+  ]) assert.equal(await refused(), false);
+  assert.equal(await snapshot(), before, "줄·확정일·받은 시각·점검한 시각 모두 그대로");
+  assert.equal(await store.endRun(P, second), false, "옛 실행이 놓으려 해도 새 실행의 표는 그대로");
+  assert.equal(await store.beginRun(P, 120, NOW + 120_002), null);
+  assert.equal(await store.applyChecks(P, taker, "example-a.co.kr", [CHECK]), true);
+  // 쥐는 시간은 DB 와 같게 10~600초로 맞춘다
+  await store.endRun(P, taker);
+  await store.beginRun(P, 1, NOW);
+  assert.deepEqual([await store.beginRun(P, 1, NOW + 10_000), typeof await store.beginRun(P, 5000, NOW + 10_001)], [null, "string"]);
+  assert.deepEqual([await store.beginRun(P, 1, NOW + 10_001 + 600_000), typeof await store.beginRun(P, 1, NOW + 10_001 + 600_001)], [null, "string"]);
+  // 홈페이지마다 표가 따로다
+  const two = createMemoryStore({ properties: [seedOne().properties[0], { ...seedOne().properties[0], id: "00000001-0000-4000-8000-000000000002", site_host: "example-b.co.kr" }] });
+  assert.deepEqual([typeof await two.beginRun(P, 120, NOW), typeof await two.beginRun("00000001-0000-4000-8000-000000000002", 120, NOW)], ["string", "string"]);
 });
 
-test("Supabase: 확정일은 값이 없거나 더 이른 날일 때만 올리고, 주소가 바뀐 곳의 점검 결과·목록을 지운다", async () => {
-  const fake = fakeSupabase((call) => ({ data: call.steps.some(([method]) => method === "update") ? [{ id: P }] : null, error: null }));
-  const store = createSupabaseStore(fake.client);
-  assert.equal(await store.raiseDay(P, "final_through", "2026-12-20"), true);
-  assert.equal(await store.raiseDay(P, "ai_final_through", "2026-12-19"), true);
-  await store.clearChecks(P);
-  await store.clearItems(P);
-  assert.deepEqual(shape(fake.calls), [
-    ["site_visibility_properties", "update | [object Object]", `eq | id | ${P}`, "or | final_through.is.null,final_through.lt.2026-12-20", "select | id"],
-    ["site_visibility_properties", "update | [object Object]", `eq | id | ${P}`, "or | ai_final_through.is.null,ai_final_through.lt.2026-12-19", "select | id"],
-    ["site_visibility_checks", "delete", `eq | property_id | ${P}`],
-    ["site_visibility_items", "delete", `eq | property_id | ${P}`],
-  ]);
-  assert.deepEqual([fake.calls[0].steps[0][1], fake.calls[1].steps[0][1]], [{ final_through: "2026-12-20" }, { ai_final_through: "2026-12-19" }]);
-  // 조건에 걸려 한 줄도 바뀌지 않으면(이미 같거나 더 뒤) false
-  const late = createSupabaseStore(fakeSupabase(() => ({ data: [], error: null })).client);
-  assert.equal(await late.raiseDay(P, "final_through", "2026-12-19"), false);
-  // 조건 글에 끼워 넣는 값이라 칸 이름과 날짜 모양을 먼저 본다(DB 를 부르지 않는다)
-  const idle = fakeSupabase();
-  for (const [column, value] of [["state", "2026-12-20"], ["final_through", "2026-12-20,id.not.is.null"], ["final_through", 20261220], ["final_through", ""]]) {
-    await assert.rejects(() => createSupabaseStore(idle.client).raiseDay(P, column, value), TypeError);
-  }
-  assert.equal(idle.calls.length, 0);
+test("메모리: 날짜 숫자 묶음 저장 — 구간 바꿔 끼우기, 확정일은 큰 쪽·자료 첫 날은 이른 쪽, AI 는 전체 확정일을 넘지 않고, 틀린 줄이 있으면 전부 그대로다", async () => {
+  const other = "00000001-0000-4000-8000-000000000002";
+  const store = createMemoryStore({ properties: [seedOne().properties[0], { ...seedOne().properties[0], id: other, site_host: "example-b.co.kr", google_site: "sc-domain:example-b.co.kr" }] });
+  const dailyOf = async (id = P) => (await store.loadSiteRows([id]))[id].daily.map((row) => [row.day.slice(5), row.scope, row.impressions]).sort((a, b) => `${a[1]}${a[0]}`.localeCompare(`${b[1]}${b[0]}`));
+  const marks = async () => { const row = await store.getProperty(P); return [row.final_through, row.data_from, row.ai_final_through, row.ai_seen, row.ai_collected_at]; };
+  const at = new Date(NOW).toISOString();
+
+  await held(store, P, async (token) => {
+    // 구간 밖의 줄(12-10)은 넣지 않는다. 확정일 = 구간 끝, 자료 첫 날 = 넣은 줄의 첫날.
+    assert.equal(await store.applyDaily(P, token, SITE, "all", "2026-12-14", "2026-12-19", [day("2026-12-10"), day("2026-12-14"), day("2026-12-17")]), true);
+    assert.deepEqual([await dailyOf(), await marks()], [[["12-14", "all", 10], ["12-17", "all", 10]], ["2026-12-19", "2026-12-14", null, false, null]]);
+    // AI: 전체 확정일(12-19)을 넘겨 적지 않는다. 줄이 있으면 '본 적 있음', 받은 시각을 적는다.
+    assert.equal(await store.applyDaily(P, token, SITE, "ai", "2026-12-14", "2026-12-21", [{ day: "2026-12-17", impressions: 2, clicks: 0, position: null }]), true);
+    assert.deepEqual(await marks(), ["2026-12-19", "2026-12-14", "2026-12-19", true, at]);
+  });
+  await held(store, other, (token) => store.applyDaily(other, token, "sc-domain:example-b.co.kr", "all", "2026-12-14", "2026-12-20", [day("2026-12-17")]));
+
+  await held(store, P, async (token) => {
+    // 다시 읽은 구간에서 이번 답에 없는 날(12-17)의 옛 줄은 사라진다. 구간 밖·다른 범위·다른 곳은 그대로. 같은 날은 덮어써 줄이 늘지 않는다.
+    assert.equal(await store.applyDaily(P, token, SITE, "all", "2026-12-15", "2026-12-20", [day("2026-12-20", 12)]), true);
+    assert.deepEqual(await dailyOf(), [["12-17", "ai", 2], ["12-14", "all", 10], ["12-20", "all", 12]]);
+    assert.deepEqual(await dailyOf(other), [["12-17", "all", 10]]);
+    assert.deepEqual((await marks()).slice(0, 2), ["2026-12-20", "2026-12-14"]);
+    // 확정일은 뒤로 가지 않는다(늦게 끝난 옛 실행의 답). 자료 첫 날은 더 이른 줄이 들어오면 당겨진다.
+    assert.equal(await store.applyDaily(P, token, SITE, "all", "2026-12-08", "2026-12-18", [day("2026-12-09"), day("2026-12-14", 11)]), true);
+    assert.deepEqual([(await marks()).slice(0, 2), await dailyOf()], [["2026-12-20", "2026-12-09"], [["12-17", "ai", 2], ["12-09", "all", 10], ["12-14", "all", 11], ["12-20", "all", 12]]]);
+    // AI 도 뒤로 가지 않는다. 답이 비어도 '본 적 있음'은 그대로다.
+    assert.equal(await store.applyDaily(P, token, SITE, "ai", "2026-12-10", "2026-12-15", []), true);
+    assert.deepEqual([(await marks()).slice(2, 4), await dailyOf()], [["2026-12-19", true], [["12-17", "ai", 2], ["12-09", "all", 10], ["12-14", "all", 11], ["12-20", "all", 12]]]);
+    assert.equal(await store.applyDaily(P, token, SITE, "ai", "2026-12-16", "2026-12-20", []), true);
+    assert.deepEqual([(await marks()).slice(2, 4), (await dailyOf()).length], [["2026-12-20", true], 3], "구간의 옛 AI 줄(12-17)은 사라진다");
+
+    // 묶음: 줄 하나라도 틀리면 던지고 줄·확정일·자료 첫 날이 전부 그대로다
+    const before = JSON.stringify([await dailyOf(), await marks()]);
+    for (const broken of [
+      [day("2026-12-01"), { day: "2026-12-02", impressions: -1, clicks: 0, position: 3 }],
+      [day("2026-12-01"), { day: "12월 2일", impressions: 1, clicks: 0, position: 3 }],
+      [day("2026-12-01"), { day: "2026-12-02", impressions: 1.5, clicks: 0, position: 3 }],
+      [day("2026-12-01"), day("2026-12-01")],
+      [day("2026-12-01"), null],
+    ]) {
+      await assert.rejects(() => store.applyDaily(P, token, SITE, "all", "2026-12-01", "2026-12-25", broken), StoreError);
+      assert.equal(JSON.stringify([await dailyOf(), await marks()]), before);
+    }
+    // 범위·구간이 틀린 호출도 던진다(부르는 쪽 실수)
+    for (const [scope, from, to] of [["web", "2026-12-01", "2026-12-02"], ["all", "2026-12-03", "2026-12-02"], ["all", null, "2026-12-02"], ["ai", "2026-12-01", "12-02"]]) {
+      await assert.rejects(() => store.applyDaily(P, token, SITE, scope, from, to, []), StoreError);
+    }
+    // 연결한 구글 속성이 바뀌었으면(도는 사이 다른 속성으로 연결) 아무것도 바꾸지 않고 false
+    await store.updateProperty(P, { google_site: "https://example-a.co.kr/" });
+    assert.equal(await store.applyDaily(P, token, SITE, "all", "2026-12-01", "2026-12-25", [day("2026-12-25")]), false);
+    assert.equal(JSON.stringify([await dailyOf(), await marks()]), before);
+    assert.equal(await store.applyDaily(P, token, "https://example-a.co.kr/", "all", "2026-12-21", "2026-12-21", [day("2026-12-21")]), true);
+  });
+  // 저장하는 칸은 DB 가 돌려주는 칸과 같다
+  assert.deepEqual(Object.keys((await store.loadSiteRows([P]))[P].daily[0]).sort(), ["clicks", "day", "impressions", "position", "property_id", "scope"]);
+});
+
+test("메모리: 목록·점검 묶음 저장 — 보낸 종류만 통째로, 받은 시각은 done 일 때만, '확인 못 함'은 '고칠 것'을 덮지 않고, 주소가 바뀌면 거절", async () => {
+  const store = createMemoryStore(seedOne());
+  const order = ["query", "page", "ai_page"];
+  const items = async () => (await store.loadSiteRows([P]))[P].items.map((row) => [row.kind, row.rank, row.name]).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]) || a[1] - b[1]);
+  const item = (name) => ({ ...ITEM, name });
+  const at = new Date(NOW + 5000).toISOString();
+  await held(store, P, async (token) => {
+    assert.equal(await store.applyItems(P, token, (await store.getProperty(P)).google_site, { query: [item("가"), item("나"), item("다")], page: [item("/")], ai_page: [item("/ai")] }, false), true);
+    assert.equal((await store.getProperty(P)).items_at, null, "done 이 아니면 받은 시각을 올리지 않는다");
+    // 보낸 종류(query)만 통째로 바뀐다. 줄어들면 꼬리가 남지 않는다. 안 보낸 종류는 그대로.
+    assert.equal(await store.applyItems(P, token, (await store.getProperty(P)).google_site, { query: [item("라")] }, true), true);
+    assert.deepEqual([await items(), (await store.getProperty(P)).items_at], [[["query", 1, "라"], ["page", 1, "/"], ["ai_page", 1, "/ai"]], at]);
+    assert.equal(await store.applyItems(P, token, (await store.getProperty(P)).google_site, { ai_page: [] }, false), true);
+    assert.deepEqual(await items(), [["query", 1, "라"], ["page", 1, "/"]]);
+    // 묶음: 한 종류라도 틀리면 다른 종류도 바뀌지 않는다
+    for (const broken of [{ query: [item("마")], page: [{ ...item("/x"), impressions: -1 }] }, { query: [item("마")], other: [] }, { query: [item("마"), { ...item(""), name: "" }] }, { query: Array.from({ length: 201 }, (_, index) => item(`이름 ${index}`)) }]) {
+      await assert.rejects(async () => store.applyItems(P, token, (await store.getProperty(P)).google_site, broken, true), StoreError);
+      assert.deepEqual(await items(), [["query", 1, "라"], ["page", 1, "/"]]);
+    }
+  }, NOW + 5000);
+
+  const checks = async () => (await store.loadSiteRows([P]))[P].checks.map((row) => [row.item_key, row.status, row.code, row.first_seen, row.last_seen]);
+  const check = (key, status, over = {}) => ({ item_key: key, status, code: status === "ok" ? "" : `${status}_code`, where_label: "", count: null, first_seen: "2026-12-23", last_seen: "2026-12-23", ...over });
+  await held(store, P, async (token) => {
+    assert.equal(await store.applyChecks(P, token, "example-a.co.kr", [check("제목", "bad", { first_seen: "2026-12-11" }), check("사이트맵", "ok"), check("접속", "unknown")]), true);
+    assert.equal((await store.getProperty(P)).checked_at, new Date(NOW + 9000).toISOString());
+    // '확인 못 함'은 저장된 '고칠 것'을 덮지 않는다(그 줄은 한 칸도 바뀌지 않는다). 다른 줄은 평소대로 바뀐다.
+    assert.equal(await store.applyChecks(P, token, "example-a.co.kr", [check("제목", "unknown", { last_seen: "2026-12-24" }), check("사이트맵", "unknown", { last_seen: "2026-12-24" }), check("접속", "bad", { last_seen: "2026-12-24" })]), true);
+    assert.deepEqual(await checks(), [["제목", "bad", "bad_code", "2026-12-11", "2026-12-23"], ["사이트맵", "unknown", "unknown_code", "2026-12-23", "2026-12-24"], ["접속", "bad", "bad_code", "2026-12-23", "2026-12-24"]]);
+    // 정상은 '고칠 것'을 덮는다(고쳐졌다)
+    assert.equal(await store.applyChecks(P, token, "example-a.co.kr", [check("제목", "ok", { last_seen: "2026-12-25" })]), true);
+    assert.deepEqual((await checks())[0], ["제목", "ok", "", "2026-12-23", "2026-12-25"]);
+    // 묶음: 줄 하나가 틀리면 다른 줄도 점검한 시각도 그대로
+    const before = JSON.stringify([await checks(), (await store.getProperty(P)).checked_at]);
+    for (const broken of [[check("제목", "bad"), check("접속", "좋음")], [check("제목", "bad"), check("접속", "ok", { first_seen: "어제" })], [check("제목", "bad"), check("제목", "ok")], [check("제목", "bad"), check("접속", "bad", { where_label: "글".repeat(121) })]]) {
+      await assert.rejects(() => store.applyChecks(P, token, "example-a.co.kr", broken), StoreError);
+      assert.equal(JSON.stringify([await checks(), (await store.getProperty(P)).checked_at]), before);
+    }
+    // 점검하는 사이 주소가 바뀌었으면(옛 주소를 본 결과다) 아무것도 바꾸지 않고 false
+    assert.equal(await store.applyChecks(P, token, "www.example-a.co.kr", [check("제목", "bad")]), false);
+    assert.equal(JSON.stringify([await checks(), (await store.getProperty(P)).checked_at]), before);
+  }, NOW + 9000);
+});
+
+test("메모리: 주소 바꾸기 묶음 — clear 면 점검 결과·목록·시각을 함께 비우고, 돌던 실행의 표를 무효로 하며, 실패하면 전부 그대로다", async () => {
+  const other = "00000001-0000-4000-8000-000000000002";
+  const store = createMemoryStore({ properties: [seedOne({ google_site: null, state: "perm", check_tried_at: "2026-12-23T06:20:00+09:00" }).properties[0], { ...seedOne().properties[0], id: other, site_host: "example-b.co.kr" }] });
+  const fill = async (id, host) => held(store, id, async (token) => {
+    await store.applyChecks(id, token, host, [CHECK]);
+    await store.applyItems(id, token, (await store.getProperty(id)).google_site, { query: [ITEM] }, true);
+  });
+  await fill(P, "example-a.co.kr");
+  await fill(other, "example-b.co.kr");
+  await store.saveQuestions(P, ["질문"]);
+  await store.saveLogs(P, "2026-12-22", [LOG], []);
+  await store.saveWork(P, { work_date: "2026-12-23", title: "작업", url: "", is_public: true, done: true, scheduled: null });
+  const counts = async (id = P) => Object.fromEntries(Object.entries((await store.loadSiteRows([id]))[id]).map(([name, rows]) => [name, rows.length]));
+  const marks = async () => { const row = await store.getProperty(P); return [row.site_host, Boolean(row.checked_at), Boolean(row.check_tried_at), Boolean(row.items_at)]; };
+  const full = { daily: 0, items: 1, checks: 1, changes: 1, questions: 1, logs: 1 };
+
+  // clear 가 아니면(www 만 붙임) 주소만 바뀐다
+  assert.equal(await store.changeAddress(P, "www.example-a.co.kr", false), true);
+  assert.deepEqual([await marks(), await counts()], [["www.example-a.co.kr", true, true, true], full]);
+  // 실패: 같은 주소가 이미 있으면 23505, 주소 모양이 DB 조건에 안 맞으면 던진다 — 점검 결과·목록·시각 모두 그대로
+  await assert.rejects(() => store.changeAddress(P, "example-b.co.kr", true), (error) => error instanceof StoreError && error.code === UNIQUE_VIOLATION);
+  for (const host of ["Example-New.co.kr", "a.b", "", null]) await assert.rejects(() => store.changeAddress(P, host, true), StoreError);
+  assert.deepEqual([await marks(), await counts()], [["www.example-a.co.kr", true, true, true], full]);
+  assert.equal(await store.changeAddress("없는 곳", "example-new.co.kr", true), false);
+
+  // 돌고 있던 점검: 주소가 바뀌는 순간 표가 무효가 돼 저장이 거절된다(주소를 원래대로 되돌려도)
+  const running = await store.beginRun(P, 120, NOW);
+  assert.equal(await store.changeAddress(P, "example-new.co.kr", true), true);
+  assert.deepEqual([await marks(), await counts(), await counts(other)], [["example-new.co.kr", false, false, false], { ...full, items: 0, checks: 0 }, { ...full, changes: 0, questions: 0, logs: 0 }]);
+  assert.equal(await store.applyChecks(P, running, "example-new.co.kr", [CHECK]), false);
+  assert.equal(await store.changeAddress(P, "www.example-a.co.kr", false), true);
+  assert.equal(await store.applyChecks(P, running, "www.example-a.co.kr", [CHECK]), false);
+  assert.equal((await counts()).checks, 0);
+  // 표가 풀렸으니 새 점검은 바로 돌 수 있다
+  assert.equal(typeof await store.beginRun(P, 120, NOW), "string");
 });

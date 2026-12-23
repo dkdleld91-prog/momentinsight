@@ -34,6 +34,7 @@ const TEXT = Object.freeze({
   duplicate: "이미 등록된 홈페이지입니다.",
   paused: "수집을 멈춘 홈페이지입니다.",
   stage: "2단계에서 엽니다.",
+  busy: "지금 수집·점검 중입니다. 잠시 뒤 다시 눌러 주세요.",
   setup: "DB 표를 만들기 전입니다.",
 });
 
@@ -366,16 +367,19 @@ async function connect(env, property, adopt) {
   // (옛 속성의 확정일이 남아 있으면 새 속성을 최근 7일만 읽게 된다.)
   const switched = Boolean(property.google_site) && found.entry.site !== property.google_site;
   // 목록에서 찾았다고 오류 표시(error_code·error_since)를 미리 지우지 않는다. 실제 수집이 성공했을 때 수집이 지운다.
+  // 상태도 같다: '오류'였던 곳은 수집이 성공해야 '정상'이 된다. '권한 필요'였던 곳은 권한을 확인했으니 '정상'으로 바꾼다.
   const connected = await env.store.updateProperty(property.id, {
     ...tried,
     ...(found.result === "mismatch" ? { site_host: found.entry.host } : {}),
     google_site: found.entry.site,
     google_kind: found.entry.kind,
-    state: "ok",
+    state: property.state === "error" ? "error" : "ok",
     ...(switched ? { final_through: null, ai_final_through: null, collected_at: null, ai_collected_at: null, items_at: null } : {}),
   });
   if (!connected) throw new Reject(404, TEXT.missing); // 확인하는 사이 지워졌다
   const collected = await collectProperty({ store: env.store, searchConsole, property: connected, todayKst: env.todayKst, nowMs: env.nowMs });
+  // 정기 실행이나 다른 창이 이 홈페이지를 수집·점검하는 중이다. 연결은 저장됐고, 숫자는 그 실행이 끝난 뒤 다시 누르면 받는다.
+  if (collected.code === "busy") throw new Reject(409, TEXT.busy);
   if (collected.code === "google_permission_denied") return { result: "perm", message: "아직 구글 권한이 없습니다" };
   if (!collected.ok) return { result: "ok", message: "연결했습니다. 첫 수집은 하지 못했습니다." };
   return { result: "ok", message: collected.noFinal ? "연결했습니다. 구글에 확정된 숫자가 아직 없습니다." : "연결했습니다." };
@@ -392,6 +396,7 @@ async function recollect(env, property) {
   if (!property.google_site) throw new Reject(409, "먼저 구글 연결을 확인해 주세요.");
   if (justTried(property.collect_tried_at, env.nowMs)) throw new Reject(409, "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.");
   const collected = await collectProperty({ store: env.store, searchConsole: await env.searchConsole(), property, todayKst: env.todayKst, nowMs: env.nowMs });
+  if (collected.code === "busy") throw new Reject(409, TEXT.busy);
   const site = await siteOf(env, property.id);
   if (!collected.ok) {
     const last = site.cur.filter((row) => !row.miss && !row.pre).at(-1)?.d;
@@ -410,6 +415,7 @@ async function recheck(env, property) {
   const done = checkHomepage
     ? await runHomepageCheck({ store: env.store, checkHomepage, property, todayKst: env.todayKst, nowMs: env.nowMs, options: { budgetMs: RECHECK_BUDGET_MS } })
     : { ok: false };
+  if (done.code === "busy") throw new Reject(409, TEXT.busy);
   // 점검하지 못한 것은 예상되는 실패다(5xx 가 아니다). 지난 점검 결과는 그대로다.
   if (!done.ok) return { ok: false, message: "점검하지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
   const message = done.first ? "점검했습니다." : done.changed ? `다시 점검했습니다. 달라진 항목 ${done.changed}개.` : "다시 점검했습니다. 달라진 항목이 없습니다.";
@@ -491,7 +497,7 @@ async function saveLogs(env, property, body) {
     const cited = entry.cite === undefined || entry.cite === null ? false : flag(entry.cite);
     const citeUrl = cited ? line(entry.url ?? "") : "";
     if (named === null || cited === null || citeUrl === null || citeUrl.length > LIMITS.address) throw new Reject(400, TEXT.request);
-    rows.set(`${ai}\n${question}`, { property_id: property.id, asked_on: body.date, ai, question, named, cited, cite_url: citeUrl, method: "manual" });
+    rows.set(`${ai}\n${question}`, { ai, question, named, cited, cite_url: citeUrl, method: "manual" });
   }
   const pairs = new Map();
   for (const item of removed) {
@@ -499,9 +505,8 @@ async function saveLogs(env, property, body) {
     if (!rows.has(`${pair.ai}\n${pair.question}`)) pairs.set(`${pair.ai}\n${pair.question}`, pair);
   }
   if (!rows.size && !pairs.size) throw new Reject(400, "물어본 질문을 골라 주세요");
-  // 새 기록을 먼저 저장하고 지우기는 나중에 한다. 어느 쪽이든 실패하면 오류로 답한다 — 다시 누르면 같은 결과가 된다(잃는 기록이 없다).
-  await env.store.upsertLogs([...rows.values()]);
-  const gone = pairs.size ? await env.store.deleteLogs(property.id, body.date, [...pairs.values()]) : [];
+  // 저장과 지우기를 한 묶음으로 한다: 실패하면 둘 다 일어나지 않고 오류로 답한다(반쯤 저장된 날이 남지 않는다).
+  const gone = await env.store.saveLogs(property.id, body.date, [...rows.values()], [...pairs.values()]);
   const day = `${body.date.slice(5, 7)}.${body.date.slice(8)}`;
   const tally = (list) => Object.keys(AI_LABELS)
     .map((code) => [AI_LABELS[code], list.filter((row) => row.ai === code).length])
@@ -543,16 +548,12 @@ async function act(env, body) {
       if (checked.site !== property.site_host) {
         // 호스트가 실제로 바뀌면(www 만 다른 것은 같은 홈페이지다) 옛 주소의 점검 결과와 받아 둔 목록을 지운다 —
         // 옛 주소의 판정이 새 주소에 남지 않게. 작업 기록·AI 기록·질문은 광고주의 것이라 남긴다.
-        // 순서: 점검·목록 시각을 비움 → 지움 → 주소를 바꿈. 중간에 실패해도 '옛 판정이 새 주소에 붙은' 상태는 생기지 않고,
-        // 남는 것은 '옛 주소 · 아직 점검 안 함'이다(다음 점검이 다시 채운다).
+        // 주소 바꾸기·지우기·점검 시각 비우기를 한 묶음으로 한다(실패하면 주소도 판정도 그대로다).
+        // 돌고 있던 점검의 작업 표도 함께 무효가 돼, 옛 주소를 본 결과가 새 주소에 저장되지 않는다.
         const moved = siteDomain(checked.site) !== siteDomain(property.site_host);
-        if (moved) {
-          await env.store.updateProperty(property.id, { checked_at: null, check_tried_at: null, items_at: null });
-          await env.store.clearChecks(property.id);
-          await env.store.clearItems(property.id);
-        }
+        if (!(await env.store.changeAddress(property.id, checked.site, moved))) throw new Reject(404, TEXT.missing);
         // 주소가 바뀌면 연결 확인을 처음부터 다시 한다.
-        await env.store.updateProperty(property.id, { site_host: checked.site, connect_tried: false });
+        await env.store.updateProperty(property.id, { connect_tried: false });
       }
       return withSite({ message: "주소를 고쳤습니다." });
     }

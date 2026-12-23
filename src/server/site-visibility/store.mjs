@@ -1,6 +1,9 @@
 // '검색·AI 노출' 표 7개를 읽고 쓰는 얇은 층. 무엇을 언제 쓰는지(규칙)는 collect.mjs 와 핸들러에 있다.
 // createSupabaseStore(운영)와 createMemoryStore(시험·화면 시험대)가 같은 함수 집합을 가진다.
 // 실패는 던진다. DB 가 준 글은 응답에 싣지 않고, 부르는 쪽이 고정 문구로 바꾼다.
+//
+// 여러 표를 함께 바꾸는 저장은 DB 함수 하나로 한다(한 호출 = 한 묶음, 중간에 끊기면 전부 취소).
+// 수집·점검 저장(apply*)은 그 홈페이지의 작업 표를 쥔 실행(beginRun 이 준 표 번호)만 할 수 있다.
 import { randomUUID } from "node:crypto";
 
 export const TABLES = Object.freeze({
@@ -14,18 +17,24 @@ export const TABLES = Object.freeze({
   clients: "clients",
 });
 
-export const CONFLICT = Object.freeze({
-  daily: "property_id,day,scope",
-  items: "property_id,kind,rank",
-  checks: "property_id,item_key",
-  logs: "property_id,asked_on,ai,question",
-  questions: "property_id,position",
+// DB 함수(마이그레이션 8번). 인자 이름은 SQL 과 글자까지 같아야 한다.
+export const RPC = Object.freeze({
+  begin: "site_visibility_begin",
+  end: "site_visibility_end",
+  applyDaily: "site_visibility_apply_daily",
+  applyItems: "site_visibility_apply_items",
+  applyChecks: "site_visibility_apply_checks",
+  saveLogs: "site_visibility_save_logs",
+  replaceQuestions: "site_visibility_replace_questions",
+  changeAddress: "site_visibility_change_address",
 });
 
 const DAILY_COLUMNS = "property_id, day, scope, impressions, clicks, position";
 const ITEM_COLUMNS = "property_id, kind, rank, name, impressions, clicks, position";
 const PAGE_SIZE = 1000; // Supabase 가 한 번에 돌려주는 줄 수의 기본 상한. 넘는 표는 나눠 읽는다.
 export const UNIQUE_VIOLATION = "23505";
+const CHECK_VIOLATION = "23514";
+const BAD_ARGUMENT = "22023";
 
 export class StoreError extends Error {
   constructor(code = "") {
@@ -40,20 +49,16 @@ export class StoreError extends Error {
 const SETUP_MISSING_CODES = new Set(["42P01", "PGRST205"]);
 export const isSetupMissing = (error) => error instanceof StoreError && SETUP_MISSING_CODES.has(error.code);
 
-const DELETE_CHUNK = 100;
-const RAISABLE = new Set(["final_through", "ai_final_through"]);
-const DAY = /^\d{4}-\d{2}-\d{2}$/u;
+const ITEM_KINDS = ["query", "page", "ai_page"];
 
-// 조건 글에 끼워 넣는 값이라 모양을 먼저 본다(부르는 쪽 실수).
-function checkRaise(column, day) {
-  if (!RAISABLE.has(column) || typeof day !== "string" || !DAY.test(day)) throw new TypeError("raiseDay: 칸 이름이나 날짜가 맞지 않습니다.");
-}
-
-// 저장된 날 가운데 이번 답에 없는 날
-function staleDays(stored, rows) {
-  const keep = new Set(rows.map((row) => row.day));
-  return stored.map((row) => row.day).filter((day) => !keep.has(day));
-}
+// DB 함수에 보내는 줄: 정해진 칸만 싣는다(다른 칸이 섞여 가지 않게).
+const dailyRow = ({ day, impressions, clicks, position }) => ({ day, impressions, clicks, position: position ?? null });
+const itemRow = ({ name, impressions, clicks, position, range_start, range_end }) => ({ name, impressions, clicks, position: position ?? null, range_start, range_end });
+// 제외 표시(excluded…)와 예정일(plan_date)은 보내지 않는다 = 그대로 남는다.
+const checkRow = ({ item_key, status, code, where_label, count, first_seen, last_seen }) => ({ item_key, status, code: code ?? "", where_label: where_label ?? "", count: count ?? null, first_seen, last_seen });
+const logRow = ({ ai, question, named, cited, cite_url, method }) => ({ ai, question, named: named === true, cited: cited === true, cite_url: cite_url ?? "", method: method ?? "manual" });
+const pairRow = ({ ai, question }) => ({ ai, question });
+const itemLists = (lists) => Object.fromEntries(Object.entries(lists ?? {}).map(([kind, rows]) => [kind, rows.map(itemRow)]));
 
 const emptyRows = () => ({ daily: [], items: [], checks: [], changes: [], questions: [], logs: [] });
 
@@ -75,6 +80,7 @@ export function createSupabaseStore(supabaseAdmin) {
     if (error) throw new StoreError(error.code);
     return data;
   }
+  const call = (name, args) => run(supabaseAdmin.rpc(name, args));
 
   // 줄 수 상한에 잘리지 않게 끝까지 읽는다. build() 는 순서가 정해진 조회를 새로 만들어 돌려준다.
   async function readAll(build) {
@@ -124,45 +130,43 @@ export function createSupabaseStore(supabaseAdmin) {
       return groupRows(propertyIds, { daily, items, checks, changes, questions, logs });
     },
 
-    // 다시 읽은 확정 구간 [start, end] 를 바꿔 끼운다: 새 줄을 덮어쓴 뒤, 이번 답에 없는 날의 옛 줄을 지운다
-    // (그날은 줄이 없다 = 노출 0). 같은 날은 덮어쓰므로 줄이 늘지 않는다. 구간 밖의 줄은 건드리지 않는다.
-    async replaceDailyRange(propertyId, scope, start, end, rows) {
-      if (rows.length) await run(from(TABLES.daily).upsert(rows, { onConflict: CONFLICT.daily }));
-      const own = () => from(TABLES.daily);
-      const stored = await readAll(() => own().select("day").eq("property_id", propertyId).eq("scope", scope).gte("day", start).lte("day", end).order("day"));
-      const stale = staleDays(stored, rows);
-      for (let index = 0; index < stale.length; index += DELETE_CHUNK) {
-        // eslint-disable-next-line no-await-in-loop
-        await run(own().delete().eq("property_id", propertyId).eq("scope", scope).in("day", stale.slice(index, index + DELETE_CHUNK)));
-      }
-      return stale.length;
+    // ── 작업 표: 한 홈페이지의 수집·점검은 한 번에 한 실행만. 쥐었으면 표 번호(uuid), 다른 실행이 쥐고 있으면(만료 전) null.
+    //    만료(seconds)는 DB 시계로 잰다. nowMs 는 메모리 저장소(시험)만 쓴다.
+    async beginRun(id, seconds) {
+      return (await call(RPC.begin, { p_property: id, p_seconds: seconds })) ?? null;
     },
-    // 확정일은 DB 에서도 뒤로 가지 않는다: 값이 없거나 더 이른 날일 때만 올린다(늦게 끝난 옛 실행이 덮지 못한다). 올렸으면 true.
-    async raiseDay(id, column, day) {
-      checkRaise(column, day);
-      const rows = await run(from(TABLES.properties).update({ [column]: day }).eq("id", id).or(`${column}.is.null,${column}.lt.${day}`).select("id"));
-      return (rows ?? []).length > 0;
+    // 내 표일 때만 놓는다.
+    async endRun(id, token) {
+      return (await call(RPC.end, { p_property: id, p_token: token })) === true;
     },
-    // 한 종류를 통째로 바꾼다: 먼저 덮어쓰고 남는 꼬리를 지운다(중간에 실패해도 목록이 비지 않는다).
-    async replaceItems(propertyId, kind, rows) {
-      const ranked = rows.map((row, index) => ({ ...row, property_id: propertyId, kind, rank: index + 1 }));
-      if (ranked.length) await run(from(TABLES.items).upsert(ranked, { onConflict: CONFLICT.items }));
-      await run(from(TABLES.items).delete().eq("property_id", propertyId).eq("kind", kind).gt("rank", ranked.length));
+    // 날짜별 숫자: 다시 읽은 확정 구간 [from, to] 의 그 scope 줄을 통째로 바꿔 끼우고(답에 없는 날 = 줄 없음 = 노출 0),
+    // 같은 묶음에서 어디까지 받았는지를 올린다 — all: final_through(뒤로 가지 않음)·data_from, ai: ai_final_through·ai_seen·ai_collected_at.
+    // 표를 잃었거나 연결한 구글 속성(googleSite)이 바뀌었으면 아무것도 바꾸지 않고 false.
+    async applyDaily(id, token, googleSite, scope, from_, to, rows) {
+      return (await call(RPC.applyDaily, {
+        p_property: id, p_token: token, p_google_site: googleSite, p_scope: scope, p_from: from_, p_to: to, p_rows: rows.map(dailyRow),
+      })) === true;
     },
-    // 보낸 칸만 바뀐다: 제외 표시(excluded…)와 예정일(plan_date)은 보내지 않으므로 그대로 남는다.
-    async upsertChecks(rows) {
-      if (rows.length) await run(from(TABLES.checks).upsert(rows, { onConflict: CONFLICT.checks }));
+    // 많이 나온 검색어·쪽: lists 에 보낸 종류만 통째로 바꾼다(순위 = 배열 순서). done 이면 받은 시각(items_at)을 적는다.
+    // 표를 잃었거나 연결한 구글 속성(googleSite)이 바뀌었으면 아무것도 바꾸지 않고 false.
+    async applyItems(id, token, googleSite, lists, done) {
+      return (await call(RPC.applyItems, {
+        p_property: id, p_token: token, p_google_site: googleSite, p_lists: itemLists(lists), p_done: done === true,
+      })) === true;
+    },
+    // 점검 결과: 보낸 칸만 바꾸고 점검한 시각을 적는다. '확인 못 함'은 저장된 '고칠 것'을 덮지 않는다(DB 도 지킨다).
+    // 표를 잃었거나 주소(siteHost)가 바뀌었으면 아무것도 바꾸지 않고 false.
+    async applyChecks(id, token, siteHost, rows) {
+      return (await call(RPC.applyChecks, { p_property: id, p_token: token, p_site_host: siteHost, p_rows: rows.map(checkRow) })) === true;
     },
     async setCheckExcluded(propertyId, key, patch) {
       const rows = await run(from(TABLES.checks).update(patch).eq("property_id", propertyId).eq("item_key", key).select("id"));
       return (rows ?? []).length > 0;
     },
-    // 주소가 바뀐 홈페이지: 옛 주소의 점검 결과와 받아 둔 목록을 지운다(작업·기록·질문은 남긴다).
-    async clearChecks(propertyId) {
-      await run(from(TABLES.checks).delete().eq("property_id", propertyId));
-    },
-    async clearItems(propertyId) {
-      await run(from(TABLES.items).delete().eq("property_id", propertyId));
+    // 주소 바꾸기. clear 면 같은 묶음에서 옛 주소의 점검 결과·목록을 지우고 점검·목록 시각을 비운다(작업·기록·질문은 남긴다).
+    // 돌고 있던 실행의 작업 표도 무효가 된다. 없는 곳이면 false, 같은 주소가 이미 있으면 23505.
+    async changeAddress(id, siteHost, clear) {
+      return (await call(RPC.changeAddress, { p_property: id, p_site_host: siteHost, p_clear: clear === true })) === true;
     },
 
     async getWork(propertyId, workId) {
@@ -177,26 +181,15 @@ export function createSupabaseStore(supabaseAdmin) {
       return (rows ?? []).length > 0;
     },
 
+    // 질문 목록을 통째로 바꾼다(자리 = 배열 순서). 한 묶음이라 반쯤 바뀐 목록이 남지 않는다.
     async saveQuestions(propertyId, questions) {
-      const rows = questions.map((question, index) => ({ property_id: propertyId, position: index + 1, question }));
-      if (rows.length) await run(from(TABLES.questions).upsert(rows, { onConflict: CONFLICT.questions }));
-      await run(from(TABLES.questions).delete().eq("property_id", propertyId).gt("position", rows.length));
+      await call(RPC.replaceQuestions, { p_property: propertyId, p_questions: [...questions] });
     },
 
-    // 같은 날·같은 AI·같은 질문은 한 줄이다(다시 저장하면 덮어쓴다).
-    async upsertLogs(rows) {
-      if (rows.length) await run(from(TABLES.logs).upsert(rows, { onConflict: CONFLICT.logs }));
-    },
-    // 지운 줄을 돌려준다. 질문 글은 조건 값으로만 넘긴다(조회 글에 끼워 넣지 않는다).
-    async deleteLogs(propertyId, day, pairs) {
-      const removed = [];
-      for (const { ai, question } of pairs) {
-        // eslint-disable-next-line no-await-in-loop
-        const rows = await run(from(TABLES.logs).delete()
-          .eq("property_id", propertyId).eq("asked_on", day).eq("ai", ai).eq("question", question).select("id, ai, question"));
-        removed.push(...(rows ?? []));
-      }
-      return removed;
+    // 그날의 기록 저장(같은 날·같은 AI·같은 질문은 한 줄 — 덮어쓴다)과 지우기(pairs)를 한 묶음으로. 지운 줄 [{ ai, question }] 을 돌려준다.
+    async saveLogs(propertyId, day, rows, pairs) {
+      const removed = await call(RPC.saveLogs, { p_property: propertyId, p_day: day, p_rows: rows.map(logRow), p_delete: pairs.map(pairRow) });
+      return Array.isArray(removed) ? removed.map(pairRow) : [];
     },
     async deleteLog(propertyId, logId) {
       const rows = await run(from(TABLES.logs).delete().eq("property_id", propertyId).eq("id", logId).select("id"));
@@ -206,24 +199,38 @@ export function createSupabaseStore(supabaseAdmin) {
 }
 
 // ───────── 메모리(시험·화면 시험대). seed 는 sample.mjs 의 sampleSeed() 모양이다.
+// DB 함수와 같은 규칙을 흉내 낸다: 작업 표 검사, 구간 바꿔 끼우기, 큰 쪽·이른 쪽, '고칠 것' 보호,
+// 그리고 묶음 — 줄이 하나라도 틀리면 던지고 아무것도 바꾸지 않는다(먼저 다 검사한 뒤에 쓴다).
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/u;
+const isDay = (value) => typeof value === "string" && DAY.test(value);
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isPosition = (value) => value === null || value === undefined || Number.isFinite(value);
+const lengthOf = (value) => Array.from(String(value)).length;
+const LOG_AIS = ["chatgpt", "perplexity", "gemini", "naver"];
+const bad = (code = CHECK_VIOLATION) => new StoreError(code);
+// DB 의 greatest·least 처럼 빈 값은 건너뛴다.
+const greatest = (a, b) => (!a ? b ?? null : !b ? a : a > b ? a : b);
+const least = (a, b) => (!a ? b ?? null : !b ? a : a < b ? a : b);
 
 export function createMemoryStore(seed = {}) {
   const db = Object.fromEntries(["clients", "properties", "daily", "items", "checks", "changes", "questions", "logs"]
     .map((name) => [name, structuredClone(seed[name] ?? [])]));
+  // 작업 표. DB 에서는 홈페이지 줄의 busy_token·busy_until 칸이다. 여기서는 줄에 싣지 않고 따로 둔다.
+  // at: 표를 쥔 실행의 '지금'(주입된 시각). DB 함수가 now() 로 적는 시각을 여기서는 이 값으로 적는다.
+  const runs = new Map();
   const copy = (value) => structuredClone(value);
   const now = () => new Date().toISOString();
   const text = (value) => String(value ?? "");
   const byCreated = (a, b) => text(a.created_at).localeCompare(text(b.created_at));
   const children = ["daily", "items", "checks", "changes", "questions", "logs"];
+  const propertyOf = (id) => db.properties.find((row) => row.id === id) ?? null;
+  const runOf = (id, token) => {
+    const run = runs.get(id);
+    return token && run?.token === token ? run : null;
+  };
+  const stamp = (run) => new Date(run.at).toISOString();
 
-  // DB 의 유일 조건과 같게: 같은 줄이 있으면 보낸 칸만 덮어쓰고, 없으면 넣는다.
-  function upsert(name, rows, keys, defaults = () => ({})) {
-    for (const row of rows) {
-      const found = db[name].find((item) => keys.every((key) => item[key] === row[key]));
-      if (found) Object.assign(found, copy(row));
-      else db[name].push({ ...defaults(), ...copy(row) });
-    }
-  }
   function remove(name, keep) {
     const gone = db[name].filter((row) => !keep(row));
     db[name] = db[name].filter(keep);
@@ -235,7 +242,7 @@ export function createMemoryStore(seed = {}) {
       return copy([...db.properties].sort(byCreated));
     },
     async getProperty(id) {
-      return copy(db.properties.find((row) => row.id === id) ?? null);
+      return copy(propertyOf(id));
     },
     async insertProperty(row) {
       const clash = db.properties.some((item) => item.site_host === row.site_host
@@ -252,7 +259,7 @@ export function createMemoryStore(seed = {}) {
       return copy(created);
     },
     async updateProperty(id, patch) {
-      const found = db.properties.find((row) => row.id === id);
+      const found = propertyOf(id);
       if (!found) return null;
       if (patch.site_host && db.properties.some((row) => row !== found && row.site_host === patch.site_host)) throw new StoreError(UNIQUE_VIOLATION);
       Object.assign(found, copy(patch), { updated_at: now() });
@@ -261,6 +268,7 @@ export function createMemoryStore(seed = {}) {
     async deleteProperty(id) {
       db.properties = db.properties.filter((row) => row.id !== id);
       for (const name of children) db[name] = db[name].filter((row) => row.property_id !== id);
+      runs.delete(id);
     },
     async listAdvertisers() {
       return copy(db.clients.map(({ id, name, status }) => ({ id, name, status: status ?? "active" }))
@@ -269,7 +277,7 @@ export function createMemoryStore(seed = {}) {
 
     async loadSiteRows(propertyIds, { dailyFrom = "0001-01-01", logsFrom = "0001-01-01" } = {}) {
       return copy(groupRows(propertyIds, {
-        daily: db.daily.filter((row) => row.day >= dailyFrom),
+        daily: db.daily.filter((row) => row.day >= dailyFrom).sort((a, b) => text(a.day).localeCompare(text(b.day)) || text(a.scope).localeCompare(text(b.scope))), // DB 와 같은 순서
         items: [...db.items].sort((a, b) => a.rank - b.rank),
         checks: db.checks,
         changes: [...db.changes].sort(byCreated),
@@ -278,39 +286,105 @@ export function createMemoryStore(seed = {}) {
       }));
     },
 
-    async replaceDailyRange(propertyId, scope, start, end, rows) {
-      upsert("daily", rows, ["property_id", "day", "scope"]);
-      const inRange = (row) => row.property_id === propertyId && row.scope === scope && row.day >= start && row.day <= end;
-      const stale = new Set(staleDays(db.daily.filter(inRange), rows));
-      return remove("daily", (row) => !(inRange(row) && stale.has(row.day))).length;
+    // 만료는 주입된 시각(nowMs)으로 본다. DB 와 같게 10~600초로 맞춘다. 만료 시각이 '지금'보다 앞일 때만 다른 실행이 가져간다.
+    async beginRun(id, seconds, nowMs = Date.now()) {
+      if (!propertyOf(id)) return null;
+      const held = runs.get(id);
+      if (held && !(held.until < nowMs)) return null;
+      const token = randomUUID();
+      runs.set(id, { token, at: nowMs, until: nowMs + Math.min(Math.max(Number.isFinite(seconds) ? seconds : 60, 10), 600) * 1000 });
+      return token;
     },
-    async raiseDay(id, column, day) {
-      checkRaise(column, day);
-      const found = db.properties.find((row) => row.id === id);
-      if (!found || (found[column] && found[column] >= day)) return false;
-      Object.assign(found, { [column]: day, updated_at: now() });
+    async endRun(id, token) {
+      if (!runOf(id, token)) return false;
+      runs.delete(id);
       return true;
     },
-    async replaceItems(propertyId, kind, rows) {
-      const ranked = rows.map((row, index) => ({ ...row, property_id: propertyId, kind, rank: index + 1 }));
-      upsert("items", ranked, ["property_id", "kind", "rank"]);
-      remove("items", (row) => !(row.property_id === propertyId && row.kind === kind && row.rank > ranked.length));
+    async applyDaily(id, token, googleSite, scope, from_, to, rows) {
+      if (!["all", "ai"].includes(scope) || !isDay(from_) || !isDay(to) || from_ > to) throw bad(BAD_ARGUMENT);
+      const found = propertyOf(id);
+      const run = runOf(id, token);
+      if (!found || !run || (found.google_site ?? null) !== (googleSite ?? null)) return false;
+      // 먼저 다 검사한다(하나라도 틀리면 아무것도 바꾸지 않는다)
+      const list = Array.isArray(rows) ? rows : [];
+      for (const row of list) {
+        if (!isDay(row?.day) || !Number.isSafeInteger(row.impressions) || !Number.isSafeInteger(row.clicks) || !isPosition(row.position)) throw bad(BAD_ARGUMENT);
+      }
+      const kept = list.filter((row) => row.day >= from_ && row.day <= to); // 구간 밖의 줄은 넣지 않는다
+      if (kept.some((row) => !isCount(row.impressions) || !isCount(row.clicks))) throw bad();
+      if (new Set(kept.map((row) => row.day)).size !== kept.length) throw bad(UNIQUE_VIOLATION);
+      db.daily = db.daily.filter((row) => !(row.property_id === id && row.scope === scope && row.day >= from_ && row.day <= to));
+      db.daily.push(...kept.map((row) => ({ property_id: id, scope, ...dailyRow(row) })));
+      const first = kept.map((row) => row.day).sort()[0] ?? null;
+      if (scope === "all") {
+        Object.assign(found, { final_through: greatest(found.final_through, to), data_from: least(found.data_from, first), updated_at: now() });
+      } else {
+        Object.assign(found, {
+          ai_final_through: least(greatest(found.ai_final_through, to), found.final_through ?? to), // 전체 확정일을 넘지 않는다
+          ai_seen: found.ai_seen === true || kept.length > 0,
+          ai_collected_at: stamp(run),
+          updated_at: now(),
+        });
+      }
+      return true;
     },
-    async upsertChecks(rows) {
-      upsert("checks", rows, ["property_id", "item_key"], () => ({
-        id: randomUUID(), plan_date: null, excluded: false, excluded_by: null, excluded_at: null,
-      }));
+    async applyItems(id, token, googleSite, lists, done) {
+      const found = propertyOf(id);
+      const run = runOf(id, token);
+      if (!found || !run || (found.google_site ?? null) !== (googleSite ?? null)) return false;
+      const entries = Object.entries(lists ?? {});
+      for (const [kind, rows] of entries) {
+        if (!ITEM_KINDS.includes(kind) || !Array.isArray(rows)) throw bad(BAD_ARGUMENT);
+        if (rows.length > 200) throw bad();
+        for (const row of rows) {
+          if (typeof row?.name !== "string" || lengthOf(row.name) < 1 || lengthOf(row.name) > 2048 || !isCount(row.impressions) || !isCount(row.clicks)
+            || !isPosition(row.position) || !isDay(row.range_start) || !isDay(row.range_end)) throw bad();
+        }
+      }
+      for (const [kind, rows] of entries) {
+        db.items = db.items.filter((row) => !(row.property_id === id && row.kind === kind));
+        db.items.push(...rows.map((row, index) => ({ property_id: id, kind, rank: index + 1, ...itemRow(row) })));
+      }
+      if (done === true) Object.assign(found, { items_at: stamp(run), updated_at: now() });
+      return true;
+    },
+    async applyChecks(id, token, siteHost, rows) {
+      const found = propertyOf(id);
+      const run = runOf(id, token);
+      if (!found || !run || found.site_host !== siteHost) return false;
+      const list = (Array.isArray(rows) ? rows : []).map(checkRow);
+      for (const row of list) {
+        if (typeof row.item_key !== "string" || lengthOf(row.item_key) < 1 || lengthOf(row.item_key) > 40 || !["bad", "unknown", "ok"].includes(row.status)
+          || lengthOf(row.code) > 60 || lengthOf(row.where_label) > 120 || !(row.count === null || Number.isSafeInteger(row.count))
+          || !isDay(row.first_seen) || !isDay(row.last_seen)) throw bad();
+      }
+      if (new Set(list.map((row) => row.item_key)).size !== list.length) throw bad("21000"); // 한 번에 같은 항목을 두 줄 보냄
+      for (const row of list) {
+        const old = db.checks.find((item) => item.property_id === id && item.item_key === row.item_key);
+        if (!old) db.checks.push({ id: randomUUID(), property_id: id, plan_date: null, excluded: false, excluded_by: null, excluded_at: null, ...row });
+        else if (!(row.status === "unknown" && old.status === "bad")) Object.assign(old, row); // '확인 못 함'은 '고칠 것'을 덮지 않는다
+      }
+      Object.assign(found, { checked_at: stamp(run), updated_at: now() });
+      return true;
     },
     async setCheckExcluded(propertyId, key, patch) {
       const found = db.checks.find((row) => row.property_id === propertyId && row.item_key === key);
       if (found) Object.assign(found, copy(patch));
       return Boolean(found);
     },
-    async clearChecks(propertyId) {
-      remove("checks", (row) => row.property_id !== propertyId);
-    },
-    async clearItems(propertyId) {
-      remove("items", (row) => row.property_id !== propertyId);
+    async changeAddress(id, siteHost, clear) {
+      const found = propertyOf(id);
+      if (!found) return false;
+      if (typeof siteHost !== "string" || siteHost !== siteHost.toLowerCase() || siteHost.length < 4 || siteHost.length > 253) throw bad();
+      if (db.properties.some((row) => row !== found && row.site_host === siteHost)) throw new StoreError(UNIQUE_VIOLATION);
+      if (clear === true) {
+        remove("checks", (row) => row.property_id !== id);
+        remove("items", (row) => row.property_id !== id);
+        Object.assign(found, { checked_at: null, check_tried_at: null, items_at: null });
+      }
+      Object.assign(found, { site_host: siteHost, updated_at: now() });
+      runs.delete(id); // 돌고 있던 실행의 저장은 거절된다
+      return true;
     },
 
     async getWork(propertyId, workId) {
@@ -332,20 +406,30 @@ export function createMemoryStore(seed = {}) {
     },
 
     async saveQuestions(propertyId, questions) {
-      const rows = questions.map((question, index) => ({ property_id: propertyId, position: index + 1, question }));
-      upsert("questions", rows, ["property_id", "position"]);
-      remove("questions", (row) => !(row.property_id === propertyId && row.position > rows.length));
+      const list = [...questions];
+      if (list.length && !propertyOf(propertyId)) throw bad("23503"); // 없는 홈페이지에 줄을 넣을 수 없다
+      if (list.length > 5 || list.some((question) => typeof question !== "string" || lengthOf(question) < 1 || lengthOf(question) > 80)) throw bad();
+      remove("questions", (row) => row.property_id !== propertyId);
+      db.questions.push(...list.map((question, index) => ({ property_id: propertyId, position: index + 1, question })));
     },
 
-    async upsertLogs(rows) {
-      upsert("logs", rows, ["property_id", "asked_on", "ai", "question"], () => ({
-        id: randomUUID(), named: false, cited: false, cite_url: "", method: "manual", created_at: now(), updated_at: now(),
-      }));
-    },
-    async deleteLogs(propertyId, day, pairs) {
+    async saveLogs(propertyId, day, rows, pairs) {
+      if (!isDay(day)) throw bad(BAD_ARGUMENT);
+      const list = rows.map(logRow);
+      if (list.length && !propertyOf(propertyId)) throw bad("23503"); // 없는 홈페이지에 줄을 넣을 수 없다
+      for (const row of list) {
+        if (!LOG_AIS.includes(row.ai) || typeof row.question !== "string" || lengthOf(row.question) < 1 || lengthOf(row.question) > 80
+          || lengthOf(row.cite_url) > 300 || !["manual", "api"].includes(row.method)) throw bad();
+      }
+      if (new Set(list.map((row) => `${row.ai}\n${row.question}`)).size !== list.length) throw bad("21000");
+      for (const row of list) {
+        const old = db.logs.find((item) => item.property_id === propertyId && item.asked_on === day && item.ai === row.ai && item.question === row.question);
+        if (old) Object.assign(old, row, { updated_at: now() });
+        else db.logs.push({ id: randomUUID(), property_id: propertyId, asked_on: day, ...row, created_at: now(), updated_at: now() });
+      }
       const hit = (row) => row.property_id === propertyId && row.asked_on === day
         && pairs.some((pair) => pair.ai === row.ai && pair.question === row.question);
-      return copy(remove("logs", (row) => !hit(row)).map(({ id, ai, question }) => ({ id, ai, question })));
+      return copy(remove("logs", (row) => !hit(row)).map(pairRow));
     },
     async deleteLog(propertyId, logId) {
       return remove("logs", (row) => !(row.property_id === propertyId && row.id === logId)).length > 0;

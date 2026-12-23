@@ -817,11 +817,11 @@ main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크
 | 화면 API | `/api/site-visibility` (총관리자 세션만, `src/server/handlers/site-visibility.mjs`) |
 | 매일 수집 | `/api/site-visibility-cron` (크론 비밀키, `src/server/handlers/site-visibility-cron.mjs`) ← GitHub Actions `Site Visibility Collect` KST 06:10 |
 | 구글 | 서치콘솔 API 읽기 전용(`webmasters.readonly`), 서비스 계정. Vercel 환경 변수 `MI_GSC_SERVICE_ACCOUNT`(열쇠 JSON 통째 또는 base64) |
-| 표 7개 | `site_visibility_properties`·`_daily`·`_items`·`_checks`·`_questions`·`_changes`, `ai_answer_logs` (`docs/sql/site-visibility-1-tables.sql`) |
+| 표 7개 · 함수 8개 | `site_visibility_properties`·`_daily`·`_items`·`_checks`·`_questions`·`_changes`, `ai_answer_logs` + 묶음 저장 함수 `site_visibility_*` (`docs/sql/site-visibility-1-tables.sql`) |
 | 화면 | `public/mi-site-visibility.js`·`.css`, 관리자 `#site-visibility` |
 
 ### 켜는 순서 (어긋나도 다른 기능은 그대로다)
-1. **Supabase SQL 편집기용**: `docs/sql/site-visibility-1-tables.sql` 실행 → `site-visibility-1-tables.verify-applied.sql` 결과 `tables 7 | rls_on 7 | open_to_public 0`.
+1. **Supabase SQL 편집기용**: `docs/sql/site-visibility-1-tables.sql` 실행 → `site-visibility-1-tables.verify-applied.sql` 결과 `tables 7 | rls_on 7 | open_to_public 0 | functions 8 | functions_open 0`.
 2. 대표가 Vercel → Settings → Environment Variables(Production)에 `MI_GSC_SERVICE_ACCOUNT` 를 넣는다(열쇠 값은 대표만 다룬다. 저장소·채팅·로그에 적지 않는다).
 3. 배포(환경 변수는 새 배포부터 읽힌다).
 4. 화면에서 홈페이지 추가 → 구글 서치콘솔 '설정 → 사용자 및 권한'에 서비스 계정 메일을 '제한됨'으로 추가 → 화면 [연결 확인].
@@ -848,10 +848,13 @@ main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크
 | `google_permission_denied` · `google_site_missing` | 서치콘솔에서 서비스 계정이 빠졌거나 속성이 바뀜 | 서치콘솔 권한 다시 추가 → [연결 확인] |
 | `check_failed` | 홈페이지 점검을 끝내지 못함 | 다음 날 자동 재시도 |
 | `internal` | 우리 쪽 오류(DB 등) | Vercel 함수 로그 확인 |
+| `busy` · `changed` | 같은 곳을 다른 실행이 돌고 있었거나(손으로 누른 수집·점검), 도는 사이 주소·구글 속성이 바뀜 | 할 일 없음. 다음 날 자동 재시도 |
+| `aiFailed` · `checkFailed` > 0 | 숫자는 받았지만 AI 숫자·홈페이지 점검이 끝나지 않음 | 다음 날 자동 재시도. 사흘 이어지면 화면에서 그 곳을 확인 |
 | `remaining` > 0 | 4분 안에 다 못 함 | 워크플로가 최대 6번 이어 부른다. 그래도 남으면 곳 수가 는 것 — 나눠 돌리기를 검토 |
 
 - 같은 날 다시 불러도 이미 시도한 곳은 건너뛴다(구글·홈페이지에 하루 한 번만 묻는다). 손으로 다시 받으려면 화면 [다시 수집]·[다시 점검].
-- 홈페이지 점검은 한 곳에 요청 최대 14번·75초까지다. 내부 주소(숫자 IP·localhost·사설망)와 네이버 계열 주소는 등록·접속하지 않는다.
+- 한 홈페이지의 수집·점검은 한 번에 하나만 돈다(작업 표 `busy_token`·`busy_until`, 최대 10분 뒤 스스로 풀림). 겹치면 화면은 "지금 수집·점검 중입니다.", 크론은 `busy` 로 센다. 날짜 숫자·목록·점검 결과·AI 기록·질문·주소 바꾸기는 DB 함수 하나가 한 묶음으로 저장해 중간에 끊겨도 반쯤 저장된 상태가 남지 않는다.
+- 홈페이지 점검은 한 곳에 요청 최대 16번(3초 간격)·75초까지다. 내부 주소(숫자 IP·localhost·사설망)와 네이버 계열 주소는 등록·접속하지 않는다.
 - 이 워크플로도 'GitHub 예약 실행 60일 규칙' 대상이다.
 
 ### 되돌리기

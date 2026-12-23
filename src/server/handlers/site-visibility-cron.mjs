@@ -37,6 +37,8 @@ const KNOWN_CODES = new Set([
   "check_failed", "internal",
   // changed: 도는 사이 그 홈페이지가 지워졌거나 주소·구글 속성이 바뀌어 결과를 버림. deadline: 시작할 시간이 없었음.
   "changed", "deadline",
+  // busy: 같은 곳을 다른 실행(손으로 누른 수집·점검)이 돌고 있어 이번에는 하지 않음.
+  "busy",
 ]);
 function count(codes, code) {
   const key = KNOWN_CODES.has(code) ? code : "other";
@@ -55,6 +57,8 @@ export async function runSiteVisibilityCron({
   const todayKst = kstDay(nowMs);
   const nowIso = new Date(nowMs).toISOString();
   const overBudget = () => clock() - startedAt >= budgetMs;
+  // 곳마다 '지금'은 시작 시각 + 흐른 시간이다(시도 시각이 크론 시작 시각으로 뭉치지 않게). 날짜(오늘)는 시작할 때 정한 그대로 쓴다.
+  const currentMs = () => nowMs + Math.max(0, clock() - startedAt);
   const summary = {
     ok: true,
     ready: true,
@@ -99,14 +103,14 @@ export async function runSiteVisibilityCron({
     collectLeft -= 1;
     try {
       const result = await collectProperty({
-        store, searchConsole, property, todayKst, nowMs, deadlineMs: Date.now() + SITE_VISIBILITY_COLLECT_BUDGET_MS,
+        store, searchConsole, property, todayKst, nowMs: currentMs(), deadlineMs: Date.now() + SITE_VISIBILITY_COLLECT_BUDGET_MS,
       });
       if (result?.ok) {
         if (result.newDays > 0) summary.collected += 1;
         else summary.noNew += 1;
         if (result.aiFailed) summary.aiFailed += 1;
         if (result.itemsFailed) summary.itemsFailed += 1;
-        if (result.noFinal) summary.unsure += 1;
+        if (result.noFinal || result.aiUnsure) summary.unsure += 1;
       } else {
         summary.failed += 1;
         count(summary.codes, result?.code);
@@ -115,7 +119,7 @@ export async function runSiteVisibilityCron({
       // 구글 탓이 아닌 오류(DB 등). 이 곳만 실패로 세고 다음 곳으로 간다. 오류 글은 남기지 않는다.
       summary.failed += 1;
       count(summary.codes, "internal");
-      await store.updateProperty(property.id, { collect_tried_at: nowIso }).catch(() => {});
+      await store.updateProperty(property.id, { collect_tried_at: new Date(currentMs()).toISOString() }).catch(() => {});
     }
   }
 
@@ -124,15 +128,14 @@ export async function runSiteVisibilityCron({
     if (overBudget()) break;
     checkLeft -= 1;
     try {
-      // 먼저 '오늘 시도함'을 적는다 — 점검이 중간에 끊겨도 같은 날 다시 접속하지 않는다(하루 한 번).
-      await store.updateProperty(property.id, { check_tried_at: nowIso });
+      // 점검은 시작할 때 스스로 '오늘 시도함'을 적는다 — 중간에 끊겨도 같은 날 다시 접속하지 않는다(하루 한 번).
       const result = await runHomepageCheck({
-        store, checkHomepage, property, todayKst, nowMs, options: { budgetMs: SITE_VISIBILITY_CHECK_BUDGET_MS },
+        store, checkHomepage, property, todayKst, nowMs: currentMs(), options: { budgetMs: SITE_VISIBILITY_CHECK_BUDGET_MS },
       });
       if (result?.ok) summary.checks += 1;
       else {
         summary.checkFailed += 1;
-        count(summary.codes, "check_failed");
+        count(summary.codes, result?.code === "busy" || result?.code === "changed" ? result.code : "check_failed");
       }
     } catch {
       summary.checkFailed += 1;

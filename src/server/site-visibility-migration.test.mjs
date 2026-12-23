@@ -450,6 +450,10 @@ test("실행 상태 저장: 작업 표를 쥔 실행만 쓰고, 표를 잃은 �
   // 보낸 칸만 바뀐다. null 은 '비운다'는 뜻이다.
   assert.equal((await patch(second, { error_code: null, error_since: null, state: "ok", collected_at: "2026-12-23T06:13:00Z" })).ok, true);
   assert.deepEqual(await state(), { state: "ok", error_code: null, error_since: null, collected: true, tried: true });
+  // 빈 묶음은 아무것도 바꾸지 않고 '표가 아직 내 것인가'만 답한다(바깥에 묻기 직전의 확인)
+  assert.equal((await patch(second, {})).ok, true);
+  assert.equal((await patch(first, {})).ok, false);
+  assert.deepEqual(await state(), { state: "ok", error_code: null, error_since: null, collected: true, tried: true });
   assert.ok(await fails(db, `select public.site_visibility_patch_run('${P}', '${second}', '${json({ final_through: "2030-01-01" })}'::jsonb)`, /bad column/u));
   assert.ok(await fails(db, `select public.site_visibility_patch_run('${P}', '${second}', '${json({ state: "paused" })}'::jsonb)`, /site_visibility_properties_state/u));
 });

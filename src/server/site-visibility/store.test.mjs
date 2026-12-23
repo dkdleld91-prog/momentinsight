@@ -184,6 +184,10 @@ test("Supabase: 묶음 저장은 DB 함수를 한 번씩 부른다 — 함수 �
   assert.deepEqual(holes.rpcs.map(([, args]) => args.p_rows ?? args.p_lists ?? args.p_questions), [
     [null, { day: "2026-12-20", impressions: 1, clicks: 0, position: null }], { query: [ITEM, null] }, [null, CHECK], [LOG, null], ["질문", null]]);
   assert.deepEqual(holes.rpcs[3][1].p_delete, [null]);
+  // 빈 상태 저장(표 확인)은 빈 객체 그대로 보낸다
+  const probe = fakeSupabase(undefined, () => ({ data: true, error: null }));
+  assert.equal(await createSupabaseStore(probe.client).patchRun(P, TOKEN, {}), true);
+  assert.deepEqual(probe.rpcs, [["site_visibility_patch_run", { p_property: P, p_token: TOKEN, p_patch: {} }]]);
   // 표 하나만 바꾸는 것은 그대로 표를 부른다
   const plain = fakeSupabase((call) => ({ data: call.steps.some(([method]) => method === "delete" || method === "update") ? [{ id: "x" }] : null, error: null }));
   const store = createSupabaseStore(plain.client);
@@ -671,8 +675,14 @@ test("메모리: 표를 쥔 실행의 상태 저장(patchRun) — 내 표일 때
   }
   await assert.rejects(() => store.patchRun(P, token, { state: "좋음" }), StoreError);
   assert.deepEqual(await row(), before);
+  // 빈 저장: 아무 칸도 바꾸지 않고 표가 내 것인지만 답한다(바깥에 묻기 직전의 확인)
+  const untouched = JSON.stringify(await store.getProperty(P));
+  assert.equal(await store.patchRun(P, token, {}), true);
+  assert.equal(JSON.stringify(await store.getProperty(P)), untouched, "updated_at 도 그대로");
+  assert.equal(await store.patchRun(P, "00000000-0000-4000-8000-000000000000", {}), false);
   // 표를 놓았거나 잃은 실행(늦게 끝난 옛 실행)은 쓰지 못한다
   await store.endRun(P, token);
+  assert.equal(await store.patchRun(P, token, {}), false);
   assert.equal(await store.patchRun(P, token, { state: "error", error_code: "google_no_response", error_since: "2026-12-23" }), false);
   const taker = await store.beginRun(P, 120, NOW);
   assert.equal(await store.patchRun(P, token, { state: "error" }), false);

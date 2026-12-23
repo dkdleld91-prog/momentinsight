@@ -95,13 +95,13 @@ export async function runSiteVisibilityCron({
   const active = properties.filter((property) => property.paused !== true);
   summary.sites = active.length;
   // 수집: 구글에 연결된 곳만. 오늘 이미 시도한 곳은 건너뛴다. 오래 못 본 곳부터.
-  const collectDue = active
-    .filter((property) => property.google_site && !triedToday(property.collect_tried_at, todayKst))
-    .sort(oldestFirst("collect_tried_at"));
+  const collectDueOf = (rows) => rows
+    .filter((property) => property.paused !== true && property.google_site && !triedToday(property.collect_tried_at, todayKst));
   // 점검: 구글 연결과 상관없이 등록된 곳 모두. 오늘 이미 시도한 곳은 건너뛴다.
-  const checkDue = active
-    .filter((property) => !triedToday(property.check_tried_at, todayKst) && !triedToday(property.checked_at, todayKst))
-    .sort(oldestFirst("checked_at"));
+  const checkDueOf = (rows) => rows
+    .filter((property) => property.paused !== true && !triedToday(property.check_tried_at, todayKst) && !triedToday(property.checked_at, todayKst));
+  const collectDue = collectDueOf(active).sort(oldestFirst("collect_tried_at"));
+  const checkDue = checkDueOf(active).sort(oldestFirst("checked_at"));
 
   // 다시 불러야 하는 곳 수(시간이 모자라 시작 못 함 + 다른 실행이 도는 중 + 시작도 못 함).
   let again = 0;
@@ -163,7 +163,16 @@ export async function runSiteVisibilityCron({
     }
   }
 
+  // 남은 곳은 끝에서 다시 읽어 센다: 오늘 아직 시도하지 않은 수집·점검의 수.
+  // 도는 사이 새로 연결된 곳(점검이 돌던 중이라 첫 수집이 밀린 곳)도 여기서 잡혀 잠시 뒤 다시 불린다.
+  // 다시 읽지 못하면 위에서 센 값을 쓴다.
   summary.remaining = collectLeft + checkLeft + again;
+  try {
+    const fresh = await store.listProperties();
+    summary.remaining = collectDueOf(fresh).length + checkDueOf(fresh).length;
+  } catch {
+    // 센 값 그대로
+  }
   return summary;
 }
 

@@ -1189,6 +1189,33 @@ test("같은 옛 줄을 읽은 [다시 수집]·[다시 점검] 두 요청이 �
   const later = await staleFirstRead(A);
   const fine = await post({ action: "recheck", id: A }, { checkHomepage: async () => { visits += 1; return { findings }; }, store: later, nowMs: SAMPLE_NOW_MS + 60_000 });
   assert.deepEqual([fine.status, visits], [200, 1]);
+  // 먼저 들어온 요청이 늦게 처리되면 저장된 시도 시각이 그 요청의 '지금'보다 조금 뒤다 → 그래도 '방금'이다(사전 검사·표를 쥔 뒤의 검사 모두).
+  // 아주 먼 미래 시각(시계가 틀린 값)은 막지 않는다.
+  const setTried = (values) => held(store, A, (token) => store.patchRun(A, token, values));
+  const at = (ahead) => new Date(SAMPLE_NOW_MS + ahead).toISOString();
+  for (const [ahead, status] of [[1_000, 409], [59_999, 409], [300_000, 200]]) {
+    assert.equal(await setTried({ collect_tried_at: at(ahead), check_tried_at: at(ahead) }), true);
+    // 사전 검사에서 걸리면 작업 표도 쥐지 않는다(begun 이 늘지 않는다)
+    let begun = 0;
+    const counting = new Proxy(store, { get: (target, name) => (name === "beginRun" ? async (...args) => { begun += 1; return target.beginRun(...args); } : target[name]) });
+    const early = fakeGoogle({ daily: stored });
+    const pressed = await post({ action: "recollect", id: A }, { searchConsole: early, store: counting });
+    assert.deepEqual([pressed.status, early.calls.length > 0, begun], [status, status === 200, status === 200 ? 1 : 0], `수집: 지금 + ${ahead}ms`);
+    if (status === 409) assert.equal(pressed.body.message, "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.");
+    let touched = 0;
+    begun = 0;
+    const rechecked = await post({ action: "recheck", id: A }, { checkHomepage: async () => { touched += 1; return { findings }; }, store: counting });
+    assert.deepEqual([rechecked.status, touched, begun], [status, status === 200 ? 1 : 0, status === 200 ? 1 : 0], `점검: 지금 + ${ahead}ms`);
+    if (status === 409) assert.equal(rechecked.body.message, "방금 점검했습니다. 1분 뒤 다시 눌러 주세요.");
+  }
+  // 낡은 줄을 읽고 들어온 요청(사전 검사는 통과)도 표를 쥔 뒤의 검사에서 같은 규칙으로 막힌다
+  await setTried({ collect_tried_at: "2026-12-22T06:00:00+09:00" });
+  const staleAgain = await staleFirstRead(A);
+  await setTried({ collect_tried_at: at(1_000) });
+  const ahead = fakeGoogle({ daily: stored });
+  const blocked = await post({ action: "recollect", id: A }, { searchConsole: ahead, store: staleAgain });
+  assert.deepEqual([blocked.status, blocked.body.message, ahead.calls], [409, "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.", []]);
+  await setTried({ collect_tried_at: "2026-12-22T06:00:00+09:00" });
   // [연결 확인]이 도는 수집은 이 규칙을 보지 않는다(방금 수집한 곳도 연결을 확인하면 숫자를 다시 읽는다)
   const connected = fakeGoogle({ sites: [domainEntry("example-a.co.kr")], daily: stored });
   const confirm = await post({ action: "connect", id: A }, { searchConsole: connected, nowMs: SAMPLE_NOW_MS + 3_000 });

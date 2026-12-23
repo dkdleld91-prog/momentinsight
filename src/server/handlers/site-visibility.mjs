@@ -395,9 +395,9 @@ async function connect(env, property, adopt) {
 }
 
 // 방금(60초 안) 시도했는가. 겹쳐 누르거나 정기 실행 직후에 누른 것은 구글·홈페이지에 다시 묻지 않는다.
+// 시도한 시각이 '지금'보다 조금 뒤여도(먼저 들어온 요청이 늦게 처리된 경우) 그 차이가 60초 안이면 방금이다. 아주 먼 미래 시각은 막지 않는다.
 function justTried(value, nowMs) {
-  const gap = nowMs - Date.parse(String(value ?? ""));
-  return gap >= 0 && gap < RETRY_GAP_MS;
+  return Math.abs(nowMs - Date.parse(String(value ?? ""))) < RETRY_GAP_MS;
 }
 
 async function recollect(env, property) {

@@ -309,3 +309,40 @@ test("고르는 사이 손으로 누른 실행이 먼저 끝낸 곳은 다시 �
   assert.equal(searchConsole.calls.length, 0);
   assert.equal(checkHomepage.calls.length, 0);
 });
+
+test("점검이 도는 사이 처음 연결된 곳은 '남은 곳'으로 잡혀, 다시 부르면 첫 수집을 한다(그날 빠지지 않는다)", async () => {
+  // 아직 구글에 연결하지 않은 홈페이지 한 곳: 수집 대상 0, 점검 대상 1
+  const C = property("c", { google_site: null, google_kind: null, state: "perm" });
+  const store = createMemoryStore({ properties: [C] });
+  const searchConsole = fakeSearchConsole();
+  // 정기 점검이 홈페이지를 읽는 동안 총관리자가 연결을 끝냈다(연결은 저장되고, 첫 수집은 점검이 표를 쥐고 있어 밀렸다).
+  const checkHomepage = async ({ host }) => {
+    checkHomepage.calls.push(host);
+    assert.equal(await store.connectSite(C.id, C.site_host, null, { connect_tried: true, google_site: `sc-domain:${C.site_host}`, google_kind: "domain", state: "ok" }), true);
+    return { pages: 1, findings: CHECK_KEYS.map((key) => ({ key, status: "ok", code: "", where: "", count: null })) };
+  };
+  checkHomepage.calls = [];
+  const first = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.equal(first.checks, 1, "돌던 점검은 그대로 끝난다");
+  assert.equal(first.collected + first.noNew + first.failed, 0, "이번 부름에서는 수집 대상이 아니었다");
+  assert.equal(first.remaining, 1, "새로 연결된 곳의 첫 수집이 남았다");
+  assert.equal(searchConsole.calls.length, 0);
+  const second = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS + 61_000 });
+  assert.deepEqual({ collected: second.collected, checks: second.checks, skipped: second.skipped, remaining: second.remaining }, { collected: 1, checks: 0, skipped: 0, remaining: 0 });
+  assert.equal(checkHomepage.calls.length, 1, "점검은 한 번만");
+  assert.ok(searchConsole.calls.some((call) => call.startsWith("daily:all:")));
+});
+
+test("남은 곳을 다시 세지 못하면(끝에서 목록을 못 읽음) 도는 동안 센 값을 쓴다", async () => {
+  const store = createMemoryStore({ properties: [property("a")] });
+  const token = await store.beginRun(property("a").id, 120, NOW_MS);
+  assert.equal(typeof token, "string");
+  let reads = 0;
+  const flaky = new Proxy(store, { get: (target, key) => (key === "listProperties"
+    ? async () => { reads += 1; if (reads > 1) throw new StoreError("08006"); return target.listProperties(); }
+    : target[key]) });
+  const summary = await runSiteVisibilityCron({ store: flaky, searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS + 1000 });
+  assert.equal(summary.ok, true);
+  assert.equal(summary.busy, 2);
+  assert.equal(summary.remaining, 2);
+});

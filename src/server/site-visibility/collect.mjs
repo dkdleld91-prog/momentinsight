@@ -49,10 +49,11 @@ const earlier = (a, b) => (a < b ? a : b);
 const later = (a, b) => (a > b ? a : b);
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0 && value <= INT_MAX;
 const isPosition = (value) => Number.isFinite(value) && value > POSITION_ABOVE && value < POSITION_BELOW;
-// 방금(gapMs 안) 시도했는가
+// 방금(gapMs 안) 시도했는가. 시도한 시각이 '지금'보다 조금 뒤여도(먼저 들어온 요청이 늦게 표를 쥔 경우) 그 차이가 gapMs 안이면 방금이다.
+// 아주 먼 미래 시각(시계가 틀린 값)은 막지 않는다.
 const isRecent = (value, nowMs, gapMs) => {
-  const gap = nowMs - Date.parse(String(value ?? ""));
-  return Number.isFinite(gapMs) && gapMs > 0 && gap >= 0 && gap < gapMs;
+  const gap = Math.abs(nowMs - Date.parse(String(value ?? "")));
+  return Number.isFinite(gapMs) && gapMs > 0 && gap < gapMs;
 };
 // 그 시각(저장된 글)이 오늘(한국 날짜)인가
 const isToday = (value, todayKst) => {
@@ -261,6 +262,9 @@ async function collectSteps({ store, searchConsole, id, run, todayKst, nowMs, de
   // 1) 전체 숫자. 화면 기간의 끝(final_through)은 전체 답으로 정한 제품 확정일이다.
   //    줄은 구글 모듈이 준 것(마지막 확정 줄까지)을 그대로 저장한다. 그 뒤 확정일까지는 줄이 없다(노출 0).
   let reply;
+  // 구글에 묻기 직전에 표가 아직 내 것인지 본다(아무 칸도 바꾸지 않는 저장). 표를 쥔 뒤 주소·구글 속성이 바뀌어 표가 무효가 됐거나
+  // 다른 실행이 가져갔으면 묻지 않는다. 이 확인이 던지면 아직 묻기 전이라 '시작 못 함'으로 밖에 나간다.
+  if (!(await store.patchRun(id, token, {}))) return stopped("changed");
   run.asked = true; // 여기부터는 '구글에 물은 실행'이다
   try {
     reply = await searchConsole.queryDaily({ site, start, end, scope: "all", deadlineMs: deadline });
@@ -421,6 +425,9 @@ async function checkHeld({ store, checkHomepage, id, run, todayKst, nowMs, optio
     return stopped(code);
   };
   let result;
+  // 홈페이지에 접속하기 직전에 표가 아직 내 것인지 본다(아무 칸도 바꾸지 않는 저장). 무효가 됐으면 접속하지 않는다.
+  // 이 확인이 던지면 아직 접속 전이라 '시작 못 함'으로 밖에 나간다.
+  if (!(await store.patchRun(id, token, {}))) return stopped("changed");
   run.asked = true; // 여기부터는 '홈페이지에 접속한 실행'이다
   try {
     result = await checkHomepage({ ...options, host: hostOf(siteHost) });

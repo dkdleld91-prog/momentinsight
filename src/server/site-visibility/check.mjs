@@ -131,10 +131,14 @@ const BARE_DISPLAY_HIDE = /^(?:is-|u-|js-)?(?:hidden|hide|d-none)$/;
 const BARE_INVISIBLE = /^(?:is-|u-|js-)?invisible$/;
 // 기기 이름이 들어 있지만 숨김과 상관없는 틀 이름(아임웹이 모든 구역에 붙이는 `pc_section` 등. 실제 화면에서 확인).
 const FRAME_NAME = /^(?:pc|mobile)_section(?:_first)?$/;
-// 태그에 직접 적은 '언제나 숨김'. overflow:hidden·opacity·transform·animation·backface-visibility 같은
-// 연출용 꾸밈은 숨김이 아니다.
-const STYLE_GONE = /(?:^|[;\s])(?:display\s*:\s*none|content-visibility\s*:\s*hidden)/i;
-const STYLE_VISIBILITY = /(?:^|[;\s])visibility\s*:\s*([a-z-]+)/gi;
+// 태그에 직접 적은 꾸밈(style)에서 읽는 값. overflow:hidden·opacity·transform·animation·backface-visibility 같은
+// 연출용 꾸밈은 숨김이 아니다. 확실히 아는 값만 '보임'으로 읽고, 모르는 값(var(…) 등)은 모름으로 둔다.
+const STYLE_WORTH_READING = /display|visibility|\\/i;
+const STYLE_DISPLAY_SHOWN =
+  /^(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|flow-root|contents|list-item|table|inline-table|table-(?:row|cell|caption|column|row-group|header-group|footer-group|column-group)|ruby|-webkit-(?:box|inline-box|flex|inline-flex)|initial|unset|inherit|(?:block|inline)\s+(?:flow|flow-root|flex|grid|table))$/;
+const STYLE_DISPLAY_IGNORED = /^-(?:ms|moz)-[a-z-]+$/; // 구글이 쓰는 브라우저는 이 값을 버린다 → 앞의 선언이 그대로 남는다
+// 조건 없이 적은 부트스트랩의 보임. `!important` 라서 태그에 적은 `display:none` 도 이긴다.
+const BOOTSTRAP_SHOW = /^d-(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|table|table-row|table-cell)$/;
 // `sr-only` 를 푸는 이름(md:not-sr-only). 어느 크기에서 풀리는지는 읽지 않는다.
 const UNDO_SR_ONLY = /(?:^|:)!?not-sr-only!?$/;
 
@@ -176,14 +180,16 @@ const MAYBE_HIDE = "가릴 수 있음";
 const MAYBE_SHOW = "풀 수 있음";
 const ALL_SHOWN = Object.freeze(new Array(BAND_COUNT).fill(true)); // 조건 없이 적은 `visible`
 const ALL_UNSURE = Object.freeze(new Array(BAND_COUNT).fill(null));
-// 한 태그까지의 보임: display(겹침) · visibility(물려받음) · dim(숨김이 기본인데 못 읽는 조건으로 되살아날 수 있다)
-const FREE = Object.freeze({ display: null, visibility: null, dim: false });
-const GONE = Object.freeze({ display: ALL_HIDDEN, visibility: null, dim: false });
-const UNSURE = Object.freeze({ display: ALL_UNSURE, visibility: null, dim: true });
+// 한 태그까지의 보임: display(겹침) · visibility(물려받음)
+const FREE = Object.freeze({ display: null, visibility: null });
+const GONE = Object.freeze({ display: ALL_HIDDEN, visibility: null });
+const UNSURE = Object.freeze({ display: ALL_UNSURE, visibility: null });
+// 태그에 직접 적은 값: { value: true 보임 · false 숨김 · null 모름 (visibility 는 undefined = 물려받음), important }
+const UNREAD = Object.freeze({ value: null, important: true }); // 무엇이 이기는지 읽지 못했다 → 모든 칸 모름
+const WEAK_HIDE = Object.freeze({ value: false, important: false, weak: true }); // `hidden` 속성
 
 function nest(outer, own) {
   if (!own) return outer;
-  let dim = outer.dim || own.dim;
   let visibility = outer.visibility;
   if (own.visibility === ALL_SHOWN) {
     if (outer.visibility) visibility = ALL_SHOWN; // 위쪽에서 가린 것을 이 태그가 다시 보이게 한다
@@ -192,14 +198,11 @@ function nest(outer, own) {
       const above = outer.visibility ? outer.visibility[band] : true;
       if (value === undefined) return above;
       if (value === MAYBE_HIDE) return and3(above, null);
-      if (value === MAYBE_SHOW) {
-        if (above === false) dim = true;
-        return above === true ? true : null;
-      }
+      if (value === MAYBE_SHOW) return above === true ? true : null;
       return value;
     });
   }
-  return { display: mergeBands(outer.display, own.display), visibility, dim };
+  return { display: mergeBands(outer.display, own.display), visibility };
 }
 
 const MAX_DEPTH = 512;
@@ -359,24 +362,33 @@ function layerAt(layer, band) {
   return layer.base;
 }
 
-const newTrack = () => ({
+const newTrack = (inline) => ({
   normal: { base: undefined, rules: [] },
   strong: { base: undefined, rules: [] }, // `!` 가 붙은 것. 안 붙은 것을 언제나 이긴다
+  inline, // 태그에 직접 적은 값(없으면 undefined)
   mayHide: false, // 못 읽는 조건으로 숨길 수 있다
   mayShow: false, // 못 읽는 조건으로 되살릴 수 있다
+  bareShow: false, // 조건 없이 적은 보임(flex · block)이 있다
   touched: false,
 });
+// 이 칸의 값. 센 순서: 태그에 적은 `!important` → 이름의 `!` → (태그에 적은 값 · 이름으로 준 값).
+// 마지막 둘은 꾸밈 틀마다 다르다(부트스트랩의 이름은 `!important` 라 태그에 적은 값을 이긴다) → 서로 다르면 모름.
 const trackAt = (track, band) => {
+  const inline = track.inline;
+  if (inline && inline.important) return inline.value;
   const strong = layerAt(track.strong, band);
-  return strong !== undefined ? strong : layerAt(track.normal, band);
+  if (strong !== undefined) return strong;
+  const normal = layerAt(track.normal, band);
+  if (!inline || normal === inline.value) return normal;
+  return normal === undefined ? inline.value : null;
 };
 
-// 이름들에서 화면 크기별 보임을 읽는다 → { display, visibility, dim }. 크기와 상관있는 이름이 하나도 없으면 null.
+// 이름들과 태그에 직접 적은 값에서 화면 크기별 보임을 읽는다 → { display, visibility }. 보임과 상관있는 것이 없으면 null.
 // 숨김이 '확실'한 것은 가리는 규칙과 되살리는 규칙을 모두 읽었을 때뿐이다. 숨겨 놓고 우리가 못 읽는 조건으로
 // 되살릴 수 있는 이름이 붙어 있으면 그 칸은 숨김이 아니라 모름이다.
-function sizeBands(tokens) {
-  const display = newTrack();
-  const visibility = newTrack();
+function sizeBands(tokens, inlineDisplay, inlineVisibility) {
+  const display = newTrack(inlineDisplay);
+  const visibility = newTrack(inlineVisibility);
   const onlyIn = []; // 이 범위들에서만 보인다
   const patches = []; // { range, value, outside }: 이름으로 읽은 것. outside 면 범위 밖에 건다
   const lifts = []; // 이 범위에서는 숨김이 기본이어도 되살릴 수 있다
@@ -436,8 +448,14 @@ function sizeBands(tokens) {
         if (visibility[layer].base === undefined) visibility[layer].base = true;
         continue;
       }
-      if (layer === "strong" && DISPLAY_SHOW.has(name)) {
-        if (display.strong.base === undefined) display.strong.base = true;
+      if (DISPLAY_SHOW.has(name)) {
+        if (layer !== "strong") display.bareShow = true;
+        else if (display.strong.base === undefined) display.strong.base = true;
+        continue;
+      }
+      if (BOOTSTRAP_SHOW.test(name)) {
+        display.bareShow = true;
+        if (display.normal.base === undefined) display.normal.base = true;
         continue;
       }
     }
@@ -503,73 +521,162 @@ function sizeBands(tokens) {
     // 같은 태그의 숨김을 되살린다고는 보지 않는다(눌러야 열리는 `mobile-menu hidden` 같은 상자를 숨김으로 둔다).
     if (DEVICE_NAME.test(token)) unsure(display, true, false);
   }
-  let dim = false;
+  // `hidden` 속성은 `flex` 같은 이름에 질 수도 있다(꾸밈 틀과 판에 따라 다르다)
+  if (display.inline && display.inline.weak && display.bareShow) display.inline = UNREAD;
   let shownBands = null;
-  if (display.touched) {
-    shownBands = new Array(BAND_COUNT);
-    for (let band = 0; band < BAND_COUNT; band += 1) {
-      let value = trackAt(display, band);
-      if (value === undefined) value = true;
-      if (value === false && lifts.some((range) => inRange(band, range))) {
-        value = null;
-        dim = true;
+  if (display.inline && display.inline.important) {
+    shownBands = display.inline.value === false ? ALL_HIDDEN : display.inline.value === null ? ALL_UNSURE : null;
+  } else {
+    if (display.inline) {
+      if (display.inline.value !== true) display.touched = true; // 숨김이거나 모름
+      else if (display.touched) display.mayShow = true; // 이름으로 숨긴 것을 태그에 적은 보임이 되살릴 수 있다
+    }
+    if (display.touched) {
+      shownBands = new Array(BAND_COUNT);
+      for (let band = 0; band < BAND_COUNT; band += 1) {
+        let value = trackAt(display, band);
+        if (value === undefined) value = true;
+        if (value === false && lifts.some((range) => inRange(band, range))) value = null;
+        if (onlyIn.length && !onlyIn.some((range) => inRange(band, range))) value = false;
+        for (const patch of patches) {
+          if (inRange(band, patch.range) !== patch.outside) value = and3(value, patch.value);
+        }
+        if (display.mayHide && value === true) value = null;
+        if (display.mayShow && value === false) value = null;
+        shownBands[band] = value;
       }
-      if (onlyIn.length && !onlyIn.some((range) => inRange(band, range))) value = false;
-      for (const patch of patches) {
-        if (inRange(band, patch.range) !== patch.outside) value = and3(value, patch.value);
-      }
-      if (display.mayHide && value === true) value = null;
-      if (display.mayShow && value === false) {
-        value = null;
-        dim = true;
-      }
-      shownBands[band] = value;
     }
   }
   let visibleBands = null;
-  if (visibility.touched) {
-    visibleBands = new Array(BAND_COUNT);
-    for (let band = 0; band < BAND_COUNT; band += 1) {
-      let value = trackAt(visibility, band);
-      if (visibility.mayHide && visibility.mayShow) {
-        if (value !== null) dim = dim || value !== true;
-        value = null;
-      } else if (visibility.mayHide) {
-        if (value === true) value = null;
-        else if (value === undefined) value = MAYBE_HIDE;
-      } else if (visibility.mayShow) {
-        if (value === false) {
+  if (visibility.inline && visibility.inline.important) {
+    const value = visibility.inline.value;
+    visibleBands = value === false ? ALL_HIDDEN : value === true ? ALL_SHOWN : value === null ? ALL_UNSURE : null;
+  } else {
+    if (visibility.inline && (visibility.inline.value === false || visibility.inline.value === null)) visibility.touched = true;
+    if (visibility.touched) {
+      visibleBands = new Array(BAND_COUNT);
+      for (let band = 0; band < BAND_COUNT; band += 1) {
+        let value = trackAt(visibility, band);
+        if (visibility.mayHide && visibility.mayShow) {
           value = null;
-          dim = true;
-        } else if (value === undefined) {
-          value = MAYBE_SHOW;
+        } else if (visibility.mayHide) {
+          if (value === true) value = null;
+          else if (value === undefined) value = MAYBE_HIDE;
+        } else if (visibility.mayShow) {
+          if (value === false) value = null;
+          else if (value === undefined) value = MAYBE_SHOW;
         }
+        visibleBands[band] = value;
       }
-      visibleBands[band] = value;
+    } else {
+      const value = trackAt(visibility, 0); // 크기 조건이 없으면 모든 칸이 같다
+      visibleBands = value === true ? ALL_SHOWN : value === null ? ALL_UNSURE : null;
     }
-  } else if (visibility.strong.base === true || visibility.normal.base === true) {
-    visibleBands = ALL_SHOWN;
   }
   if (!shownBands && !visibleBands) return null;
-  return { display: shownBands, visibility: visibleBands, dim };
+  return { display: shownBands, visibility: visibleBands };
 }
 
-// 이 태그가 안쪽을 숨기는가 → { display, visibility, dim }(칸마다 true·false·null). 조건이 없으면 null.
+// 태그에 직접 적은 꾸밈을 선언 하나씩으로 나눈다. 괄호·따옴표 안의 `;` 은 나누는 자리가 아니고, 주석은 뺀다.
+// 따옴표나 괄호가 닫히지 않았으면 broken(어디까지가 선언인지 브라우저와 다르게 읽을 수 있다).
+function styleDeclarations(style) {
+  const parts = [];
+  let text = "";
+  let depth = 0;
+  let quote = "";
+  let broken = false;
+  for (let at = 0; at < style.length; at += 1) {
+    const char = style[at];
+    if (quote) {
+      text += char;
+      if (char === "\\" && at + 1 < style.length) text += style[(at += 1)];
+      else if (char === quote) quote = "";
+      else if (char === "\n") broken = true;
+      continue;
+    }
+    if (char === "/" && style[at + 1] === "*") {
+      const close = style.indexOf("*/", at + 2);
+      at = close < 0 ? style.length : close + 1;
+      text += " ";
+      continue;
+    }
+    if (char === ";" && depth === 0) {
+      parts.push(text);
+      text = "";
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "(" || char === "[" || char === "{") depth += 1;
+    else if ((char === ")" || char === "]" || char === "}") && depth > 0) depth -= 1;
+    text += char;
+    if (char === "\\" && at + 1 < style.length) text += style[(at += 1)];
+  }
+  parts.push(text);
+  return { parts, broken: broken || Boolean(quote) || depth > 0 };
+}
+
+const NO_STYLE = Object.freeze({});
+const GARBLED_STYLE = Object.freeze({ display: UNREAD, visibility: UNREAD });
+
+// 꾸밈에서 보임과 상관있는 속성(display · visibility · content-visibility)의 값을 읽는다.
+// 같은 속성을 여러 번 적었으면 `!important` 가 붙은 것이 이기고, 같은 것끼리는 마지막 것이 이긴다.
+function readStyle(style) {
+  if (!STYLE_WORTH_READING.test(style)) return NO_STYLE; // 대부분의 꾸밈은 여기서 끝난다
+  const { parts, broken } = styleDeclarations(style);
+  if (broken) return GARBLED_STYLE;
+  const read = {};
+  for (const part of parts) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    const name = part.slice(0, colon).trim().toLowerCase();
+    if (name.includes("\\")) return GARBLED_STYLE; // 풀어 읽어야 하는 이름: 어떤 속성인지 읽지 않는다
+    if (name !== "display" && name !== "visibility" && name !== "content-visibility") continue;
+    let text = part.slice(colon + 1).trim().toLowerCase();
+    const important = /!\s*important$/.test(text);
+    if (important) text = text.replace(/!\s*important$/, "").trim();
+    let value = null; // 못 읽는 값(var(…) · 모르는 말)
+    if (name === "display") {
+      if (STYLE_DISPLAY_IGNORED.test(text)) continue;
+      if (text === "none") value = false;
+      else if (STYLE_DISPLAY_SHOWN.test(text)) value = true;
+    } else if (name === "visibility") {
+      if (text === "hidden" || text === "collapse") value = false;
+      else if (text === "visible" || text === "initial") value = true;
+      else if (text === "inherit" || text === "unset") value = undefined;
+    } else if (text === "hidden") {
+      value = false;
+    } else if (/^(?:visible|auto|initial|unset|inherit)$/.test(text)) {
+      value = true;
+    }
+    if (read[name] && read[name].important && !important) continue;
+    read[name] = { value, important };
+  }
+  return read;
+}
+
+// 이 태그가 안쪽을 숨기는가 → { display, visibility }(칸마다 true·false·null). 조건이 없으면 null.
 function hiddenBy(attrs) {
-  if ("hidden" in attrs) return GONE;
-  const style = attrs.style || "";
-  if (style && STYLE_GONE.test(style)) return GONE;
+  const marked = "hidden" in attrs;
+  if (!marked && !attrs.class && !attrs.style) return null;
   const tokens = attrs.class ? attrs.class.toLowerCase().split(/\s+/).filter(Boolean) : [];
   if (tokens.some((token) => HIDDEN_SURE.has(token))) {
     return tokens.some((token) => UNDO_SR_ONLY.test(token)) ? UNSURE : GONE;
   }
-  const own = tokens.length ? sizeBands(tokens) : null;
-  // 태그에 직접 적은 visibility 는 이름으로 준 값을 덮는다(여러 번 적었으면 마지막 것).
-  let declared = "";
-  if (style) for (const found of style.matchAll(STYLE_VISIBILITY)) declared = found[1].toLowerCase();
-  const visibility = declared === "hidden" || declared === "collapse" ? ALL_HIDDEN : declared === "visible" ? ALL_SHOWN : null;
-  if (!visibility) return own;
-  return { display: own ? own.display : null, visibility, dim: own ? own.dim : false };
+  const style = attrs.style ? readStyle(attrs.style) : NO_STYLE;
+  const content = style["content-visibility"];
+  if (content && content.value === false) return GONE; // 안쪽을 그리지 않는다. 이름이나 display 로는 못 푼다
+  if (content && content.value === null) return UNSURE;
+  let display = style.display;
+  if (marked) {
+    // `hidden` 속성은 가장 약한 숨김이다: 태그에 적은 보임이나 이름으로 준 보임이 이길 수 있다
+    if (!display) display = WEAK_HIDE;
+    else if (display.value === true && !display.important) display = UNREAD;
+  }
+  if (!tokens.length) {
+    if (!display && !style.visibility) return null;
+    if (display && display.value === false && !style.visibility) return GONE;
+  }
+  return sizeBands(tokens, display, style.visibility);
 }
 
 /**
@@ -587,9 +694,7 @@ export function readHtml(source) {
     canonical: "",
     baseHref: "",
     h1Raw: 0, // 주석·script·template 밖에 있는 <h1> 수
-    // { hide: 0 | 2 어느 크기에서도 안 보임, bands: 화면 크기별 보임(null 이면 조건 없음),
-    //   dim: 숨김이 기본인데 되살아날 수 있음, key: 내용, logo: 로고 자리인가 }
-    h1: [],
+    h1: [], // { hide: 0 | 2 어느 크기에서도 안 보임, bands: 화면 크기별 보임(null 이면 조건 없음), key: 내용, logo: 로고 자리인가 }
     jsonLd: [],
     tagManager: false, // 태그 관리자(GTM)를 쓴다 → 검색용 정보를 나중에 넣을 수 있다
     ldInjected: false, // 스크립트가 검색용 정보(ld+json)를 만들어 넣는 흔적이 있다
@@ -623,7 +728,7 @@ export function readHtml(source) {
     // 글 없이 그림만 든 h1 은 로고로 본다.
     const logo = heading.logo || (!text && heading.images.length > 0);
     const never = !key || Boolean(heading.bands && heading.bands.every((value) => value === false));
-    if (page.h1.length < 50) page.h1.push({ hide: never ? 2 : 0, bands: heading.bands, dim: heading.dim, key, logo });
+    if (page.h1.length < 50) page.h1.push({ hide: never ? 2 : 0, bands: heading.bands, key, logo });
     heading = null;
   };
   const finishAnchor = () => {
@@ -679,7 +784,7 @@ export function readHtml(source) {
       page.h1Raw += 1;
       // 머리 영역 안이거나 첫 화면으로 가는 링크 안이면 로고 자리로 본다.
       const bands = mergeBands(shown.display, shown.visibility); // 자리도 있고 가려지지도 않아야 보인다
-      heading = { bands, dim: shown.dim, parts: [], images: [], logo: chrome || Boolean(anchor && isHomeHref(anchor.href)) };
+      heading = { bands, parts: [], images: [], logo: chrome || Boolean(anchor && isHomeHref(anchor.href)) };
     } else if (name === "a") {
       finishAnchor();
       if (heading && isHomeHref(attrs.href)) heading.logo = true; // h1 안에 첫 화면으로 가는 링크
@@ -1216,10 +1321,10 @@ function h1Verdict(home) {
   if (!live.length) return unknown(key, "hidden"); // 빈 h1 이거나 어느 크기에서도 안 보인다
   const at = (item, band) => (item.bands ? item.bands[band] : true);
   if (live.length === 1) {
-    // 하나뿐이면 화면 크기별 이름이 있다는 것만으로는 숨김이 아니다. 보이는 크기가 하나도 확실하지 않으면서
-    // 숨는 크기가 있거나, 숨김이 기본인데 못 읽는 조건으로만 되살아날 때(숨겨 둔 제목일 수 있다) 단정하지 않는다.
-    const { bands, dim } = live[0];
-    return bands && !bands.includes(true) && (bands.includes(false) || dim) ? unknown(key, "hidden") : good(key);
+    // 하나뿐이면 조건이 아예 없거나(보통 h1), 확실히 보이는 크기가 하나라도 있을 때만 정상이다.
+    // 조건은 붙어 있는데 보이는 크기가 하나도 확실하지 않으면(숨김이거나 모름뿐) 정상이라고 하지 않는다.
+    const { bands } = live[0];
+    return bands && !bands.includes(true) ? unknown(key, "hidden") : good(key);
   }
   // 둘 이상인데 크기 조건이 붙은 것과 안 붙은 것이 섞여 있다. 한쪽에만 크기별 이름이 있다는 것은
   // PC용·휴대폰용 제목을 따로 두었다는 신호이고, 표시가 없는 쪽은 우리가 읽지 못하는 방식(꾸밈 파일의

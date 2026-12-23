@@ -189,7 +189,7 @@ export function createSupabaseStore(supabaseAdmin) {
       return (await call(RPC.connect, { p_property: id, p_expected_host: expectedHost, p_expected_google_site: expectedGoogleSite ?? null, p_patch: { ...patch } })) === true;
     },
     // 작업 표를 쥔 실행만 쓸 수 있는 상태 저장(RUN_COLUMNS 의 칸만). 표가 내 것이 아니면 false —
-    // 늦게 끝난 옛 실행이 새 실행의 상태를 덮지 못한다.
+    // 늦게 끝난 옛 실행이 새 실행의 상태를 덮지 못한다. patch 가 빈 객체면 아무 칸도 바꾸지 않고 표가 내 것인지만 답한다.
     async patchRun(id, token, patch) {
       return (await call(RPC.patchRun, { p_property: id, p_token: token, p_patch: { ...patch } })) === true;
     },
@@ -448,6 +448,7 @@ export function createMemoryStore(seed = {}) {
       if (!patch || keys.some((key) => !RUN_COLUMNS.includes(key))) throw bad(BAD_ARGUMENT);
       const found = propertyOf(id);
       if (!found || !runOf(id, token)) return false;
+      if (!keys.length) return true; // 빈 저장: 아무 칸도 바꾸지 않고 표가 내 것인지만 본다
       const next = { ...found, ...copy(patch) };
       if (!["perm", "ok", "error"].includes(next.state) || !(isMissing(next.error_since) || isDay(next.error_since))) throw bad();
       Object.assign(found, copy(patch), { updated_at: now() });

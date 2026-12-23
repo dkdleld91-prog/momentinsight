@@ -333,6 +333,24 @@ test("점검이 도는 사이 처음 연결된 곳은 '남은 곳'으로 잡혀,
   assert.ok(searchConsole.calls.some((call) => call.startsWith("daily:all:")));
 });
 
+test("남은 곳을 다시 세지 못했고 센 값이 0 이어도 한 번 더 부르게 한다(그 사이 새로 연결된 곳을 놓치지 않는다)", async () => {
+  const store = createMemoryStore({ properties: [property("a")] });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  let reads = 0;
+  const flaky = new Proxy(store, { get: (target, key) => (key === "listProperties"
+    ? async () => { reads += 1; if (reads === 2) throw new StoreError("08006"); return target.listProperties(); }
+    : target[key]) });
+  const first = await runSiteVisibilityCron({ store: flaky, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.deepEqual({ collected: first.collected, checks: first.checks, remaining: first.remaining }, { collected: 1, checks: 1, remaining: 1 });
+  const googleCalls = searchConsole.calls.length;
+  // 다시 부르면 이미 한 곳은 바깥에 다시 묻지 않고 0 으로 끝난다
+  const second = await runSiteVisibilityCron({ store: flaky, searchConsole, checkHomepage, nowMs: NOW_MS + 61_000 });
+  assert.equal(second.remaining, 0);
+  assert.equal(searchConsole.calls.length, googleCalls);
+  assert.equal(checkHomepage.calls.length, 1);
+});
+
 test("남은 곳을 다시 세지 못하면(끝에서 목록을 못 읽음) 도는 동안 센 값을 쓴다", async () => {
   const store = createMemoryStore({ properties: [property("a")] });
   const token = await store.beginRun(property("a").id, 120, NOW_MS);

@@ -165,13 +165,14 @@ export async function runSiteVisibilityCron({
 
   // 남은 곳은 끝에서 다시 읽어 센다: 오늘 아직 시도하지 않은 수집·점검의 수.
   // 도는 사이 새로 연결된 곳(점검이 돌던 중이라 첫 수집이 밀린 곳)도 여기서 잡혀 잠시 뒤 다시 불린다.
-  // 다시 읽지 못하면 위에서 센 값을 쓴다.
+  // 다시 읽지 못하면 위에서 센 값을 쓰되 적어도 1 로 알린다 — 그 사이 새로 연결된 곳이 있었는지 모르므로
+  // 한 번 더 부르게 한다(다음 부름의 첫 읽기가 판정한다. 이미 시도한 곳은 바깥에 다시 묻지 않는다).
   summary.remaining = collectLeft + checkLeft + again;
   try {
     const fresh = await store.listProperties();
     summary.remaining = collectDueOf(fresh).length + checkDueOf(fresh).length;
   } catch {
-    // 센 값 그대로
+    summary.remaining = Math.max(summary.remaining, 1);
   }
   return summary;
 }

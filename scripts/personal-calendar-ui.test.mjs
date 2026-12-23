@@ -346,7 +346,8 @@ test("admin exposes 내 캘린더 as the 14th screen, right after 업무 운영"
   // 15번째 화면은 총관리자 전용 "운영 공지"(공지 팝업 편집, 대표 결정 2026-09-18)다.
   // 16번째 화면은 C 30일 순위(쿠팡, 대표 승인 2026-10-16)다.
   // 17번째 화면은 검색어 트렌드(대표 지시 2026-11-09)다.
-  assert.equal(screens.length, 17);
+  // 18번째 화면은 총관리자 전용 검색·AI 노출(대표 승인 2026-12-23)이다.
+  assert.equal(screens.length, 18);
   assert.ok(screens.includes("my-calendar"));
 });
 
@@ -1672,7 +1673,8 @@ test("the 업무 운영 menu is hidden for team sessions and its hash routes to 
   // 2026-09-18: 총관리자 전용 "운영 공지" 화면이 더해져 15개다.
   // 2026-10-16: C 30일 순위(쿠팡, 대표 승인) 화면이 더해져 16개다.
   // 2026-11-09: 검색어 트렌드 화면이 더해져 17개다.
-  assert.equal(screens.length, 17, "메뉴 taxonomy 는 그대로여야 합니다.");
+  // 2026-12-23: 총관리자 전용 검색·AI 노출 화면이 더해져 18개다.
+  assert.equal(screens.length, 18, "메뉴 taxonomy 는 그대로여야 합니다.");
   assert.ok(screens.includes("work"));
 
   // 감추는 일만 JS 가 한다. 판정은 역할 하나뿐이다.

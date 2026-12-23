@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/mi-coupang-rank.css?v=c30-v8" />
 <link rel="stylesheet" href="/mi-related-keywords.css?v=rq-v5-20261019" />
     <link rel="stylesheet" href="/mi-search-trend.css?v=st-v2-20261109" />
+<link rel="stylesheet" href="/mi-site-visibility.css?v=sv-v1-20261223" />
 <section id="mi-admin" class="mi-admin-wrap is-locked">
   <style>
     #mi-admin,
@@ -12995,6 +12996,8 @@
           <a href="#mi-admin-keyword" data-mi-admin-screen="keyword">키워드 조회</a>
           <a href="#mi-admin-related-keywords" data-mi-admin-screen="related-keywords">연관 키워드 조회</a>
               <a href="#mi-admin-search-trend" data-mi-admin-screen="search-trend">검색어 트렌드</a>
+          <!-- 검색·AI 노출 1단계는 총관리자에게만 보인다(대표 승인 2026-12-23). 세션 확인 전에는 숨겨 둔다. -->
+          <a href="#mi-admin-site-visibility" data-mi-admin-screen="site-visibility" data-site-visibility-nav hidden>검색·AI 노출</a>
         </div>
 
         <div class="mi-nav-group">
@@ -14719,6 +14722,10 @@
           </article>
         </section>
 
+        <section class="mi-view" data-mi-admin-view="site-visibility" id="mi-admin-site-visibility">
+          <div data-site-visibility-root></div>
+        </section>
+
         <section class="mi-view" data-mi-admin-view="coupang-rank-tracking" id="mi-admin-coupang-rank-tracking">
           <header class="mi-head mi-coupang-rank-screen-head"><div>
             <span class="mi-kicker">쿠팡 30일 순위</span><h1>쿠팡 검색 일반 순위를 30일 기록합니다.</h1>
@@ -14999,6 +15006,7 @@
   <script src="/mi-related-keywords-xlsx.js?v=rq-xlsx-v2-20261019"></script>
   <script src="/mi-related-keywords.js?v=rq-v6-20261019"></script>
     <script src="/mi-search-trend.js?v=st-v2-20261109"></script>
+  <script src="/mi-site-visibility.js?v=sv-v1-20261223"></script>
   <script>
     (function () {
       // 옵션 확인 버튼(2.1.0)이 연 새 탭의 대기값(#mi-optfill=…)은 해시 라우터·로그인 복원보다 먼저, 동기로 받아 둔다
@@ -21918,6 +21926,7 @@
         // C 30일 순위는 총관리자 전용(대표 결정 2026-10-23). 아래 await(광고주 자료 받기) 전에 운영팀이면
         // C 메뉴를 숨기고 C 화면에서 홈으로 보낸다. 잠금을 푼 뒤 여기까지 await 가 없어 C 머리글이 그려지지 않는다.
         applyCoupangRankSession();
+        applySiteVisibilitySession();
         // 넛지는 "새 세션이 적용되고 화면이 열린 직후" 여기서 한 번 평가한다.
         // 아래 역할별 분기에는 await 와 adminSessionIsCurrent 게이트가 있어서, 이미 착지한
         // 뒤에도 함수 마지막 줄까지 가지 못하는 경로가 있다(화면 안 로그아웃 → 코드 재로그인).
@@ -21980,6 +21989,8 @@
         syncPersonalCalendarMenu();
         discardCoupangRank();
         syncCoupangRankMenu();
+        discardSiteVisibility();
+        syncSiteVisibilityMenu();
         root.classList.add("is-locked");
         root.classList.remove("is-authed");
         syncGlobalAdvertiserTargetFromPublicCode();
@@ -22397,6 +22408,52 @@
         setSiteNoticeStatus(payload.active ? "저장했습니다. 지금부터 로그인하는 모든 화면에 뜹니다." : (payload.editable && !payload.editable.enabled ? "저장했습니다. 표시가 꺼져 있어 팝업은 뜨지 않습니다." : "저장했습니다. 표시 기간이 되면 자동으로 뜹니다."), "ok");
       }
 
+      var siteVisibilityController = null;
+
+      // 검색·AI 노출 1단계는 총관리자 전용이다(대표 승인 2026-12-23). 서버도 총관리자 세션이 아니면 거절한다.
+      function siteVisibilityMenuVisible() {
+        return secureSession.role === "owner";
+      }
+
+      function syncSiteVisibilityMenu() {
+        var link = root.querySelector("a[data-site-visibility-nav]");
+        if (link) link.hidden = !siteVisibilityMenuVisible();
+      }
+
+      function siteVisibilityViewActive() {
+        var view = root.querySelector('[data-mi-admin-view="site-visibility"]');
+        return Boolean(view && view.classList.contains("is-active"));
+      }
+
+      // 로그아웃·총관리자가 아닌 세션: 붙어 있던 화면과 받아 둔 자료를 지운다.
+      function discardSiteVisibility() {
+        if (!siteVisibilityController) return;
+        try {
+          siteVisibilityController.destroy();
+        } catch (error) {}
+        siteVisibilityController = null;
+      }
+
+      function mountSiteVisibility() {
+        var host = root.querySelector("[data-site-visibility-root]");
+        if (!host || !siteVisibilityMenuVisible() || !window.MomentSiteVisibility) return;
+        if (!siteVisibilityController) siteVisibilityController = window.MomentSiteVisibility.mount(host, { fetch: miFetch });
+        siteVisibilityController.show();
+      }
+
+      // 세션을 적용한 직후(activateAdminSession)와 세션이 확인될 때마다(mi:rank-auth-ready) 메뉴와 화면을 역할에 맞춘다.
+      function applySiteVisibilitySession() {
+        syncSiteVisibilityMenu();
+        if (siteVisibilityMenuVisible()) {
+          if (siteVisibilityViewActive()) mountSiteVisibility();
+          return;
+        }
+        discardSiteVisibility();
+        if (siteVisibilityViewActive() && secureSession.role) setScreen("home", false);
+      }
+
+      window.addEventListener("mi:rank-auth-ready", applySiteVisibilitySession);
+
       var coupangRankController = null;
 
       // C 30일 순위(쿠팡)는 총관리자 전용이다(대표 결정 2026-10-23). 운영팀·광고주에게는 메뉴도 화면도 없다
@@ -22538,6 +22595,8 @@
         var rejectedNoticeTarget = target === "site-notice" && secureSession.role !== "owner";
         // C 30일 순위(쿠팡)는 세션을 확인한 뒤에만 거절한다. 세션 복원 전 첫 화면에서는 해시를 남긴다(P6).
         var rejectedCoupangTarget = target === "coupang-rank-tracking" && Boolean(secureSession.role) && !coupangRankMenuVisible();
+        // 검색·AI 노출도 총관리자 전용이다. 세션 복원 전 첫 화면에서는 해시를 남긴다.
+        var rejectedSiteVisibilityTarget = target === "site-visibility" && Boolean(secureSession.role) && secureSession.role !== "owner";
         // 대표실은 업무 운영 화면을 실장 화면 안으로 옮긴다. 옛 주소(#mi-admin-work)로 들어와도 빈 화면 대신 실장 화면을 연다.
         var embeddedWorkTarget = target === "work" && isWorkSectionEmbedded();
         if (rejectedProductRankTarget) target = "home";
@@ -22550,6 +22609,7 @@
         if (rejectedWorkTarget) target = "my-calendar";
         if (rejectedNoticeTarget) target = "home";
         if (rejectedCoupangTarget) target = "home";
+        if (rejectedSiteVisibilityTarget) target = "home";
         if (embeddedWorkTarget) target = "owner-assistant";
         var views = root.querySelectorAll("[data-mi-admin-view]");
         var links = root.querySelectorAll("[data-mi-admin-screen]");
@@ -22581,6 +22641,7 @@
         if (target === "my-calendar") mountPersonalCalendar();
         else unmountPersonalCalendar();
         if (target === "coupang-rank-tracking") mountCoupangRank();
+        if (target === "site-visibility") mountSiteVisibility();
         if (shouldPushHash) {
           var nextHash = "#mi-admin-" + target;
           if (window.location.hash !== nextHash) window.location.hash = nextHash;

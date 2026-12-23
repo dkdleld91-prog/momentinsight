@@ -80,7 +80,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; frame-src 'none'; script-src 'self' https://www.googletagmanager.com 'sha256-4pdN5WKw6bmamfSuwA37DEs8HEz49xnguG/EBbG4pyY=' 'sha256-8v7lLx012dYrETkx1yogYtN0+62UYnGnb6D3AqZgIDk=' 'sha256-jX9GVkkRqW+bNZi4jO9cuPVtoC07NgU2qT5uoviO+xA=' 'sha256-5PKpzB3Dv8F9acd+qfd1nrGiUx8ot2K4TsiUK9QFtyI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self' data:; media-src 'self'; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; frame-src 'none'; script-src 'self' https://www.googletagmanager.com 'sha256-4pdN5WKw6bmamfSuwA37DEs8HEz49xnguG/EBbG4pyY=' 'sha256-8v7lLx012dYrETkx1yogYtN0+62UYnGnb6D3AqZgIDk=' 'sha256-l0CkA5YWLflH07hB9Yz0IdLAvVaydRIwSGtgD25P8f0=' 'sha256-5PKpzB3Dv8F9acd+qfd1nrGiUx8ot2K4TsiUK9QFtyI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self' data:; media-src 'self'; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
         }
       ]
     },

@@ -803,3 +803,57 @@ from public.coupang_rank_settings s where s.id = 1;
 ### GitHub 예약 실행 60일 규칙
 공개 저장소는 60일 동안 활동이 없으면 예약 워크플로가 자동으로 꺼진다(플레이스 순위 수집이 완전히 멈춘다). 45일 넘게
 main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크플로의 **Enable workflow** 를 누른다.
+
+## 검색·AI 노출 (2026-12-23, 1단계 — 총관리자 전용)
+
+관리자 메뉴 '검색·AI 노출'. 등록한 홈페이지의 구글 검색 노출·클릭·평균 순위·AI 노출을 하루 한 번 받아 최근 28일과 직전 28일로
+보여 주고, 홈페이지 7항목(접속·검색 허용·제목·큰 제목·검색용 정보·자주 묻는 질문·사이트맵)을 하루 한 번 점검한다.
+1단계는 총관리자만 본다. 광고주 공개는 2단계다(`publish`·`hide` 는 409 "2단계에서 엽니다."). 순위 수집(N30·플레이스·쿠팡)과는
+표·경로·크론이 모두 따로다.
+
+### 구성
+| 무엇 | 자리 |
+|---|---|
+| 화면 API | `/api/site-visibility` (총관리자 세션만, `src/server/handlers/site-visibility.mjs`) |
+| 매일 수집 | `/api/site-visibility-cron` (크론 비밀키, `src/server/handlers/site-visibility-cron.mjs`) ← GitHub Actions `Site Visibility Collect` KST 06:10 |
+| 구글 | 서치콘솔 API 읽기 전용(`webmasters.readonly`), 서비스 계정. Vercel 환경 변수 `MI_GSC_SERVICE_ACCOUNT`(열쇠 JSON 통째 또는 base64) |
+| 표 7개 | `site_visibility_properties`·`_daily`·`_items`·`_checks`·`_questions`·`_changes`, `ai_answer_logs` (`docs/sql/site-visibility-1-tables.sql`) |
+| 화면 | `public/mi-site-visibility.js`·`.css`, 관리자 `#site-visibility` |
+
+### 켜는 순서 (어긋나도 다른 기능은 그대로다)
+1. **Supabase SQL 편집기용**: `docs/sql/site-visibility-1-tables.sql` 실행 → `site-visibility-1-tables.verify-applied.sql` 결과 `tables 7 | rls_on 7 | open_to_public 0`.
+2. 대표가 Vercel → Settings → Environment Variables(Production)에 `MI_GSC_SERVICE_ACCOUNT` 를 넣는다(열쇠 값은 대표만 다룬다. 저장소·채팅·로그에 적지 않는다).
+3. 배포(환경 변수는 새 배포부터 읽힌다).
+4. 화면에서 홈페이지 추가 → 구글 서치콘솔 '설정 → 사용자 및 권한'에 서비스 계정 메일을 '제한됨'으로 추가 → 화면 [연결 확인].
+
+| 빠진 것 | 화면 | 매일 수집 |
+|---|---|---|
+| 표(1번) | "DB 표를 만들기 전입니다." | `ready:false`, 경고만(실패 아님) |
+| 열쇠(2번) | '구글 연결 설정 전' | `configured:false`. 연결된 곳이 있으면 실패로 끝난다 |
+| 서치콘솔 권한(4번) | '권한 필요' | `google_permission_denied` |
+
+### 숫자 규칙
+- 날짜는 구글 기준(미국 태평양 시간) 하루다. 확정된 날까지만 저장한다: 구글이 '집계 중 첫날'을 알리면 그 전날, 아니면 (마지막 확정 줄 날짜, 구글 오늘 − 3일) 중 늦은 날.
+  답의 앞뒤가 안 맞으면 그날은 저장하지 않고 다음 날 다시 본다. 확정일은 뒤로 가지 않는다. 최근 7일은 매일 다시 읽어 덮어쓴다.
+- 평균 순위는 구글의 전체 평균을 쓰지 않고 날짜 줄(노출 가중)에서 직접 셈한다. 클릭률은 참고 숫자다.
+- AI 노출은 2026-05-18 뒤만 있고 검색어·순위가 없다. 2026-11-09~11 구글 쪽 과소 집계 때문에 AI 28일 비교는 2027-01-06 뒤 창부터 보인다.
+- 많이 나온 검색어·쪽(`site_visibility_items`)은 통째로 다시 받는 목록이라 백업하지 않는다. 나머지 6개 표는 `scripts/db-export.mjs` 가 매일 백업한다.
+
+### 매일 수집이 실패로 끝났을 때 (GitHub 메일)
+실행 기록에는 건수와 코드만 남는다(공개 저장소 — 홈페이지 주소·검색어·광고주 이름은 남기지 않는다). 어느 곳인지는 관리자 화면 목록의 상태로 본다.
+| 코드 | 뜻 | 할 일 |
+|---|---|---|
+| `google_no_response` | 구글이 답하지 않음(일시) | 다음 날 자동 재시도. 사흘 이어지면 화면 [다시 수집] |
+| `google_unconfigured` | 서버에 열쇠가 없음·읽지 못함 | 위 2번 확인 후 재배포 |
+| `google_permission_denied` · `google_site_missing` | 서치콘솔에서 서비스 계정이 빠졌거나 속성이 바뀜 | 서치콘솔 권한 다시 추가 → [연결 확인] |
+| `check_failed` | 홈페이지 점검을 끝내지 못함 | 다음 날 자동 재시도 |
+| `internal` | 우리 쪽 오류(DB 등) | Vercel 함수 로그 확인 |
+| `remaining` > 0 | 4분 안에 다 못 함 | 워크플로가 최대 6번 이어 부른다. 그래도 남으면 곳 수가 는 것 — 나눠 돌리기를 검토 |
+
+- 같은 날 다시 불러도 이미 시도한 곳은 건너뛴다(구글·홈페이지에 하루 한 번만 묻는다). 손으로 다시 받으려면 화면 [다시 수집]·[다시 점검].
+- 홈페이지 점검은 한 곳에 요청 최대 14번·75초까지다. 내부 주소(숫자 IP·localhost·사설망)와 네이버 계열 주소는 등록·접속하지 않는다.
+- 이 워크플로도 'GitHub 예약 실행 60일 규칙' 대상이다.
+
+### 되돌리기
+- 화면·경로: 앞 배포로 되돌린다(위 '웹 배포 되돌리기'). 표는 남아도 해가 없다.
+- 표까지 지우기: `docs/sql/site-visibility-1-tables.rollback.sql` — **쌓인 숫자와 기록이 지워진다. 대표 승인 뒤에만.**

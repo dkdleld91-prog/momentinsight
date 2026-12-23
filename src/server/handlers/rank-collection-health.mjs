@@ -104,10 +104,28 @@ const FAILSAFE_LANE = Object.freeze({ lastSuccessAt: null, stalledMinutes: 0, qu
 // 실패하면 레인 claim(primary_seen_at)은 매분 갱신되는데 커밋은 0 이다. 그 상태에서
 // 상품 실패 경로가 next_check_at 을 +5분씩 재갱신해 아래 queueStalled 조건 (1)이 영원히
 // 거짓이 되므로, 기존 8키 어디에도 정지가 드러나지 않았다(ok:true·크론 202 지속).
+// 2026-12-23(안정화 1차): 그 뒤에 다섯 키를 더 붙인다. 앞 5키의 이름·순서·의미는 불변이고 ok 도 그대로다.
+//   commitGapOver45m·3h·12h·24h — 커밋 나이가 그 시간 이상인가(활성 상품 추적기 > 0). commitStalled 와
+//                          달리 쉬는 시간(cooldown)·수동 정지에도 누르지 않는 사실값이다. 11-20 처럼 쉬는
+//                          시간이 되풀이되는 정지에서 commitStalled 는 켜졌다 꺼지기를 반복해 휴대폰에
+//                          가짜 "복구" 알림이 간다. 단계는 누적이라 12h 가 참이면 45m·3h 도 참이다 —
+//                          글자가 있는지만 보는 외부 모니터가 단계마다 한 번씩 다시 알릴 수 있다.
+//   pauseKind            — 지금 수집이 멈춰 있는 까닭 한 낱말: "none" | "cooldown"(정해진 시간만큼 쉬는 중) |
+//                          "manual"(사람이 멈춤·1건 검증) | "recovery"(사람이 풀어야 함) | "unknown"(못 읽음).
+//                          무인증 공개 표면이므로 차단 코드·기기 이름·시각은 담지 않는다.
+const COMMIT_GAP_TIERS = Object.freeze([
+  ["commitGapOver45m", WORKER_COMMIT_STALL_MINUTES],
+  ["commitGapOver3h", 180],
+  ["commitGapOver12h", 720],
+  ["commitGapOver24h", 1440],
+]);
+const PAUSE_KINDS = new Set(["none", "cooldown", "manual", "recovery", "unknown"]);
 const FAILSAFE_PRODUCT_LANE = Object.freeze({
   ...FAILSAFE_LANE,
   lastCommitAgeMinutes: null,
   commitStalled: false,
+  ...Object.fromEntries(COMMIT_GAP_TIERS.map(([key]) => [key, false])),
+  pauseKind: "unknown",
 });
 
 // trackers 집계 정수의 안전 변환. 공개 값은 null·NaN·음수·무한대를 0 으로 접지만,
@@ -235,6 +253,15 @@ export function rankCollectionHealthBody(input = {}) {
   const commitSignals = { lastSuccessAt: input.lastSuccessAt, lastCheckedAt: input.productLastCheckedAt, now };
   const lastCommitAgeMinutes = commitAgeMinutes(commitSignals);
   const commitStalled = !recoverySuppressed && activeProduct > 0 && workerCommitStalledFromSignals(commitSignals);
+  // 멈춤 단계는 recoverySuppressed 로 누르지 않는다(위 COMMIT_GAP_TIERS 주석). 활성 추적기 수를 못 읽어
+  // 0 으로 접힌 동안에는 "추적기가 없다"로 보지 않는다 — 그러면 정지 중에 단계가 잠깐 거짓이 되어
+  // 가짜 복구 알림이 나간다. 다른 보조 집계의 실패는 상관없다(추적기가 정말 0 이면 0 이다).
+  const commitGapCounts = activeProduct > 0 || input.activeProductKnown === false;
+  const commitGaps = Object.fromEntries(COMMIT_GAP_TIERS.map(([key, minutes]) => [
+    key,
+    commitGapCounts && lastCommitAgeMinutes !== null && lastCommitAgeMinutes >= minutes,
+  ]));
+  const pauseKind = PAUSE_KINDS.has(input.pauseKind) ? input.pauseKind : "unknown";
   // 레인별 표면. 이력이 없는 레인(lastCheckedAt=0)은 최악-레인 후보에서 빠지는 것과 같은
   // 이유로 안전값이다. queueStalled 는 최상위와 같은 deliberateStop 억제를 받는다(OR 불변식).
   // 상품 레인의 커밋 축 두 키는 레인 3키와 별도 재료(코디네이션 last_success_at + 상품
@@ -247,7 +274,7 @@ export function rankCollectionHealthBody(input = {}) {
       queueStalled: found.laneStalled && !recoverySuppressed,
     };
     if (key !== "product") return base;
-    return { ...base, lastCommitAgeMinutes, commitStalled };
+    return { ...base, lastCommitAgeMinutes, commitStalled, ...commitGaps, pauseKind };
   };
   const queueStalled = lanes.some((lane) => lane.laneStalled) && !recoverySuppressed;
   // workerOutdated 도 실행 자체가 의도적으로 멈춘 동안에는 복구 신호로 내지 않는다.
@@ -295,7 +322,7 @@ export function rankCollectionHealthBody(input = {}) {
   };
 }
 
-// 503 본문과 조회 실패 시 쓰는 안전값. 200 과 같은 모양이다(상품 레인은 5키).
+// 503 본문과 조회 실패 시 쓰는 안전값. 200 과 같은 모양이다(상품 레인은 10키).
 function failSafeLanes() {
   return Object.fromEntries(LANE_KEYS.map((key) => [
     key,
@@ -330,6 +357,17 @@ export function workerRecoverySuppressedFromRow(row, now) {
     || String(row?.circuit_reason || "").trim().toLowerCase() === MANUAL_RECOVERY_CIRCUIT_REASON;
 }
 
+// 멈춘 까닭을 한 낱말로만 낸다(2026-12-23). 판정 재료는 위 두 함수와 같은 두 칸(cooldown_until·
+// circuit_reason)이라 recoverySuppressed 가 참이면 반드시 "none" 이 아니다(시험이 대조한다).
+// 사람이 할 일이 있는 쪽을 먼저 말한다: 풀어야 함 > 사람이 멈춤 > 쉬는 중.
+export function workerPauseKindFromRow(row, now) {
+  if (!row) return "unknown";
+  const reason = String(row.circuit_reason || "").trim().toLowerCase();
+  if (reason === MANUAL_RECOVERY_CIRCUIT_REASON) return "recovery";
+  if (DELIBERATE_CIRCUIT_REASONS.has(reason)) return "manual";
+  return deliberateWorkerStopFromRow(row, now) ? "cooldown" : "none";
+}
+
 export function workerControlHealthyFromRow(row, now) {
   return !workerRecoverySuppressedFromRow(row, now);
 }
@@ -353,6 +391,7 @@ const EMPTY_COORDINATION_OBSERVATION = Object.freeze({
   deliberateStop: false,
   recoverySuppressed: false,
   controlHealthy: true,
+  pauseKind: "unknown",
   primarySeenAt: "",
   lastSuccessAt: "",
   reliable: true,
@@ -372,6 +411,7 @@ function coordinationObservationFromRow(data, now, fullObservation) {
     deliberateStop,
     recoverySuppressed: workerRecoverySuppressedFromRow(data, now),
     controlHealthy: workerControlHealthyFromRow(data, now),
+    pauseKind: workerPauseKindFromRow(data, now),
     primarySeenAt: String(data.primary_seen_at || ""),
     lastSuccessAt: String(data.last_success_at || ""),
     reliable: fullObservation,
@@ -752,6 +792,7 @@ export default {
         deliberateStop: coordination.deliberateStop,
         recoverySuppressed: coordination.recoverySuppressed,
         controlHealthy: coordination.controlHealthy,
+        pauseKind: coordination.pauseKind,
         primarySeenAt: coordination.primarySeenAt,
         // 코디네이션 행의 last_success_at 이다. 위 lanes 에서 나오는 출력 키
         // lastSuccessAt 과 이름만 같을 뿐 서로 섞이지 않는다. 이 값은 커밋 축
@@ -764,6 +805,7 @@ export default {
         lastRunRuntimeVersion: lastRunObservation.value,
         lastSignatureAt: lastSignatureObservation.value,
         monitoringReliable,
+        activeProductKnown: activeProductObservation.reliable === true,
         trackers: {
           neverFound: neverFoundObservation.value,
           stuck: stuckObservation.value,

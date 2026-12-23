@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { Readable } from "node:stream";
@@ -216,6 +217,80 @@ test("keeps the typed rank provider configuration response", () => {
   }));
 
   assert.equal(result, null);
+});
+
+// 2026-12-23: 다섯 코드가 모두 500 SERVER_ERROR 로 바뀌어 GitHub 실패 메일 21통에 원인이 없었다.
+test("keeps the rank worker failure codes with fixed text and no handler text", () => {
+  for (const [code, status] of [
+    ["NAVER_RANK_WORKER_SILENT", "worker_silent"],
+    ["NAVER_RANK_WORKER_SIGNAL_UNKNOWN", "worker_signal_unknown"],
+    ["NAVER_RANK_WORKER_OUTDATED", "worker_outdated"],
+    ["NAVER_RANK_WORKER_NO_COMMIT", "worker_no_commit"],
+    ["NAVER_RANK_WORKER_WAKE_FAILED", ""],
+  ]) {
+    const payload = {
+      ok: false, code, message: "relation \"private_table\" detail", claimed: 7, extra: { row: "private" }, requestId: "req_12345678",
+      ...(status ? { sourceStatus: { shoppingRank: { status, internal: "private" } } } : {}),
+    };
+    const safe = safeErrorPayload(new Response(null, { status: 503 }), JSON.stringify(payload));
+    assert.equal(safe.status, 503, code);
+    assert.deepEqual(Object.keys(safe.body).sort(), ["claimed", "code", "message", "ok", "requestId", ...(status ? ["sourceStatus"] : [])].sort(), code);
+    assert.equal(safe.body.code, code);
+    assert.equal(safe.body.claimed, 0);
+    assert.doesNotMatch(JSON.stringify(safe.body), /private/u);
+    if (status) assert.deepEqual(safe.body.sourceStatus, { shoppingRank: { status } });
+    // 모양이 다르면 예전처럼 봉인한다: 다른 상태 코드 · 짝이 안 맞는 상태 · ok 가 false 아님 · 비밀 문자열.
+    const seal = (body, httpStatus = 503) => safeErrorPayload(new Response(null, { status: httpStatus }), JSON.stringify(body));
+    assert.equal(seal(payload, 500).body.code, "SERVER_ERROR", code);
+    assert.equal(seal({ ...payload, sourceStatus: { shoppingRank: { status: "other" } } }).body.code, "SERVER_ERROR", code);
+    assert.equal(seal({ ...payload, ok: true }).body.code, "SERVER_ERROR", code);
+    assert.equal(seal({ ...payload, message: "SUPABASE_SERVICE_ROLE_KEY=abc" }).body.code, "SERVER_CONFIGURATION_PENDING", code);
+  }
+});
+
+test("rejects rank worker failures whose status only matches after coercion", () => {
+  const sealed = (code, extra) => safeErrorPayload(new Response(null, { status: 503 }), JSON.stringify({ ok: false, code, message: "x", ...extra })).body.code;
+  assert.equal(sealed("NAVER_RANK_WORKER_SILENT", { sourceStatus: { shoppingRank: { status: ["worker_silent"] } } }), "SERVER_ERROR");
+  assert.equal(sealed("NAVER_RANK_WORKER_SILENT", {}), "SERVER_ERROR");
+  for (const status of [false, 0, [], "", null]) {
+    assert.equal(sealed("NAVER_RANK_WORKER_WAKE_FAILED", { sourceStatus: { shoppingRank: { status } } }), "SERVER_ERROR", String(status));
+  }
+});
+
+// 핸들러가 실제로 만드는 실패를 그대로 봉인기에 넣는다 — 한쪽만 이름을 바꾸면 여기서 걸린다.
+test("the rank worker failure contract matches what the cron handler really returns", async () => {
+  const cron = await import("../src/server/handlers/naver-rank-cron.mjs");
+  const now = new Date("2026-12-23T04:30:00Z"); // 슬롯 유예 밖(13:30 KST)
+  const at = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString();
+  // 코디네이션 한 행만 돌려주는 가짜. 상품 표 조회는 실패(null)로 접힌다.
+  const ctx = (row) => ({ supabaseAdmin: { from(table) {
+    const query = {
+      select: () => query, eq: () => query, not: () => query, order: () => query,
+      limit: async () => (table === "naver_shopping_worker_coordination" ? { data: row ? [row] : [], error: null } : { data: null, error: { message: "x" } }),
+    };
+    return query;
+  } } });
+  const failures = [
+    await cron.hybridWorkerFailure(ctx({ primary_seen_at: at(90), last_success_at: at(90) }), now),
+    await cron.hybridWorkerFailure(ctx({ primary_seen_at: at(1), last_success_at: at(90) }), now),
+    await cron.hybridWorkerFailure(ctx(null), now),
+    cron.hybridWorkerOutdatedFailure({ lastRunRuntimeVersion: "0.0.1", lastSignatureAt: now.toISOString(), now: now.getTime() }),
+  ];
+  assert.deepEqual(failures.map((failure) => failure?.code), [
+    cron.NAVER_RANK_WORKER_SILENT, cron.NAVER_RANK_WORKER_NO_COMMIT, cron.NAVER_RANK_WORKER_SIGNAL_UNKNOWN, cron.NAVER_RANK_WORKER_OUTDATED,
+  ]);
+  const source = fs.readFileSync(new URL("../src/server/handlers/naver-rank-cron.mjs", import.meta.url), "utf8");
+  // 응답 모양(코드·문구·claimed·sourceStatus, 503)과 WAKE_FAILED 는 핸들러 원문으로 고정한다.
+  assert.match(source, /code: workerFailure\.code,\s+message: workerFailure\.message,\s+claimed: 0,\s+sourceStatus: \{\s+shoppingRank: \{ status: workerFailure\.status \},\s+\},\s+\}, 503\)/u);
+  assert.match(source, /code: "NAVER_RANK_WORKER_WAKE_FAILED",\s+message: "[^"]+",\s+claimed: 0,\s+\}, 503\)/u);
+  for (const failure of failures) {
+    const safe = safeErrorPayload(new Response(null, { status: 503 }), JSON.stringify({
+      ok: false, code: failure.code, message: failure.message, claimed: 0, sourceStatus: { shoppingRank: { status: failure.status } },
+    }));
+    assert.equal(safe.status, 503);
+    assert.equal(safe.body.code, failure.code);
+    assert.notEqual(safe.body.message, failure.message, "문구는 봉인기의 고정 문구다");
+  }
 });
 
 test("preserves only bounded observable fields for a warming shopping provider", () => {

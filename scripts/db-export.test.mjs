@@ -22,6 +22,8 @@ import {
   isMissingTableError,
   parseArgs,
   parseEnvFile,
+  FAILED_BACKUPS_KEPT,
+  backupState,
   pruneOldBackups,
   runExport,
 } from "./db-export.mjs";
@@ -114,6 +116,92 @@ test("runExport: 표별 gz 파일·manifest 를 쓰고, 실패한 표는 errors 
   assert.ok(remaining.includes(path.basename(folder)));
   assert.equal(remaining.filter((name) => /^\d{4}-\d{2}-\d{2}_\d{4}$/.test(name)).length, 2);
   assert.deepEqual(manifest.pruned, ["2026-08-01_0300", "2026-08-02_0300"]);
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+// 2026-12-23: 실패한 날마다 멀쩡한 백업이 하나씩 밀려나 14일 내리 실패하면 0개가 되던 결함.
+function pruneSandbox() {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "mi-db-export-prune-"));
+  let day = Date.parse("2026-01-01T00:00:00Z");
+  const names = [];
+  const add = (kind) => {
+    const name = `${new Date(day).toISOString().slice(0, 10)}_0300`;
+    day += 24 * 3600 * 1000;
+    names.push(name);
+    const folder = path.join(outDir, name);
+    fs.mkdirSync(folder);
+    const manifest = {
+      complete: { finishedAt: "x", errors: [], tables: { clients: { rows: 1 }, optional: { rows: null, skipped: "table_missing" } } },
+      failed: { finishedAt: "x", errors: ["clients: 401"], tables: {} },
+      killed: { errors: [], tables: {} },
+    }[kind];
+    if (kind === "complete") fs.writeFileSync(path.join(folder, "clients.json.gz"), "x");
+    if (manifest) fs.writeFileSync(path.join(folder, "manifest.json"), JSON.stringify(manifest));
+    return name;
+  };
+  const left = () => fs.readdirSync(outDir).filter((entry) => /^\d{4}-/u.test(entry)).sort();
+  return { outDir, names, add, left, day: (kind, keep = 14) => { add(kind); pruneOldBackups(outDir, keep); return left(); } };
+}
+
+test("백업 정리: 실패가 이어져도 멀쩡한 백업이 남고, 새로 성공한 백업은 실패본 때문에 지워지지 않는다", () => {
+  const box = pruneSandbox();
+  fs.mkdirSync(path.join(box.outDir, "not-a-backup"));
+  let left;
+  for (let i = 0; i < 20; i += 1) left = box.day("complete");
+  assert.deepEqual(left, box.names.slice(6, 20), "모두 성공이면 예전과 같다(최근 14개)");
+  for (let i = 1; i <= 40; i += 1) {
+    left = box.day(["failed", "killed", "none"][i % 3]);
+    const failedKept = Math.min(i, FAILED_BACKUPS_KEPT);
+    assert.deepEqual(left, [...box.names.slice(6 + failedKept, 20), ...box.names.slice(-failedKept)], `실패 ${i}일째`);
+  }
+  for (let i = 1; i <= 14; i += 1) {
+    left = box.day("complete");
+    assert.equal(left.length, 14, `다시 성공 ${i}일째: 최근 14회분을 넘지 않는다`);
+    assert.ok(box.names.slice(-i).every((name) => left.includes(name)), `새 백업이 지워지지 않는다(${i}일째)`);
+  }
+  assert.deepEqual(left, box.names.slice(-14), "14일 성공하면 실패본은 하나도 남지 않는다");
+  assert.ok(fs.existsSync(path.join(box.outDir, "not-a-backup")));
+  // keep=1: 실패한 오늘 것이 아니라 멀쩡한 하나가 남는다.
+  const lastGood = box.names.at(-1);
+  assert.deepEqual(box.day("failed", 1), [lastGood]);
+  fs.rmSync(box.outDir, { recursive: true, force: true });
+});
+
+test("백업 정리: 멀쩡한 백업이 하나도 없으면 최근 실패본이라도 남긴다", () => {
+  const box = pruneSandbox();
+  for (let i = 0; i < 6; i += 1) box.day("failed");
+  assert.deepEqual(box.left(), box.names.slice(-FAILED_BACKUPS_KEPT));
+  assert.deepEqual(box.day("none", 1), box.names.slice(-1));
+  fs.rmSync(box.outDir, { recursive: true, force: true });
+});
+
+test("백업 상태: 표 파일이 사라지면 실패, 지금 읽지 못하면 모름이고 모르는 것은 지우지 않는다", () => {
+  const box = pruneSandbox();
+  const [good, gone, broken, locked] = [box.add("complete"), box.add("complete"), box.add("complete"), box.add("complete")];
+  fs.rmSync(path.join(box.outDir, gone, "clients.json.gz"));
+  fs.writeFileSync(path.join(box.outDir, broken, "manifest.json"), "{");
+  // 디렉터리를 파일처럼 읽게 해 권한과 무관하게(관리자 실행 포함) ENOENT 아닌 읽기 오류를 만든다.
+  fs.rmSync(path.join(box.outDir, locked, "manifest.json"));
+  fs.mkdirSync(path.join(box.outDir, locked, "manifest.json"));
+  assert.deepEqual([good, gone, broken, locked].map((name) => backupState(box.outDir, name)), ["complete", "failed", "failed", "unknown"]);
+  assert.deepEqual(box.day("failed", 1), [good, locked]);
+  const empty = box.add("none");
+  fs.writeFileSync(path.join(box.outDir, empty, "manifest.json"), JSON.stringify({ finishedAt: "x", errors: [], tables: {} }));
+  assert.equal(backupState(box.outDir, empty), "failed", "받은 표가 없으면 백업이 아니다");
+  fs.rmSync(box.outDir, { recursive: true, force: true });
+});
+
+test("백업 정리: 오늘 백업의 성공 여부도 정리 전에 기록된다(실제 실행 길)", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "mi-db-export-prune-run-"));
+  const good = path.join(outDir, "2026-08-01_0300");
+  fs.mkdirSync(good);
+  fs.writeFileSync(path.join(good, "manifest.json"), JSON.stringify({ finishedAt: "x", errors: [], tables: { clients: { rows: 1 } } }));
+  fs.writeFileSync(path.join(good, "clients.json.gz"), "x");
+  const denied = async () => new Response("{}", { status: 401 });
+  const run = (nowMs) => runExport({ baseUrl: BASE, key: KEY, outDir, tables: ["clients"], keep: 1, fetchImpl: denied, nowMs, log: () => {}, sleep: async () => {} });
+  const { manifest } = await run(Date.parse("2026-09-07T03:00:00+09:00"));
+  assert.equal(manifest.errors.length, 1);
+  assert.ok(fs.existsSync(good), "실패한 오늘 백업이 멀쩡한 백업을 밀어내지 않는다");
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 

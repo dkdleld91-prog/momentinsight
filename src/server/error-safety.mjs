@@ -32,6 +32,54 @@ const COUPANG_RANK_HANDLER_FAILURES = new Map([
   ["COUPANG_RANK_WORKER_FAILED", 500],
 ]);
 
+// 순위 깨우기 크론(naver-rank-cron.mjs)이 내는 "작업기 쪽" 503 다섯 가지(2026-12-23). 여기에 없어서 모두
+// 500 SERVER_ERROR 로 바뀌었고, 10-04 이후 GitHub 실패 21번이 전부 "rank cron returned HTTP 500" 한 줄이라
+// 런북 ①의 첫 조치(코드로 원인 가르기)를 쓸 수 없었다. 본문은 그대로 흘려보내지 않고 코드와 아래 고정
+// 문구만 새로 만든다. 코드·상태·sourceStatus 가 맞지 않으면 예전처럼 봉인한다.
+const RANK_WORKER_FAILURES = new Map([
+  ["NAVER_RANK_WORKER_SILENT", {
+    status: "worker_silent",
+    message: "순위 수집 작업기의 신호와 수집 성공이 모두 없습니다. 데스크탑 전원과 맥의 크롬 '개발' 프로필을 확인해주세요.",
+  }],
+  ["NAVER_RANK_WORKER_SIGNAL_UNKNOWN", {
+    status: "worker_signal_unknown",
+    message: "순위 수집 작업기의 기록을 읽지 못했습니다. 크롬이 아니라 데이터베이스 연결을 확인해주세요.",
+  }],
+  ["NAVER_RANK_WORKER_OUTDATED", {
+    status: "worker_outdated",
+    message: "순위 수집 작업기가 서버가 요구하는 버전보다 낮아 요청이 거절되고 있습니다. 수집기를 업데이트해주세요.",
+  }],
+  ["NAVER_RANK_WORKER_NO_COMMIT", {
+    status: "worker_no_commit",
+    message: "순위 수집 작업기는 살아 있지만 수집 성공이 끊겼습니다. 네이버 로그인·보안 확인 화면이 떠 있는지 확인해주세요.",
+  }],
+  ["NAVER_RANK_WORKER_WAKE_FAILED", {
+    status: "",
+    message: "순위 수집 작업기에 깨우기 요청을 남기지 못했습니다. 데이터베이스 연결을 확인해주세요.",
+  }],
+]);
+
+function safeRankWorkerFailure(response, payload) {
+  if (response.status !== 503 || payload?.ok !== false) return null;
+  const code = typeof payload?.code === "string" ? payload.code : "";
+  const contract = RANK_WORKER_FAILURES.get(code);
+  if (!contract) return null;
+  // 강제 변환 없이 본다. WAKE_FAILED 는 핸들러가 sourceStatus 를 아예 싣지 않는 모양만 맞다.
+  if (contract.status
+    ? payload.sourceStatus?.shoppingRank?.status !== contract.status
+    : payload.sourceStatus !== undefined) return null;
+  return {
+    status: 503,
+    body: {
+      ok: false,
+      code,
+      message: contract.message,
+      claimed: 0,
+      ...(contract.status ? { sourceStatus: { shoppingRank: { status: contract.status } } } : {}),
+    },
+  };
+}
+
 function isCoupangRankHandlerFailure(response, payload) {
   const code = typeof payload?.code === "string" ? payload.code : "";
   const status = COUPANG_RANK_HANDLER_FAILURES.get(code);
@@ -117,6 +165,7 @@ export function safeErrorPayload(response, text) {
   let expectedServerResponse = false;
   let safeRankCronFailure = null;
   let safeProviderFailure = null;
+  let safeWorkerFailure = null;
   try {
     const payload = JSON.parse(text || "{}");
     const code = String(payload?.code || "");
@@ -139,7 +188,13 @@ export function safeErrorPayload(response, text) {
       safeRankCronFailure = safeNaverRankCronSummary(payload?.summary);
     }
     safeProviderFailure = safeShoppingProviderFailure(response, payload);
+    safeWorkerFailure = safeRankWorkerFailure(response, payload);
   } catch {}
+
+  if (safeWorkerFailure && !sensitive) {
+    if (requestId) safeWorkerFailure.body.requestId = requestId;
+    return safeWorkerFailure;
+  }
 
   if (safeProviderFailure && !sensitive) {
     if (requestId) safeProviderFailure.body.requestId = requestId;

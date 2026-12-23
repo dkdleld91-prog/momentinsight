@@ -10,6 +10,10 @@
 # (iii) 보고만(1.1.34) — 수집 프로필 Secure Preferences 에 등록된 확장 서비스 워커
 #     버전을 디스크 manifest 버전과 대조해 extension_sw_current/extension_sw_stale 을
 #     남긴다(아래 extension_sw_registration_pass 주석).
+# (iv) 화면 알림(2026-12-23) — 이 맥에서 사람이 풀어야 하는 두 가지만 맥 알림으로 띄운다.
+#     ① 수집 확장이 꺼짐(extension_disabled) ② 순위 저장이 2시간 이상 없음(commit_gap).
+#     12-04 정지 때 이 스크립트는 64시간 동안 326번 기록만 하고 아무에게도 말하지 않았다.
+#     같은 종류는 3시간에 한 번만 띄우고, 풀리면 다음 사고에 바로 띄우도록 기록을 지운다.
 # 판정을 내린 모든 분기는 반드시 한 줄을 로그로 남긴다. 다만 동기화 원본이 설정된
 # 적 없는 기계에서는 (ii) 가 아무 줄도 남기지 않고 조용히 건너뛴다.
 set -euo pipefail
@@ -41,6 +45,13 @@ SYNC_DISABLED="${MI_RANK_WATCHDOG_SYNC_DISABLED:-0}"
 EXTENSION_ID="pflggephankeefaeoaafkmggampnaefm"
 EXTENSION_SW_LAST_PATH="${SUPPORT_DIRECTORY}/mi-extension-sw.last"
 EXTENSION_SW_PROBE_TIMEOUT_SECONDS=5
+NOTIFY_STATE_PATH="${SUPPORT_DIRECTORY}/mi-rank-watchdog.notify"
+NOTIFY_REPEAT_SECONDS=10800
+NOTIFY_TIMEOUT_SECONDS=10
+# 네이버 확인 요구 뒤에는 원래 60~70분을 쉰다. 앞선 저장까지 더하면 정상 범위의 공백이 최대
+# 96분이었다(2026-10-04~12-23 실측). 그보다 긴 120분부터 "사람이 볼 일"로 본다.
+NOTIFY_COMMIT_GAP_MINUTES=120
+NOTIFY_CLEAR_MINUTES=45
 
 # 아래 14개는 scripts/install-naver-shopping-chrome-bridge.mjs 의 RUNTIME_FILES 를
 # 그대로 옮긴 것이다. 구성원과 순서가 그 목록과 같아야 한다(테스트가 설치기 소스를
@@ -114,6 +125,87 @@ write_state() {   # $1=stalled_since $2=last_restart_at $3=last_sync_at $4=recov
     "$1" "$2" "$3" "$4" > "${temp}"
   /bin/chmod 600 "${temp}"
   /bin/mv -f "${temp}" "${STATE_PATH}"
+}
+
+# ── 맥 화면 알림 ─────────────────────────────────────────────
+# 상태 파일은 "종류=마지막으로 띄운 시각" 줄뿐이다. 정체 상태 파일(STATE_PATH)과 섞지 않는다 —
+# 그 파일의 네 키는 재기동 판단의 재료라 알림 때문에 다시 쓰이면 안 된다.
+notify_last_at() {   # $1=종류
+  local LAST=""
+  LAST="$(/usr/bin/sed -n -E "s/^$1=([0-9]+)\$/\1/p" "${NOTIFY_STATE_PATH}" 2>/dev/null | /usr/bin/tail -n 1)" || LAST=""
+  [[ "${LAST}" =~ '^[0-9]+$' ]] || LAST=0
+  print -r -- "${LAST}"
+}
+
+notify_record() {   # $1=종류 $2=시각(0 이면 기록을 지운다)
+  local TEMP="" KEEP_STATUS=0
+  TEMP="$(/usr/bin/mktemp "${NOTIFY_STATE_PATH}.XXXXXX" 2>/dev/null)" || return 0
+  if [[ -f "${NOTIFY_STATE_PATH}" ]]; then
+    # 상태 1 은 "남는 줄 없음"이라 정상이다. 2 이상은 읽기 실패 — 다른 종류의 기록을 지우지 않게 원본을 둔다.
+    /usr/bin/grep -v "^$1=" "${NOTIFY_STATE_PATH}" > "${TEMP}" 2>/dev/null
+    KEEP_STATUS=$?
+    if (( KEEP_STATUS > 1 )); then
+      /bin/rm -f "${TEMP}"
+      return 0
+    fi
+  fi
+  if (( $2 > 0 )); then
+    print -r -- "$1=$2" >> "${TEMP}" || { /bin/rm -f "${TEMP}"; return 0 }
+  fi
+  /bin/chmod 600 "${TEMP}" 2>/dev/null
+  /bin/mv -f "${TEMP}" "${NOTIFY_STATE_PATH}" 2>/dev/null || /bin/rm -f "${TEMP}"
+  return 0
+}
+
+notify_owner() {   # $1=종류 $2=제목 $3=내용
+  setopt localoptions
+  set +e
+  local LAST="" NOTIFY_NOW=""
+  NOTIFY_NOW="$(/bin/date '+%s')"
+  LAST="$(notify_last_at "$1")"
+  # 시계가 뒤로 가서 LAST 가 미래면 다시 띄운다(조용해지는 쪽으로 틀리지 않는다).
+  if (( LAST > 0 && NOTIFY_NOW >= LAST && NOTIFY_NOW - LAST < NOTIFY_REPEAT_SECONDS )); then
+    return 0
+  fi
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    log_event "dry_run owner_notify_would_send kind=$1"
+    return 0
+  fi
+  # 내용은 인자로 넘긴다 — 따옴표가 섞여도 스크립트 문장이 되지 않는다. 알림 서비스가 답하지 않아도
+  # 아래 재기동 판단이 밀리지 않도록, 확장 점검과 같은 kill -0 방식으로 정해진 시간만 기다린다.
+  local NOTIFY_PID=0 NOTIFY_WAITED=0
+  /usr/bin/osascript \
+    -e 'on run argv' \
+    -e 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Basso"' \
+    -e 'end run' "$2" "$3" >/dev/null 2>&1 &
+  NOTIFY_PID=$!
+  while (( NOTIFY_WAITED < NOTIFY_TIMEOUT_SECONDS )); do
+    kill -0 "${NOTIFY_PID}" 2>/dev/null || break
+    /bin/sleep 1
+    NOTIFY_WAITED=$(( NOTIFY_WAITED + 1 ))
+  done
+  if kill -0 "${NOTIFY_PID}" 2>/dev/null; then
+    # 기다리지 않는다 — 종료 요청까지 무시하는 프로세스를 wait 하면 여기서 다시 붙잡힌다.
+    kill "${NOTIFY_PID}" 2>/dev/null
+    log_event "owner_notify_failed kind=$1 reason=timeout"
+    return 0
+  fi
+  if wait "${NOTIFY_PID}" 2>/dev/null; then
+    log_event "owner_notified kind=$1"
+    notify_record "$1" "${NOTIFY_NOW}"
+  else
+    log_event "owner_notify_failed kind=$1 reason=refused"
+  fi
+  return 0
+}
+
+notify_clear() {   # $1=종류. 풀렸으니 다음 사고에는 3시간을 기다리지 않고 바로 띄운다.
+  setopt localoptions
+  set +e
+  [[ "${DRY_RUN}" == "1" ]] && return 0
+  [[ "$(notify_last_at "$1")" == "0" ]] && return 0
+  notify_record "$1" 0
+  return 0
 }
 
 # 30분 임계는 신뢰 가능한 연속 관측이어야 한다. 네트워크/본문/제어면 관측이 끊기면
@@ -686,12 +778,17 @@ const path = require("path");
 const version = (value) => (/^[0-9]+[.][0-9]+[.][0-9]+$/.test(String(value ?? "")) ? String(value) : "none");
 let parsed = false;
 let settings = null;
+let accountMode;
+let localMode;
 for (const name of ["Secure Preferences", "Preferences"]) {
   try {
     const preferences = JSON.parse(fs.readFileSync(path.join(process.env.MI_CHROME_PROFILE_PATH, name), "utf8"));
     parsed = true;
+    // 두 파일을 모두 읽어 모은다 — 계정 값과 이 기기 값이 서로 다른 파일에 있을 수 있다.
+    accountMode ??= preferences?.account_values?.extensions?.ui?.developer_mode;
+    localMode ??= preferences?.extensions?.ui?.developer_mode;
     const found = preferences?.extensions?.settings?.[process.env.MI_EXTENSION_ID];
-    if (found && typeof found === "object") { settings = found; break; }
+    if (!settings && found && typeof found === "object") settings = found;
   } catch {}
 }
 if (!parsed) { process.stdout.write("prefs_unreadable"); process.exit(0); }
@@ -702,7 +799,19 @@ try {
     disk = version(JSON.parse(fs.readFileSync(path.join(settings.path, "manifest.json"), "utf8")).version);
   }
 } catch {}
-process.stdout.write(`registered=${version(settings.service_worker_registration_info?.version)} disk=${disk}`);
+// 꺼짐 사유는 크롬 버전에 따라 숫자 목록이거나 비트를 더한 숫자 하나다. 칸이 없거나 비면 켜진 것이다.
+// 아는 모양이 아니면 "unknown" — 모르는 값을 꺼짐이라고 단정해 알리지 않는다.
+const known = (value) => Number.isInteger(value) && value >= 0;
+const reasons = settings.disable_reasons;
+let enabled = "unknown";
+if (reasons === undefined || reasons === null) enabled = "yes";
+else if (Array.isArray(reasons)) { if (reasons.every(known)) enabled = reasons.some((value) => value > 0) ? "no" : "yes"; }
+else if (known(reasons)) enabled = reasons === 0 ? "yes" : "no";
+// 크롬은 계정에서 받은 값이 있으면 이 기기 값보다 먼저 쓴다. 12-04 정지 때 이 기기 값은 켜짐, 계정
+// 값은 꺼짐이었다.
+const effectiveMode = typeof accountMode === "boolean" ? accountMode : localMode;
+const developerMode = typeof effectiveMode === "boolean" ? (effectiveMode ? "on" : "off") : "unknown";
+process.stdout.write(`registered=${version(settings.service_worker_registration_info?.version)} disk=${disk} enabled=${enabled} devmode=${developerMode}`);
 ' > "${PROBE_OUTPUT}" 2>/dev/null &
   PROBE_PID=$!
   # macOS 에는 timeout(1) 이 없다. kill -0 으로 생존만 확인하며 상한까지 센다.
@@ -725,11 +834,25 @@ process.stdout.write(`registered=${version(settings.service_worker_registration_
     log_event "extension_sw_check_failed reason=${RESULT} profile=${PROFILE_LABEL}"
     return 0
   fi
-  if [[ ! "${RESULT}" =~ '^registered=([0-9]+\.[0-9]+\.[0-9]+|none) disk=([0-9]+\.[0-9]+\.[0-9]+|none)$' ]]; then
+  if [[ ! "${RESULT}" =~ '^registered=([0-9]+\.[0-9]+\.[0-9]+|none) disk=([0-9]+\.[0-9]+\.[0-9]+|none) enabled=(yes|no|unknown) devmode=(on|off|unknown)$' ]]; then
     log_event "extension_sw_check_failed reason=probe_failed profile=${PROFILE_LABEL}"
     return 0
   fi
-  local REGISTERED="${match[1]}" DISK="${match[2]}"
+  local REGISTERED="${match[1]}" DISK="${match[2]}" ENABLED="${match[3]}" DEVELOPER_MODE="${match[4]}"
+  # 꺼진 확장은 서비스 워커 등록도 사라져 아래에서 extension_sw_stale 로 보일 수 있다. 할 일이
+  # 다르므로(업데이트가 아니라 켜기) 먼저 가려내고 이 틱의 버전 대조는 하지 않는다.
+  if [[ "${ENABLED}" == "no" ]]; then
+    log_event "extension_disabled devmode=${DEVELOPER_MODE} profile=${PROFILE_LABEL}"
+    if [[ "${DEVELOPER_MODE}" == "off" ]]; then
+      notify_owner extension_disabled "순위 수집 확장이 꺼졌습니다" \
+        "크롬 '개발' 프로필 → chrome://extensions → 오른쪽 위 '개발자 모드'를 켜 주세요."
+    else
+      notify_owner extension_disabled "순위 수집 확장이 꺼졌습니다" \
+        "크롬 '개발' 프로필 → chrome://extensions → '개발자 모드'와 Moment Insight 스위치가 모두 켜져 있는지 봐 주세요."
+    fi
+    return 0
+  fi
+  [[ "${ENABLED}" == "yes" ]] && notify_clear extension_disabled
   if [[ "${DISK}" == "none" ]]; then
     log_event "extension_sw_check_failed reason=manifest_unreadable profile=${PROFILE_LABEL}"
     return 0
@@ -825,6 +948,23 @@ fi
 STALLED_MINUTES="$(print -r -- "${BODY}" | /usr/bin/sed -n -E 's/.*"stalledMinutes"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p')"
 if [[ -z "${STALLED_MINUTES}" ]]; then
   STALLED_MINUTES="unknown"
+fi
+
+# ── 오래 멈춤 알림 ───────────────────────────────────────────
+# 아래 판정(재기동 여부)과 별개다. 최상위 ok 는 플레이스 지연에도 거짓이 되므로 쓰지 않고, 상품 레인의
+# 커밋 나이와 활성 상품 추적기 수만 본다(둘 다 쉬는 시간·수동 정지에도 사실값이다). 읽지 못하면 이번
+# 틱의 알림만 건너뛴다. 확장 꺼짐 알림과는 따로 띄운다 — 이 맥만 빠진 것(윈도우가 이어서 수집)과
+# 수집 전체가 멈춘 것은 급한 정도가 다르다.
+COMMIT_AGE_MINUTES="$(print -r -- "${BODY}" | /usr/bin/sed -n -E 's/.*"lastCommitAgeMinutes"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p')" || COMMIT_AGE_MINUTES=""
+ACTIVE_PRODUCT="$(print -r -- "${BODY}" | /usr/bin/sed -n -E 's/.*"activeProduct"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p')" || ACTIVE_PRODUCT=""
+if [[ "${COMMIT_AGE_MINUTES}" =~ '^[0-9]+$' && "${ACTIVE_PRODUCT}" =~ '^[0-9]+$' ]]; then
+  if (( ACTIVE_PRODUCT > 0 && COMMIT_AGE_MINUTES >= NOTIFY_COMMIT_GAP_MINUTES )); then
+    notify_owner commit_gap "순위 수집이 $(( COMMIT_AGE_MINUTES / 60 ))시간째 멈춰 있습니다" \
+      "① 데스크탑 전원 ② 이 맥 크롬 '개발' 프로필에 네이버 확인 화면이 있는지 봐 주세요. 그래도 안 되면 Claude에게 '수집 확인'이라고 말해 주세요."
+  elif (( COMMIT_AGE_MINUTES < NOTIFY_CLEAR_MINUTES )); then
+    # 상품 저장이 실제로 다시 이어질 때만 푼다. 다른 장애로 ok 가 거짓이어도 다음 사고에 바로 알린다.
+    notify_clear commit_gap
+  fi
 fi
 
 # ── 판정 ─────────────────────────────────────────────────────

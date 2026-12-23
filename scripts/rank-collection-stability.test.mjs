@@ -30,6 +30,7 @@ import rankCollectionHealthHandler, {
   rankCollectionHealthBody,
   rankHealthCacheExpiresAt,
   workerControlHealthyFromRow,
+  workerPauseKindFromRow,
   workerRecoverySuppressedFromRow,
 } from "../src/server/handlers/rank-collection-health.mjs";
 import {
@@ -870,12 +871,19 @@ const HEALTH_LANE_KEYS_IN_ORDER = ["lastSuccessAt", "stalledMinutes", "queueStal
 //   commitStalled        — "의도된 정지 아님 AND 커밋 45분 이상 없음 AND 활성 상품
 //                          추적기 > 0"(2026-09-27: 하트비트 신선 조건 제거, 90분 초과 → 45분 이상).
 //                          queueStalled 와 독립이지만 수집 헬스 ok 는 false 로 뒤집는다.
-const HEALTH_PRODUCT_LANE_KEYS_IN_ORDER = [...HEALTH_LANE_KEYS_IN_ORDER, "lastCommitAgeMinutes", "commitStalled"];
+// 2026-12-23(안정화 1차): 그 뒤에 멈춤 단계 4키와 멈춘 까닭 1키. 앞 5키는 불변이다.
+const HEALTH_COMMIT_GAP_KEYS = ["commitGapOver45m", "commitGapOver3h", "commitGapOver12h", "commitGapOver24h"];
+const HEALTH_PRODUCT_LANE_KEYS_IN_ORDER = [
+  ...HEALTH_LANE_KEYS_IN_ORDER, "lastCommitAgeMinutes", "commitStalled", ...HEALTH_COMMIT_GAP_KEYS, "pauseKind",
+];
+const HEALTH_NO_COMMIT_GAP = Object.freeze(Object.fromEntries(HEALTH_COMMIT_GAP_KEYS.map((key) => [key, false])));
 const HEALTH_FAILSAFE_LANE = Object.freeze({ lastSuccessAt: null, stalledMinutes: 0, queueStalled: false });
 const HEALTH_FAILSAFE_PRODUCT_LANE = Object.freeze({
   ...HEALTH_FAILSAFE_LANE,
   lastCommitAgeMinutes: null,
   commitStalled: false,
+  ...HEALTH_NO_COMMIT_GAP,
+  pauseKind: "unknown",
 });
 const HEALTH_FAILSAFE_LANES = Object.freeze({ product: HEALTH_FAILSAFE_PRODUCT_LANE, place: HEALTH_FAILSAFE_LANE });
 // 2026-09-03(F7): trackers 는 5키다. 앞 2키(neverFound, stuck)는 이름·의미 불변이고
@@ -1196,6 +1204,8 @@ test("F2: lanes 는 레인별 lastSuccessAt·stalledMinutes·queueStalled 를 �
     queueStalled: true,
     lastCommitAgeMinutes: null,
     commitStalled: false,
+    ...HEALTH_NO_COMMIT_GAP,
+    pauseKind: "unknown",
   });
   assert.deepEqual(body.lanes.place, { lastSuccessAt: at(-30 * 60 * 1000), stalledMinutes: 30, queueStalled: false });
   // 기존 4키의 의미는 그대로다(최악 레인).
@@ -1471,6 +1481,68 @@ test("2026-09-27: 대기기가 커밋 중이거나 추적기가 전부 멈췄거
     assert.equal(body.lanes.product.lastCommitAgeMinutes, 180, "커밋 나이는 사실값으로 그대로 싣는다");
     assert.equal(body.ok, false, row.circuit_reason);
   }
+});
+
+// 2026-12-23: 11-20 새벽 정지(550분)는 쉬는 시간이 일곱 번 되풀이됐다. commitStalled 는 쉬는 동안 거짓이라
+// 휴대폰 모니터가 "복구됨"을 거짓으로 알린다. 단계 키는 쉬는 동안에도 사실대로 남아야 한다.
+test("안정화 1차: 멈춤 단계는 누적이고 쉬는 시간·수동 정지에도 눌리지 않는다", () => {
+  const HEALTHY_LANES = [lane("product", at(-60 * 1000), false), lane("place", at(-60 * 1000), false)];
+  const productLane = (minutes, extra = {}) => rankCollectionHealthBody({
+    now: NOW, lanes: HEALTHY_LANES, trackers: { activeProduct: 3 }, lastSuccessAt: at(-minutes * 60 * 1000), ...extra,
+  }).lanes.product;
+  const gaps = (body) => HEALTH_COMMIT_GAP_KEYS.map((key) => body[key]);
+  for (const [minutes, expected] of [
+    [44, [false, false, false, false]],
+    [45, [true, false, false, false]],
+    [179, [true, false, false, false]],
+    [180, [true, true, false, false]],
+    [720, [true, true, true, false]],
+    [1440, [true, true, true, true]],
+    [3870, [true, true, true, true]],
+  ]) assert.deepEqual(gaps(productLane(minutes)), expected, `${minutes}분`);
+
+  // 쉬는 중·수동 정지·사람이 풀어야 함 — 단계는 그대로, 까닭만 달라진다.
+  for (const [row, kind] of [
+    [{ cooldown_until: at(30 * 60 * 1000), circuit_reason: null }, "cooldown"],
+    [{ cooldown_until: null, circuit_reason: "manual_stop" }, "manual"],
+    [{ cooldown_until: null, circuit_reason: "manual_canary" }, "manual"],
+    [{ cooldown_until: null, circuit_reason: "transient_recovery_manual_required" }, "recovery"],
+    [{ cooldown_until: at(30 * 60 * 1000), circuit_reason: "transient_recovery_manual_required" }, "recovery"],
+  ]) {
+    assert.equal(workerRecoverySuppressedFromRow(row, NOW), true, kind);
+    assert.equal(workerPauseKindFromRow(row, NOW), kind);
+    const body = productLane(300, {
+      deliberateStop: deliberateWorkerStopFromRow(row, NOW), recoverySuppressed: true, controlHealthy: false,
+      pauseKind: workerPauseKindFromRow(row, NOW),
+    });
+    assert.equal(body.commitStalled, false, `${kind}: 재기동 신호는 예전처럼 눌린다`);
+    assert.deepEqual(gaps(body), [true, true, false, false], `${kind}: 멈춤 단계는 사실대로 남는다`);
+    assert.equal(body.pauseKind, kind);
+  }
+  // 멈춘 까닭이 없는 상태. 끝난 쉬는 시간과 자동 회로 사유는 "none" 이다(복구 억제와 같은 판정).
+  for (const row of [
+    { cooldown_until: at(-1000), circuit_reason: null },
+    { cooldown_until: null, circuit_reason: "navigating:naver_page_navigation_failed" },
+  ]) {
+    assert.equal(workerRecoverySuppressedFromRow(row, NOW), false);
+    assert.equal(workerPauseKindFromRow(row, NOW), "none");
+  }
+  assert.equal(workerPauseKindFromRow(null, NOW), "unknown");
+  // 약속한 낱말이 아니면 밖으로 내지 않는다(무인증 공개 표면).
+  assert.equal(productLane(0, { pauseKind: "naver_captcha_detected" }).pauseKind, "unknown");
+});
+
+test("안정화 1차: 추적기가 없으면 단계도 없고, 집계를 못 읽은 동안에는 거짓 복구를 내지 않는다", () => {
+  const base = { now: NOW, lanes: [], lastSuccessAt: at(-20 * HOUR) };
+  const none = rankCollectionHealthBody({ ...base, trackers: { activeProduct: 0 } }).lanes.product;
+  assert.deepEqual(HEALTH_COMMIT_GAP_KEYS.map((key) => none[key]), [false, false, false, false]);
+  const unread = rankCollectionHealthBody({ ...base, trackers: { activeProduct: 0 }, monitoringReliable: false, activeProductKnown: false }).lanes.product;
+  assert.deepEqual(HEALTH_COMMIT_GAP_KEYS.map((key) => unread[key]), [true, true, true, false]);
+  // 다른 집계만 못 읽었고 추적기는 정말 0개면 알릴 일이 없다.
+  const otherUnread = rankCollectionHealthBody({ ...base, trackers: { activeProduct: 0 }, monitoringReliable: false, activeProductKnown: true }).lanes.product;
+  assert.deepEqual(HEALTH_COMMIT_GAP_KEYS.map((key) => otherUnread[key]), [false, false, false, false]);
+  const noStamp = rankCollectionHealthBody({ ...base, lastSuccessAt: "", trackers: { activeProduct: 3 } }).lanes.product;
+  assert.deepEqual(HEALTH_COMMIT_GAP_KEYS.map((key) => noStamp[key]), [false, false, false, false]);
 });
 
 test("F11: lastCommitAgeMinutes 는 코디네이션 last_success_at 기준 내림 정수·fail-safe null 이다", () => {
@@ -3553,7 +3625,7 @@ test("F2: 워치독 드라이런 의사결정표가 실제 실행으로 고정�
         },
         place: { lastSuccessAt: new Date().toISOString(), stalledMinutes: 0, queueStalled: false },
       },
-      trackers: { neverFound: 0, stuck: 0 },
+      trackers: { neverFound: 0, stuck: 0, activeProduct: 3 },
     });
   };
 
@@ -3576,7 +3648,7 @@ test("F2: 워치독 드라이런 의사결정표가 실제 실행으로 고정�
     // 오늘 장애의 모양: 정체 판정은 성립했는데 하트비트는 매분 갱신 중(레인 claim).
     // 이때 Chrome 을 다시 열어도 커밋은 돌아오지 않고 수집 사이클만 끊긴다.
     { label: "(l) 정체 4000초 + 하트비트 3분(레인 생존)", stalled: true, minutes: 700, state: { stalledSince: nowSeconds - 4000, lastRestartAt: 0 }, options: { heartbeatAgeMinutes: 3 }, expect: "restart_skipped_lane_alive" },
-    { label: "(m) commitStalled 단독", stalled: false, minutes: 120, state: { stalledSince: nowSeconds - 4000, lastRestartAt: 0 }, options: { heartbeatAgeMinutes: 3, lastCommitAgeMinutes: 120, commitStalled: true }, expect: "commit_stalled action=none" },
+    { label: "(m) commitStalled 단독", stalled: false, minutes: 120, state: { stalledSince: nowSeconds - 4000, lastRestartAt: 0 }, options: { heartbeatAgeMinutes: 3, lastCommitAgeMinutes: 120, commitStalled: true }, expect: "commit_stalled action=none", notify: true },
     // 15분 경계: 14분은 신선(생략), 15분부터는 낡음(재기동 진행).
     { label: "(n) 정체 4000초 + 하트비트 14분 — 경계 안쪽", stalled: true, minutes: 700, state: { stalledSince: nowSeconds - 4000, lastRestartAt: 0 }, options: { heartbeatAgeMinutes: 14 }, expect: "restart_skipped_lane_alive" },
     { label: "(o) 정체 4000초 + 하트비트 15분 — 경계 바깥", stalled: true, minutes: 700, state: { stalledSince: nowSeconds - 4000, lastRestartAt: 0 }, options: { heartbeatAgeMinutes: 15 }, expect: "dry_run restart_would_run" },
@@ -3590,7 +3662,11 @@ test("F2: 워치독 드라이런 의사결정표가 실제 실행으로 고정�
     const home = createWatchdogHome(scenario.state);
     homes.push(home);
     // eslint-disable-next-line no-await-in-loop
-    const { status, events } = await runWatchdog(home, healthUrl, { scriptPath: isolatedScriptPath });
+    const { status, events: allEvents } = await runWatchdog(home, healthUrl, { scriptPath: isolatedScriptPath });
+    // 이 표는 재기동 판단만 고정한다. 화면 알림(2026-12-23)은 판단과 별개라 따로 센다.
+    const notified = allEvents.filter((event) => event.startsWith("dry_run owner_notify_would_send"));
+    assert.deepEqual(notified, scenario.notify ? ["dry_run owner_notify_would_send kind=commit_gap"] : [], `${scenario.label} 알림`);
+    const events = allEvents.filter((event) => !notified.includes(event));
     assert.equal(status, 0, `${scenario.label} 은 exit 0 이어야 한다`);
     assert.ok(events.length > 0, `${scenario.label} 은 반드시 한 줄을 남긴다`);
     assert.ok(
@@ -4150,4 +4226,152 @@ test("1.1.34 C: 워치독 서비스 워커 등록 점검 의사결정표(드라�
     assert.deepEqual(fs.readdirSync(supportDirectory).filter((name) => name.startsWith("mi-extension-sw.probe")), [], scenario.label);
     if (scenario.seed.fifo) assert.ok(Date.now() - startedAt < 15_000, `${scenario.label}: bounded`);
   }
+});
+
+// ─────────────────────────────────────────────────────────────
+// (안정화 1차, 2026-12-23) 확장 꺼짐 감지와 맥 화면 알림
+// 12-04 정지: 크롬 개발자 모드가 꺼져 두 기기 확장이 함께 멈췄는데 워치독은 64시간 동안 기록만 했다.
+// 드라이런에서는 osascript 를 부르지 않고 "보냈을 것"만 남긴다.
+// ─────────────────────────────────────────────────────────────
+function seedExtensionState(home, { disableReasons, local, account, accountInOtherFile }) {
+  seedExtensionRegistration(home, { registered: "1.1.10", disk: "1.1.10" });
+  const file = path.join(home, "Library/Application Support/Google/Chrome/Profile 5/Secure Preferences");
+  const prefs = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (disableReasons !== undefined) prefs.extensions.settings.pflggephankeefaeoaafkmggampnaefm.disable_reasons = disableReasons;
+  if (local !== undefined) prefs.extensions.ui = { developer_mode: local };
+  if (account !== undefined) prefs.account_values = { extensions: { ui: { developer_mode: account } } };
+  fs.writeFileSync(file, JSON.stringify(prefs));
+  if (accountInOtherFile !== undefined) {
+    fs.writeFileSync(path.join(path.dirname(file), "Preferences"), JSON.stringify({ account_values: { extensions: { ui: { developer_mode: accountInOtherFile } } } }));
+  }
+}
+
+test("안정화 1차: 워치독이 확장 꺼짐과 오래 멈춤을 가려 알린다(드라이런, 가짜 HOME)", darwinOnly, async (t) => {
+  let commitAge = 3;
+  let ok = true;
+  let activeProduct = 37;
+  const server = await startHealthServer(() => JSON.stringify({
+    ok, lastSuccessAt: new Date().toISOString(), stalledMinutes: 3, queueStalled: false, workerOutdated: false, heartbeatAgeMinutes: 0,
+    lanes: { product: { lastSuccessAt: null, stalledMinutes: 3, queueStalled: false, lastCommitAgeMinutes: commitAge, commitStalled: false } },
+    trackers: { neverFound: 17, activeProduct, activeProductKeywordGroups: 99 },
+  }));
+  const homes = [];
+  t.after(() => {
+    server.close();
+    for (const home of homes) fs.rmSync(home, { recursive: true, force: true });
+  });
+  const healthUrl = `http://127.0.0.1:${server.address().port}/api/rank-collection-health`;
+  const DISABLED = "dry_run owner_notify_would_send kind=extension_disabled";
+  const GAP = "dry_run owner_notify_would_send kind=commit_gap";
+  const now = Math.floor(Date.now() / 1000);
+  const scenarios = [
+    { label: "정상", state: {}, has: [], hasNot: [DISABLED, GAP, "extension_disabled"] },
+    { label: "12-04 모양: 이 기기 값 켜짐·계정 값 꺼짐", state: { disableReasons: [16777216], local: true, account: false }, has: ["extension_disabled devmode=off profile=Profile_5", DISABLED], hasNot: [GAP, "extension_sw_stale"] },
+    { label: "스위치만 꺼짐(옛 숫자 모양)", state: { disableReasons: 1, local: true }, has: ["extension_disabled devmode=on profile=Profile_5", DISABLED], hasNot: [GAP] },
+    { label: "빈 목록·0 은 켜짐", state: { disableReasons: [], local: true }, has: [], hasNot: [DISABLED] },
+    { label: "모르는 모양은 단정하지 않는다", state: { disableReasons: { a: 1 } }, has: [], hasNot: [DISABLED] },
+    { label: "모르는 값이 든 목록", state: { disableReasons: [null] }, has: [], hasNot: [DISABLED] },
+    { label: "음수", state: { disableReasons: -1 }, has: [], hasNot: [DISABLED] },
+    { label: "계정 값이 다른 파일에 있음", state: { disableReasons: [16777216], local: true, accountInOtherFile: false }, has: ["extension_disabled devmode=off profile=Profile_5", DISABLED], hasNot: [] },
+    { label: "개발자 모드 값을 모름", state: { disableReasons: [1] }, has: ["extension_disabled devmode=unknown profile=Profile_5", DISABLED], hasNot: [] },
+    { label: "플레이스만 고장(ok 거짓)·활성 상품 없음", state: {}, ok: false, age: 600, activeProduct: 0, has: [], hasNot: [GAP] },
+    { label: "전체 ok 와 무관하게 상품 저장만 본다", state: {}, ok: true, age: 600, has: [GAP], hasNot: [] },
+    { label: "이 맥만 빠짐(윈도우가 수집 중)", state: { disableReasons: [16777216], local: false }, age: 5, has: [DISABLED], hasNot: [GAP] },
+    { label: "꺼짐 + 수집 전체가 멈춤 → 둘 다", state: { disableReasons: [16777216], local: false }, ok: false, age: 600, has: [DISABLED, GAP], hasNot: [] },
+    { label: "네이버 쉬는 시간 한 번(96분)은 알리지 않는다", state: {}, ok: false, age: 96, has: [], hasNot: [GAP] },
+    { label: "119분은 아직, 120분부터", state: {}, ok: false, age: 119, has: [], hasNot: [GAP] },
+    { label: "2시간 멈춤", state: {}, ok: false, age: 120, has: [GAP], hasNot: [DISABLED] },
+    { label: "3시간 안에 이미 띄움 → 조용함", state: {}, ok: false, age: 300, notified: `commit_gap=${now - 3600}`, has: [], hasNot: [GAP] },
+    { label: "3시간 지남 → 다시", state: {}, ok: false, age: 300, notified: `commit_gap=${now - 10900}`, has: [GAP], hasNot: [] },
+    { label: "다른 종류의 기록은 막지 않는다", state: {}, ok: false, age: 300, notified: `extension_disabled=${now - 60}`, has: [GAP], hasNot: [] },
+    { label: "시계가 뒤로 감 → 알리는 쪽", state: {}, ok: false, age: 300, notified: `commit_gap=${now + 99999}`, has: [GAP], hasNot: [] },
+    { label: "기록 파일이 깨짐 → 알리는 쪽", state: {}, ok: false, age: 300, notified: "commit_gap=abc", has: [GAP], hasNot: [] },
+  ];
+  for (const scenario of scenarios) {
+    const home = createWatchdogHome(null);
+    homes.push(home);
+    seedExtensionState(home, scenario.state);
+    const notifyPath = path.join(home, "Library/Application Support/MomentInsight/mi-rank-watchdog.notify");
+    if (scenario.notified) fs.writeFileSync(notifyPath, `${scenario.notified}\n`);
+    ok = scenario.ok ?? true;
+    commitAge = scenario.age ?? 3;
+    activeProduct = scenario.activeProduct ?? 37;
+    // eslint-disable-next-line no-await-in-loop
+    const { status, events, raw } = await runWatchdog(home, healthUrl, { syncDisabled: "1" });
+    assert.equal(status, 0, `${scenario.label} :: ${raw}`);
+    for (const line of scenario.has) assert.ok(events.includes(line), `${scenario.label} → ${line} :: ${raw}`);
+    for (const line of scenario.hasNot) assert.ok(!events.some((event) => event.startsWith(line)), `${scenario.label} ✗ ${line} :: ${raw}`);
+    // 드라이런은 알림 기록을 만들지도 고치지도 않는다.
+    assert.equal(fs.existsSync(notifyPath) ? fs.readFileSync(notifyPath, "utf8") : null, scenario.notified ? `${scenario.notified}\n` : null, scenario.label);
+  }
+});
+
+// 실제로 띄우고 기록하고 지우는 길. osascript 만 가짜로 바꾼 사본으로 돌린다 — 이 맥에 알림이 뜨지 않고
+// 크롬도 건드리지 않는다(상태 파일이 비어 있어 첫 관측은 재기동까지 가지 않는다).
+test("안정화 1차: 알림은 한 번 띄우고 기록하며, 풀리면 기록을 지운다", darwinOnly, async (t) => {
+  let commitAge = 3870;
+  // 최상위 ok 는 내내 거짓이다(플레이스가 늦은 상황) — 그래도 상품이 풀리면 기록을 지워야 한다.
+  const server = await startHealthServer(() => JSON.stringify({
+    ok: false, stalledMinutes: 3, queueStalled: false, workerOutdated: false, heartbeatAgeMinutes: 0,
+    lanes: { product: { lastCommitAgeMinutes: commitAge, commitStalled: commitAge >= 45 } }, trackers: { activeProduct: 37, activeProductKeywordGroups: 37 },
+  }));
+  const home = createWatchdogHome(null);
+  t.after(() => {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const sent = path.join(home, "sent.txt");
+  const fake = path.join(home, "fake-osascript");
+  const run = async () => {
+    try {
+      await execFileAsync("zsh", [script], { cwd: home, env: {
+        ...process.env, HOME: home, MI_RANK_WATCHDOG_DRY_RUN: "0", MI_RANK_WATCHDOG_SYNC_DISABLED: "1",
+        MI_RANK_WATCHDOG_HEALTH_URL: `http://127.0.0.1:${server.address().port}/api/rank-collection-health`,
+      } });
+    } catch (error) { assert.fail(String(error.stderr || error)); }
+  };
+  fs.writeFileSync(fake, `#!/bin/zsh\nprint -r -- "$7 | $8" >> "${sent}"\n[[ -f "${home}/hang" ]] && { trap '' TERM; /bin/sleep 25; exit 0; }\n[[ -f "${home}/fail" ]] && exit 1\nexit 0\n`, { mode: 0o755 });
+  const script = path.join(home, "watchdog.sh");
+  const patched = watchdogSource.replaceAll("/usr/bin/osascript", fake).replace("NOTIFY_TIMEOUT_SECONDS=10", "NOTIFY_TIMEOUT_SECONDS=2");
+  assert.ok(patched.includes("NOTIFY_TIMEOUT_SECONDS=2"));
+  assert.ok(!patched.includes("/usr/bin/osascript"));
+  fs.writeFileSync(script, patched, { mode: 0o755 });
+  const notifyPath = path.join(home, "Library/Application Support/MomentInsight/mi-rank-watchdog.notify");
+  const sentLines = () => (fs.existsSync(sent) ? fs.readFileSync(sent, "utf8").trim().split("\n") : []);
+
+  // 띄우기에 실패하면 기록하지 않는다 — 다음 틱이 다시 시도한다.
+  fs.writeFileSync(path.join(home, "fail"), "");
+  await run();
+  assert.equal(fs.existsSync(notifyPath) && fs.readFileSync(notifyPath, "utf8").includes("commit_gap="), false);
+  fs.rmSync(path.join(home, "fail"));
+  await run();
+  assert.equal(sentLines().length, 2);
+  assert.match(sentLines()[1], /^순위 수집이 64시간째 멈춰 있습니다 \| .*Claude에게 '수집 확인'/u);
+  assert.match(fs.readFileSync(notifyPath, "utf8"), /^commit_gap=\d+\n$/u);
+  assert.equal(fs.statSync(notifyPath).mode & 0o777, 0o600);
+  await run();
+  assert.equal(sentLines().length, 2, "3시간 안에는 다시 띄우지 않는다");
+  // 다른 종류의 기록은 그대로 둔 채 자기 줄만 지운다.
+  fs.appendFileSync(notifyPath, "extension_disabled=123\n");
+  commitAge = 60;
+  await run();
+  assert.match(fs.readFileSync(notifyPath, "utf8"), /^commit_gap=/mu, "45분~2시간 사이는 아직 풀린 것이 아니다");
+  commitAge = 2;
+  await run();
+  assert.equal(fs.readFileSync(notifyPath, "utf8"), "extension_disabled=123\n", "풀리면 자기 기록만 지운다");
+  commitAge = 3870;
+  await run();
+  assert.equal(sentLines().length, 3, "다음 사고에는 바로 띄운다");
+  // 알림 서비스가 답하지 않아도 정해진 시간 뒤 물러나고, 그다음 판정까지 이어진다.
+  commitAge = 2;
+  await run();
+  commitAge = 3870;
+  fs.writeFileSync(path.join(home, "hang"), "");
+  const startedAt = Date.now();
+  await run();
+  assert.ok(Date.now() - startedAt < 20_000, "멈춘 알림이 워치독을 붙잡지 않는다");
+  const lines = fs.readFileSync(path.join(home, "Library/Logs/MomentInsight/mi-rank-watchdog.log"), "utf8").trim().split("\n");
+  assert.match(lines.at(-2), /owner_notify_failed kind=commit_gap reason=timeout$/u);
+  assert.match(lines.at(-1), /commit_stalled action=none$/u, "알림 뒤에도 판정 한 줄이 남는다");
+  assert.deepEqual(fs.readdirSync(path.dirname(notifyPath)).filter((name) => name.startsWith("mi-rank-watchdog.notify.")), []);
 });

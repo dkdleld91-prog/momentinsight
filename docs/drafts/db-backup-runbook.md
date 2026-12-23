@@ -29,7 +29,7 @@ cd ~/Desktop/개발/모먼트\ 인사이트\ 개발 && node scripts/db-export.mj
 cd ~/Desktop/개발/모먼트\ 인사이트\ 개발 && sed "s#__REPO__#$(pwd)#g; s#__HOME__#$HOME#g" scripts/db-export.launchd.plist.example > ~/Library/LaunchAgents/kr.co.momentlabs.insight.db-export.plist && launchctl unload ~/Library/LaunchAgents/kr.co.momentlabs.insight.db-export.plist 2>/dev/null; launchctl load ~/Library/LaunchAgents/kr.co.momentlabs.insight.db-export.plist && launchctl list | grep insight.db-export
 ```
 - 로그: `~/MomentInsightBackups/launchd.log`
-- 보관: 최근 14개 폴더(`--keep`), 그보다 오래된 백업 폴더는 자동 삭제.
+- 보관: 모두 14개 폴더까지(`--keep`). 실패한 백업은 최근 3개까지만 자리를 차지하므로, 실패가 며칠 이어져도 멀쩡한 백업이 남는다(14개를 채운 뒤라면 11개 이상). 실패본을 최대 3개 포함해 최신순으로 14개를 보관하며, 14번 이어서 성공하면 실패본은 모두 사라진다.
 - 맥이 03:00 에 잠자기 중이면 launchd 가 깨어난 뒤 바로 실행한다(놓치지 않음).
 
 ### 증분 백업(2026-09-25, Supabase 전송량 절감)

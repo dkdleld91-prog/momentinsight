@@ -12,7 +12,7 @@
 //   SUPABASE_SERVICE_ROLE_KEY=<service role key>
 //   MI_DB_EXPORT_TABLES=clients,naver_rank_trackers,...   (선택 · 기본 목록을 바꿀 때만)
 // 결과:
-//   <out>/<YYYY-MM-DD_HHmm>/<table>.json.gz + manifest.json(표별 행 수·소요·오류·받은 바이트·방식). 오래된 폴더는 --keep 개만 남긴다.
+//   <out>/<YYYY-MM-DD_HHmm>/<table>.json.gz + manifest.json(표별 행 수·소요·오류·받은 바이트·방식). 폴더는 --keep 개까지만 남기고, 넘치면 실패한 백업부터 지운다.
 //   표 하나라도 실패하면 exit 1 (launchd 로그에서 바로 보이게). 단 선택 표(OPTIONAL_TABLES)가 아직 없으면
 //   실패가 아니라 '건너뜀'으로 적고, 끝에 WARN 한 줄을 남긴다(대표 SQL 실행 전 · C 30일 순위, 명세 v3 §10.1).
 // 증분(Supabase 전송량 절감, 2026-09-25):
@@ -358,15 +358,70 @@ export async function exportTableIncremental({ client, table, base, pageSize = P
   return { table, rows, total: head.total, stats };
 }
 
+// 백업 폴더의 상태.
+//   complete — 끝까지 돌았고, 실패한 표가 없고, manifest 에 적힌 표 파일이 모두 있다.
+//   failed   — 실패한 표가 있거나, 도중에 꺼졌거나(manifest 없음·깨짐·finishedAt 없음), 표 파일이 사라졌다.
+//   unknown  — 권한·디스크 오류로 지금 읽지 못한다. 멀쩡한 백업일 수 있으므로 정리에서 지우지 않는다.
+export function backupState(outDir, name) {
+  const folder = path.join(outDir, name);
+  let text;
+  try {
+    text = fs.readFileSync(path.join(folder, "manifest.json"), "utf8");
+  } catch (error) {
+    return error?.code === "ENOENT" ? "failed" : "unknown";
+  }
+  let manifest;
+  try { manifest = JSON.parse(text); } catch { return "failed"; }
+  if (!manifest?.finishedAt || !Array.isArray(manifest.errors) || manifest.errors.length) return "failed";
+  let savedTables = 0;
+  for (const [table, entry] of Object.entries(manifest.tables || {})) {
+    if (entry?.rows === null || entry?.rows === undefined) continue; // 건너뛴 선택 표
+    savedTables += 1;
+    try {
+      if (!(fs.statSync(path.join(folder, `${table}.json.gz`)).size > 0)) return "failed";
+    } catch (error) {
+      return error?.code === "ENOENT" ? "failed" : "unknown";
+    }
+  }
+  return savedTables > 0 ? "complete" : "failed"; // 받은 표가 하나도 없으면 백업이 아니다
+}
+
+// 정리 뒤에도 남기는 "실패한 백업"의 최대 수(최근 것, 진단용).
+export const FAILED_BACKUPS_KEPT = 3;
+
+// 2026-12-23: 예전에는 성공 여부를 보지 않고 폴더 수만 세었다. 실패한 날마다 멀쩡한 백업이 하나씩
+// 밀려나, 14일 내리 실패하면 성공본이 0개가 됐다(재현함). 이제 최근 것부터 거슬러 올라가며 자리를
+// 채우되 실패한 백업은 FAILED_BACKUPS_KEPT 개까지만 센다. 그래서 실패가 이어져도 멀쩡한 백업이
+// 남고, 새로 성공한 백업은 실패본 때문에 지워지지 않는다. 전체 수는 예전처럼 keep 을 넘지 않는다 —
+// 개인정보처리방침의 "최근 14회분만 남긴다"를 지키기 위해서다(읽지 못한 폴더만 예외).
 export function pruneOldBackups(outDir, keep) {
   if (!fs.existsSync(outDir)) return [];
   const folders = fs.readdirSync(outDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && BACKUP_DIR_PATTERN.test(entry.name))
-    .map((entry) => entry.name)
-    .sort();
-  const remove = folders.slice(0, Math.max(0, folders.length - keep));
+    .map((entry) => ({ name: entry.name, state: backupState(outDir, entry.name) }))
+    .sort((left, right) => (left.name < right.name ? -1 : 1));
+  // 멀쩡한 백업이 하나라도 있으면 그 자리 하나는 반드시 비워 둔다(keep=1 이어도 지키게).
+  const failedLimit = Math.min(FAILED_BACKUPS_KEPT, folders.some(({ state }) => state === "complete") ? keep - 1 : keep);
+  const remove = [];
+  let kept = 0;
+  let keptFailed = 0;
+  for (const { name, state } of folders.reverse()) {
+    if (state === "unknown") continue;
+    if (kept < keep && (state === "complete" || keptFailed < failedLimit)) {
+      kept += 1;
+      if (state === "failed") keptFailed += 1;
+    } else remove.unshift(name);
+  }
   for (const name of remove) fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
   return remove;
+}
+
+// manifest 는 임시 파일에 쓴 뒤 바꿔치기한다 — 쓰다 꺼져도 앞서 쓴 온전한 기록이 남는다.
+function writeManifest(folder, manifest) {
+  const target = path.join(folder, "manifest.json");
+  const temp = `${target}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(manifest, null, 2));
+  fs.renameSync(temp, target);
 }
 
 function formatMb(bytes) {
@@ -460,8 +515,13 @@ export async function runExport({
   manifest.totalBytes = client.bytes;
   manifest.totalRequests = client.requests;
   manifest.finishedAt = new Date().toISOString();
+  // 정리가 오늘 백업의 성공 여부도 manifest 로 읽으므로 먼저 써 두고, 지운 목록을 넣어 다시 쓴다.
+  // 디스크가 가득 차 못 쓰더라도 정리는 돌아야 자리가 난다. 그때 오늘 폴더는 실패한 백업으로 센다.
+  try { writeManifest(folder, manifest); } catch (error) { log(`WARN manifest 를 쓰지 못함(정리 뒤 다시 씀): ${String(error?.message || error)}`); }
   manifest.pruned = pruneOldBackups(outDir, keep);
-  fs.writeFileSync(path.join(folder, "manifest.json"), JSON.stringify(manifest, null, 2));
+  // keep=1 이고 오늘 백업이 실패했으면 오늘 폴더가 지워졌을 수 있다(멀쩡한 하나를 남기느라).
+  if (fs.existsSync(folder)) writeManifest(folder, manifest);
+  else if (!manifest.errors.length) manifest.errors.push("manifest: 오늘 백업의 기록을 쓰지 못해 폴더가 정리됨");
   log(`받은 양 ${formatMb(client.bytes)} · 요청 ${client.requests}회`);
   if (skipped.length) log(`WARN 선택 표 ${skipped.length}개 건너뜀: ${skipped.join(", ")} — 대표 SQL 실행 뒤에도 보이면 표가 사라진 것`);
   return { folder, manifest };

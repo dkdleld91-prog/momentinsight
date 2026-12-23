@@ -19,6 +19,9 @@
   들어오는 상태에서도 이 코드는 뜬다 — 서명은 진척의 증거가 아니다(아래 참고 절).
   `503 NAVER_RANK_WORKER_SIGNAL_UNKNOWN` = 진척 기록을 **읽지 못했다**(Supabase 권한·스키마·5xx,
   코디네이션 행 부재) → Chrome이 아니라 Supabase를 본다(증상 ⑤·③).
+  2026-12-23부터 다섯 코드(위 둘 + `NAVER_RANK_WORKER_OUTDATED`·`NO_COMMIT`·`WAKE_FAILED`)가 서버에서 지워지지
+  않는다(그 전에는 모두 `500 SERVER_ERROR` 였다). GitHub 실패 줄은 앞의 두 코드만 이름으로 나오고, 나머지 셋은
+  `rank cron returned HTTP 503` 이다(워크플로가 순위 잠금 파일이라 고치지 않음) → 아래 "멈춤 단계"를 본다.
 - **안 되면 다음**: 증상 ③(서버 자체), 증상 ⑥(워치독), 증상 ④(개별 추적기 잔존).
 
 ## ② 프로덕션이 잘못된 브랜치 (release ≠ origin/main)
@@ -760,3 +763,43 @@ from public.coupang_rank_settings s where s.id = 1;
 
 - 옵션 확인일(2026-10-31, 대표 승인): 대표 SQL `docs/sql/n30-group-4-option-checked-at.sql`(바탕화면 준비: `bash ~/.claude/skills/mi-operator-feature/scripts/stage-sql.sh docs/sql/n30-group-4-option-checked-at.sql N30-그룹상품-4-옵션확인일.txt`) → 확인 `docs/sql/n30-group-4-option-checked-at.verify-applied.sql`(timestamp with time zone · 비어 있음 허용 · 기본값 없음) → 배포. 순서가 바뀌어도(배포 먼저) 번호 저장은 되고 확인일만 "DB 준비 전"으로 건너뛴다. 되돌리기: 코드를 먼저 되돌린 뒤 `n30-group-4-option-checked-at.rollback.sql`(칸 삭제 — 확인일 기록이 사라진다). 옵션 저장은 저장 전에 `audit_logs`(action `naver_rank_options_save_intent`, target_id = 추적 id, metadata.before)에 되돌림 기록을 남긴다 — 잘못 저장한 번호는 그 before 목록으로 편집창에서 다시 저장한다.
 - 옵션 확인 버튼(즐겨찾기, 2026-10-31 · 2.1.0 2026-11-01): 소스 `tools/naver-option-check/`(core·panel·build). 두 화면 편집창의 끌어 놓기 링크는 `node tools/naver-option-check/build.mjs --embed src/pages/admin.html --embed src/pages/client.html` 로 표식 사이 href 를 화면별 변형(…/admin · …/client)으로 바꿔 끼운다(동기 시험 embed.test.mjs). 버튼은 사람이 연 상품 페이지 데이터만 읽고 네트워크 요청 0, 주 버튼을 누를 때만 고정 인사이트 주소 하나를 새 탭으로 열어 `#mi-optfill=` 뒤에 번호(찾음) 또는 진단(확인 못 함)을 넘긴다. 그룹 목록이 확실하지 않으면 번호를 넘기지 않는다.
+
+## 멈춤 단계·화면 알림·되돌리기 (2026-12-23, 안정화 1차)
+
+근거: 2026-10-04~12-23 80일 실측. 45분 넘는 정지 17번·약 126시간, 그중 약 80%는 일할 기기가 없던 시간이다.
+
+### 공개 상태의 새 칸 (`lanes.product`, 기존 칸·`ok` 는 그대로)
+| 칸 | 뜻 |
+|---|---|
+| `commitGapOver45m` · `3h` · `12h` · `24h` | 마지막 순위 저장 뒤 그만큼 지났다. 누적이라 12h 가 참이면 45m·3h 도 참. 쉬는 시간·수동 정지에도 **눌리지 않는다** |
+| `pauseKind` | `none` · `cooldown`(정해진 시간 쉬는 중) · `manual`(사람이 멈춤) · `recovery`(사람이 풀어야 함) · `unknown`(못 읽음) |
+
+휴대폰 모니터(UptimeRobot 무료, 키워드가 **있으면** 경보)는 단계마다 하나씩 둔다. 무료판은 같은 모니터가 다시 알리지 않으므로
+단계가 "다시 알리기"다. 45분 칸은 화면·점검용이다 — 네이버 확인 요구 뒤 한 번 쉬면 최대 96분까지 비므로(실측) 모니터를
+걸면 스스로 풀리는 일에도 울린다. 서버가 503 이면 단계 칸은 모두 `false` 다(그때는 기존 `"ok":true` 모니터가 울린다. 503 에서
+"있으면 경보" 모니터가 어떻게 되는지는 미확인). `commitStalled` 로 모니터를 만들지 않는다 — 쉬는 시간마다 꺼져 가짜 "복구됨"이 간다.
+| 모니터 이름(할 일을 이름에 적는다) | 키워드 |
+|---|---|
+| N30 3시간 멈춤 — 데스크탑 전원·맥 크롬 확인 | `"commitGapOver3h":true` |
+| N30 12시간 멈춤 — Claude에게 '수집 확인' | `"commitGapOver12h":true` |
+| N30 24시간 멈춤 — Claude에게 '수집 확인' | `"commitGapOver24h":true` |
+
+### 맥 화면 알림 (워치독, 재설치해야 돈다: `npm run install:rank-watchdog`)
+| 로그 | 알림 | 할 일 |
+|---|---|---|
+| `extension_disabled devmode=off` | 순위 수집 확장이 꺼졌습니다 | 크롬 '개발' 프로필 `chrome://extensions` 에서 개발자 모드 켜기 |
+| `extension_disabled devmode=on` | 같음 | 같은 화면에서 Moment Insight 스위치 켜기 |
+| `owner_notified kind=commit_gap` | 순위 수집이 N시간째 멈춰 있습니다(2시간부터) | 데스크탑 전원 → 맥 크롬의 네이버 확인 화면 → '수집 확인' |
+
+같은 종류는 3시간에 한 번이고, 풀리면 다음 사고에 바로 뜬다. 맥이 자면 뜨지 않으므로 휴대폰 모니터를 대신하지 못한다.
+
+### 웹 배포 되돌리기
+1. **수집 런타임 버전이 바뀐 배포면 되돌리지 않는다.** 서버와 수집기 버전이 어긋나 N30 이 멈춘다. 고친 판을 새로 올린다.
+2. Vercel → Deployments → 바로 앞 배포 → Instant Rollback(무료는 바로 앞 배포만 된다).
+3. `curl -s https://insight.momentlabs.co.kr/health` 의 `release` 가 앞 커밋인지 본다.
+4. 되돌리면 **이후 main 푸시가 자동으로 나가지 않는다.** 고친 판을 올린 뒤 그 배포를 Promote 해야 자동 배포가 다시 켜진다.
+5. 정지가 24시간을 넘긴 상태의 복구 배포는 수집기 증거 게이트에 걸린다 → 증상 ② "안 되면 다음"의 1회 우회.
+
+### GitHub 예약 실행 60일 규칙
+공개 저장소는 60일 동안 활동이 없으면 예약 워크플로가 자동으로 꺼진다(플레이스 순위 수집이 완전히 멈춘다). 45일 넘게
+main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크플로의 **Enable workflow** 를 누른다.

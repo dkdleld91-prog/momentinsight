@@ -115,22 +115,31 @@ export async function runSiteVisibilityCron({
   // 그래서 구글·홈페이지를 부르는 함수를 감싸 '물었다'를 여기서 직접 적는다(끝의 목록 읽기에 기대지 않는다).
   function watchCalls(target) {
     const seen = { asked: false };
-    const watched = new Proxy(target ?? {}, {
-      get(object, key) {
-        const value = object[key];
-        if (typeof value !== "function") return value;
-        return (...args) => {
-          seen.asked = true;
-          return value.apply(object, args);
-        };
-      },
-    });
+    const source = target ?? {};
+    // 원본에 덧씌우지 않고(실제 구글 모듈은 얼려 둔 객체다) 필요한 것만 새 객체에 옮겨 담는다.
+    const watched = { configured: source.configured === true, account: typeof source.account === "string" ? source.account : "" };
+    for (const name of ["listSites", "queryDaily", "queryItems"]) {
+      const method = source[name];
+      if (typeof method !== "function") continue;
+      watched[name] = (...args) => {
+        seen.asked = true;
+        return Reflect.apply(method, source, args);
+      };
+    }
     return { watched, seen };
   }
 
   async function collectOne(property) {
     collected.add(property.id);
-    const google = watchCalls(searchConsole);
+    let google;
+    try {
+      google = watchCalls(searchConsole);
+    } catch {
+      // 구글 모듈을 읽는 것부터 실패했다(우리 쪽 오류). 묻지 못했으니 실패로 알린다.
+      summary.failed += 1;
+      count(summary.codes, "internal");
+      return;
+    }
     try {
       const result = await collectProperty({
         store, searchConsole: google.watched, property, todayKst, nowMs: currentMs(), onlyIfDue: true,

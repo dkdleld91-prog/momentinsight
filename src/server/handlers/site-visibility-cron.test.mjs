@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { requiresCodeSession } from "../session-gate.mjs";
+import { createSearchConsole } from "../site-visibility/google.mjs";
 import { StoreError, createMemoryStore } from "../site-visibility/store.mjs";
 import { kstDay } from "../site-visibility/summary.mjs";
 import {
@@ -496,4 +497,25 @@ test("남은 곳을 다시 세지 못하면(끝에서 목록을 못 읽음) 도�
   assert.equal(summary.ok, true);
   assert.equal(summary.busy, 2);
   assert.equal(summary.remaining, 2);
+});
+
+test("실제 구글 모듈과 같은 모양(얼려 둔 객체)으로도 수집한다 — 감싸는 과정에서 깨지지 않는다", async () => {
+  // 실제 모듈은 Object.freeze 한 객체를 돌려준다. 열쇠가 없어도 모양은 같다.
+  const real = createSearchConsole({ credentials: "" });
+  assert.equal(Object.isFrozen(real), true);
+  assert.deepEqual(Object.keys(real).sort(), ["account", "configured", "listSites", "queryDaily", "queryItems"]);
+  // 같은 모양으로 얼린 가짜: 수집이 끝까지 간다
+  const frozen = Object.freeze(fakeSearchConsole());
+  const store = createMemoryStore({ properties: [property("a")] });
+  const summary = await runSiteVisibilityCron({ store, searchConsole: frozen, checkHomepage: fakeChecker(), nowMs: NOW_MS });
+  assert.deepEqual(
+    { collected: summary.collected, failed: summary.failed, notStarted: summary.notStarted, checks: summary.checks, remaining: summary.remaining, codes: summary.codes },
+    { collected: 1, failed: 0, notStarted: 0, checks: 1, remaining: 0, codes: {} },
+  );
+  assert.ok(frozen.calls.some((call) => call.startsWith("daily:all:")));
+  // 열쇠가 없는 실제 모듈: 깨지지 않고 '구글 연결 설정 전'으로 센다(구글에 묻지 않는다)
+  const store2 = createMemoryStore({ properties: [property("a")] });
+  const unconfigured = await runSiteVisibilityCron({ store: store2, searchConsole: real, checkHomepage: fakeChecker(), nowMs: NOW_MS });
+  assert.equal(unconfigured.configured, false);
+  assert.deepEqual({ failed: unconfigured.failed, notStarted: unconfigured.notStarted, codes: unconfigured.codes }, { failed: 1, notStarted: 0, codes: { google_unconfigured: 1 } });
 });

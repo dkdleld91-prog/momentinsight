@@ -404,7 +404,7 @@
     {
       "id": "shopping-local-worker-router",
       "file": "src/server/index.mjs",
-      "sha256": "35ab5b150842d732cd865497c074c6a4c194e06b4d25c61bb33bb8a0fe096b43"
+      "sha256": "798ad9fb3c475df9b26b9d402290319921e1d07f5ae5c8ebf4c11607ee36a945"
     },
     {
       "id": "shopping-runtime-env-gate",
@@ -640,7 +640,7 @@
     {
       "id": "shopping-local-worker-session-boundary",
       "file": "src/server/session-gate.mjs",
-      "sha256": "8d155c33fae1ea8d7cd1b406a60ee302222a8b7394ed64aa1bae5d8b06a02bd7"
+      "sha256": "85534ec7366b6a4bdb935e0cb6a714db25d6dc3d04c1dce594e9334bd4af247c"
     },
     {
       "id": "shopping-worker-cycle-keyword-overflow",

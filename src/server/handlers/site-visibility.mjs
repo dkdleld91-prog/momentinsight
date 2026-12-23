@@ -1,0 +1,587 @@
+import { withSupabase } from "@supabase/server";
+import { PRIMARY_AGENCY_CODE } from "../owner-identity.mjs";
+import { protectedJson } from "../security.mjs";
+import { describeFinding } from "../site-visibility/check-catalog.mjs";
+import { collectProperty, googleErrorCode, runHomepageCheck } from "../site-visibility/collect.mjs";
+import { UNIQUE_VIOLATION, createSupabaseStore } from "../site-visibility/store.mjs";
+import { AIS, AI_LABELS, CHECK_KEYS, ERROR_REASONS, addDays, buildSite, isDay, kstDay, siteWindow } from "../site-visibility/summary.mjs";
+
+// '검색·AI 노출'(대표 승인 2026-12-23). 1단계는 총관리자 전용이다: 읽기(GET)도 총관리자만.
+// 홈페이지(구글 서치콘솔 속성)를 추가·연결하고, 구글 숫자·홈페이지 점검·작업 기록·AI 에게 물어본 기록을 다룬다.
+// 화면에 찍히는 글은 고정 문구만 쓴다. 구글·홈페이지·DB 가 보낸 글과 열쇠는 응답에 싣지 않는다.
+export const SITE_VISIBILITY_PATH = "/api/site-visibility";
+export const SITE_VISIBILITY_BODY_MAX_BYTES = 64 * 1024;
+export const OUR_SITE_LABEL = "우리 홈페이지";
+export const LIMITS = Object.freeze({ question: 80, work: 60, address: 300, questions: 5, entries: 20 });
+
+const SESSION_ROLES = new Set(["owner", "team", "client"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const HOST_LABEL = /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u;
+const LOG_DAYS = 365; // 기록 날짜는 오늘까지·1년 전까지
+export const RECHECK_BUDGET_MS = 90_000;
+const AI_CODES = Object.freeze(Object.fromEntries(Object.entries(AI_LABELS).map(([code, label]) => [label, code])));
+
+const TEXT = Object.freeze({
+  login: "로그인이 필요합니다.",
+  owner: "총관리자 전용 기능입니다.",
+  failed: "처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+  request: "요청 내용을 확인해 주세요.",
+  missing: "홈페이지를 찾을 수 없습니다.",
+  address: "홈페이지 주소를 확인해 주세요.",
+  internal: "숫자 IP와 localhost 같은 내부 주소는 등록할 수 없습니다.",
+  naver: "네이버 계열 주소는 등록할 수 없습니다.",
+  duplicate: "이미 등록된 홈페이지입니다.",
+  paused: "수집을 멈춘 홈페이지입니다.",
+  stage: "2단계에서 엽니다.",
+});
+
+class Reject extends Error {
+  constructor(status, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+function reply(request, body, status = 200) {
+  return protectedJson(request, body, status, { methods: "GET, POST, OPTIONS", headers: "content-type, x-mi-csrf" });
+}
+
+function sessionRole(request) {
+  return String(request.headers.get("x-mi-session-role") || "").trim();
+}
+
+function ownerRequest(request) {
+  return sessionRole(request) === "owner" && request.headers.get("x-mi-owner-agency-code") === PRIMARY_AGENCY_CODE;
+}
+
+// ───────── 주소 검사(목업 checkAddress·workHref 와 같은 규칙, 같은 문구)
+
+// www 유무·끝의 점만 다른 주소는 같은 홈페이지로 본다.
+const domainOf = (url) => url.hostname.toLowerCase().replace(/\.+$/u, "").replace(/^www\./u, "");
+
+function siteDomain(site) {
+  try {
+    return domainOf(new URL(`https://${String(site ?? "").replace(/^https?:\/\//iu, "")}`));
+  } catch {
+    return "";
+  }
+}
+
+function siteHostname(site) {
+  try {
+    return new URL(`https://${String(site ?? "")}`).hostname.toLowerCase().replace(/\.+$/u, "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 적은 홈페이지 주소를 검사한다. others = 이미 등록된 다른 홈페이지 [{ name, site }].
+ * @returns {{ site: string } | { error: string }}
+ */
+export function checkAddress(raw, others = []) {
+  try {
+    const value = typeof raw === "string" ? raw.trim() : "";
+    if (!value || value.length > LIMITS.address || /[\s@\\]/u.test(value) || /^(?!https?:)[a-z]+:\/\//iu.test(value)) throw new Error("address");
+    const url = new URL(/^https?:\/\//iu.test(value) ? value : `https://${value}`);
+    const host = domainOf(url);
+    if (/(^|\.)localhost$/u.test(host) || /^\d+(\.\d+)*$/u.test(host) || host.includes(":")) return { error: TEXT.internal };
+    if (/(^|\.)naver\.com$/u.test(host)) return { error: TEXT.naver };
+    if (!host.includes(".") || host.split(".").some((part) => !HOST_LABEL.test(part))) throw new Error("address");
+    // 같은 도메인, www 만 다른 주소, 하위 주소(양쪽 방향)는 이미 등록된 홈페이지다. 뒤에 경로를 붙여도 같다.
+    const match = others.find((other) => {
+      const registered = siteDomain(other.site);
+      return registered && (host === registered || host.endsWith(`.${registered}`) || registered.endsWith(`.${host}`));
+    });
+    if (match) return { error: `${match.name}에 이미 등록된 홈페이지입니다.` };
+    const site = (url.host + (url.pathname === "/" ? "" : url.pathname)).toLowerCase();
+    if (site.length < 4 || site.length > 253) throw new Error("address");
+    return { site };
+  } catch {
+    return { error: TEXT.address };
+  }
+}
+
+/** 작업의 확인 주소가 그 홈페이지 안쪽(같은 도메인·www·하위 도메인, http(s))이면 열 수 있는 주소를, 아니면 "" 를 돌려준다. */
+export function workHref(site, raw) {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  // eslint-disable-next-line no-control-regex
+  if (!value || /[\s\\\x00-\x1f]/u.test(value)) return "";
+  const bare = value.replace(/^https?:\/\//iu, "");
+  if (!/^[^:/?#@]+(?::\d+)?(?:[/?#]|$)/u.test(bare)) return "";
+  try {
+    const url = new URL(bare === value ? `https://${value}` : value);
+    const own = siteDomain(site);
+    const host = domainOf(url);
+    if (!own.includes(".") || host.split(".").some((part) => !HOST_LABEL.test(part))) return "";
+    return host === own || host.endsWith(`.${own}`) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 구글에 등록된 속성 목록에서 적은 주소와 맞는 것을 찾는다.
+ * - 도메인 속성이 그 주소를 덮으면 ok, 주소 접두어 속성의 호스트가 같으면 ok
+ * - 호스트가 www 유무만 다르면 mismatch, 없으면 perm. 숫자를 볼 수 없는 권한(unverified)은 없는 것으로 본다.
+ * - current: 이미 연결해 쓰던 속성. 여전히 맞으면 그것을 계속 쓴다(속성이 바뀌면 숫자가 세는 범위가 달라진다).
+ */
+export function findGoogleSite(host, entries, current = null) {
+  const usable = (Array.isArray(entries) ? entries : []).filter((entry) => entry && entry.permission !== "unverified"
+    && typeof entry.site === "string" && typeof entry.host === "string" && (entry.kind === "domain" || entry.kind === "prefix"));
+  const shortest = (list, key) => [...list].sort((a, b) => a[key].length - b[key].length)[0];
+  const domains = usable.filter((entry) => entry.kind === "domain" && (host === entry.host || host.endsWith(`.${entry.host}`)));
+  const prefixes = usable.filter((entry) => entry.kind === "prefix");
+  const same = prefixes.filter((entry) => entry.host === host);
+  const kept = current ? [...domains, ...same].find((entry) => entry.site === current) : null;
+  if (kept) return { result: "ok", entry: kept };
+  if (domains.length) return { result: "ok", entry: shortest(domains, "host") };
+  if (same.length) return { result: "ok", entry: shortest(same, "site") };
+  const bare = (name) => name.replace(/^www\./u, "");
+  const near = prefixes.filter((entry) => bare(entry.host) === bare(host));
+  if (near.length) return { result: "mismatch", entry: shortest(near, "site") };
+  return { result: "perm", entry: null };
+}
+
+// ───────── 입력 다듬기
+
+// 한 줄 글: 줄바꿈·제어문자를 빈칸으로, 빈칸은 하나로.
+function line(value) {
+  if (typeof value !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim();
+}
+const lettersOf = (text) => Array.from(text).length;
+const flag = (value) => (value === true || value === 1 ? true : value === false || value === 0 ? false : null);
+
+function propertyId(body) {
+  if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Reject(404, TEXT.missing);
+  return body.id.toLowerCase();
+}
+
+async function readBody(request) {
+  if (String(request.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+    throw new Reject(415, "JSON 요청만 허용됩니다.");
+  }
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > SITE_VISIBILITY_BODY_MAX_BYTES) throw new Reject(413, "요청이 너무 큽니다.");
+  // 상한까지만 읽는다. 넘으면 읽기를 멈춘다.
+  const chunks = [];
+  let total = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > SITE_VISIBILITY_BODY_MAX_BYTES) {
+        await reader.cancel("request_body_too_large").catch(() => {});
+        throw new Reject(413, "요청이 너무 큽니다.");
+      }
+      chunks.push(value);
+    }
+  }
+  let body = null;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    body = null;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.action !== "string") throw new Reject(400, TEXT.request);
+  return body;
+}
+
+// ───────── 구글·점검 모듈(다른 담당). 시험은 deps 로 가짜를 넣는다.
+
+const NOT_CONFIGURED = Object.freeze({ configured: false });
+let cachedConsole = null; // { key, console } — 토큰을 요청마다 새로 받지 않게 한 번 만든 것을 다시 쓴다
+
+async function defaultSearchConsole() {
+  const credentials = process.env.MI_GSC_SERVICE_ACCOUNT;
+  if (!credentials) return NOT_CONFIGURED;
+  if (cachedConsole?.key === credentials) return cachedConsole.console;
+  try {
+    const { createSearchConsole } = await import("../site-visibility/google.mjs");
+    cachedConsole = { key: credentials, console: createSearchConsole({ credentials }) };
+    return cachedConsole.console;
+  } catch {
+    return NOT_CONFIGURED;
+  }
+}
+
+async function defaultCheckHomepage() {
+  try {
+    const { checkHomepage } = await import("../site-visibility/check.mjs");
+    return typeof checkHomepage === "function" ? checkHomepage : null;
+  } catch {
+    return null;
+  }
+}
+
+// ───────── 화면용 자료 만들기
+
+const siteName = (property, names) => String((property.client_id ? names.get(property.client_id) : property.label) || property.label || "");
+
+async function buildSites(env, properties, advertisers) {
+  const names = new Map(advertisers.map((row) => [row.id, row.name]));
+  const starts = properties.map((property) => siteWindow(property, env)?.prevStart).filter(Boolean).sort();
+  const rows = await env.store.loadSiteRows(properties.map((property) => property.id), {
+    dailyFrom: starts[0] ?? env.todayKst,
+    logsFrom: addDays(env.todayKst, -(LOG_DAYS + 1)),
+  });
+  return properties.map((property) => buildSite({ property, clientName: names.get(property.client_id) ?? "", ...rows[property.id] }, env));
+}
+
+async function siteOf(env, id) {
+  const property = await env.store.getProperty(id);
+  if (!property) throw new Reject(404, TEXT.missing);
+  return (await buildSites(env, [property], await env.store.listAdvertisers()))[0];
+}
+
+// 추가 창의 광고주 목록: 이용 중(active)이고 아직 홈페이지가 연결되지 않은 광고주만, 이름 가나다순.
+function addable(advertisers, properties) {
+  const taken = new Set(properties.map((property) => property.client_id).filter(Boolean));
+  return advertisers
+    .filter((row) => row.status === "active" && !taken.has(row.id))
+    .map((row) => ({ id: row.id, name: String(row.name ?? "") }))
+    .sort((a, b) => a.name.localeCompare(b.name, "ko"));
+}
+
+async function listAll(env) {
+  const [properties, advertisers, searchConsole] = await Promise.all([env.store.listProperties(), env.store.listAdvertisers(), env.searchConsole()]);
+  return {
+    ok: true,
+    today: env.todayKst,
+    ais: [...AIS],
+    google: { configured: searchConsole?.configured === true },
+    stage: { publicEnabled: false },
+    advertisers: addable(advertisers, properties),
+    sites: await buildSites(env, properties, advertisers),
+  };
+}
+
+// 주소 검사에 쓸 '이미 등록된 다른 홈페이지' 목록
+async function otherSites(env, exceptId = null) {
+  const [properties, advertisers] = await Promise.all([env.store.listProperties(), env.store.listAdvertisers()]);
+  const names = new Map(advertisers.map((row) => [row.id, row.name]));
+  return {
+    properties,
+    advertisers,
+    others: properties.filter((property) => property.id !== exceptId).map((property) => ({ name: siteName(property, names), site: property.site_host })),
+  };
+}
+
+// ───────── 동작
+
+async function add(env, body) {
+  // 우리 홈페이지(광고주 없음)는 clientId:null 을 분명히 보냈을 때만. 칸이 빠진 요청을 동의 없는 추가로 받지 않는다.
+  if (!Object.hasOwn(body, "clientId")) throw new Reject(400, "광고주를 확인해 주세요.");
+  const clientId = body.clientId;
+  const { properties, advertisers, others } = await otherSites(env);
+  if (clientId !== null) {
+    if (typeof clientId !== "string" || !advertisers.some((row) => row.id === clientId && row.status === "active")) throw new Reject(400, "광고주를 확인해 주세요.");
+    // 광고주 홈페이지는 광고주에게 알리고 동의를 받은 뒤에만 넣는다. 우리 홈페이지는 묻지 않는다.
+    if (body.consent !== true) throw new Reject(400, "광고주 동의를 확인해 주세요.");
+    if (properties.some((property) => property.client_id === clientId)) throw new Reject(409, "이미 홈페이지를 등록한 광고주입니다.");
+  }
+  const checked = checkAddress(body.site, others);
+  if (checked.error) throw new Reject(400, checked.error);
+  const created = await env.store.insertProperty({
+    client_id: clientId,
+    label: clientId ? "" : OUR_SITE_LABEL,
+    site_host: checked.site,
+    state: "perm",
+    consent_by: clientId ? "owner" : null,
+    consent_at: clientId ? env.now : null,
+  });
+  return { site: await siteOf(env, created.id), message: "홈페이지를 추가했습니다." };
+}
+
+// 구글에 물어 권한과 주소를 확인하고, 맞으면 첫 수집까지 한다. adopt: 구글에 등록된 주소로 바꾸기.
+async function connect(env, property, adopt) {
+  if (property.paused === true) throw new Reject(409, TEXT.paused);
+  const tried = { connect_tried: true };
+  const searchConsole = await env.searchConsole();
+  const unconfigured = async () => {
+    await env.store.updateProperty(property.id, tried);
+    return { result: "unconfigured", message: "구글 연결 설정 전입니다." };
+  };
+  if (searchConsole?.configured !== true) return unconfigured();
+  let entries;
+  try {
+    entries = await searchConsole.listSites();
+  } catch (error) {
+    const code = googleErrorCode(error);
+    if (!code) throw error;
+    if (code === "google_unconfigured") return unconfigured();
+    await env.store.updateProperty(property.id, tried);
+    return { result: "error", message: ERROR_REASONS[code] };
+  }
+  const found = findGoogleSite(siteHostname(property.site_host), entries, property.google_site);
+  if (found.result === "perm") {
+    await env.store.updateProperty(property.id, tried);
+    if (adopt) throw new Reject(409, "구글에 등록된 주소를 찾지 못했습니다.");
+    return { result: "perm", message: "아직 구글 권한이 없습니다" };
+  }
+  if (found.result === "mismatch" && !adopt) {
+    await env.store.updateProperty(property.id, tried);
+    return { result: "mismatch", googleSite: found.entry.host, message: "구글에 등록된 주소와 다릅니다" };
+  }
+  const connected = await env.store.updateProperty(property.id, {
+    ...tried,
+    ...(found.result === "mismatch" ? { site_host: found.entry.host } : {}),
+    google_site: found.entry.site,
+    google_kind: found.entry.kind,
+    state: "ok",
+    error_code: null,
+    error_since: null,
+  });
+  const collected = await collectProperty({ store: env.store, searchConsole, property: connected, todayKst: env.todayKst, nowMs: env.nowMs });
+  if (collected.code === "google_permission_denied") return { result: "perm", message: "아직 구글 권한이 없습니다" };
+  if (!collected.ok) return { result: "ok", message: "연결했습니다. 첫 수집은 하지 못했습니다." };
+  return { result: "ok", message: collected.noFinal ? "연결했습니다. 구글에 확정된 숫자가 아직 없습니다." : "연결했습니다." };
+}
+
+async function recollect(env, property) {
+  if (property.paused === true) throw new Reject(409, TEXT.paused);
+  if (!property.google_site) throw new Reject(409, "먼저 구글 연결을 확인해 주세요.");
+  const collected = await collectProperty({ store: env.store, searchConsole: await env.searchConsole(), property, todayKst: env.todayKst, nowMs: env.nowMs });
+  const site = await siteOf(env, property.id);
+  if (!collected.ok) {
+    const last = site.cur.filter((row) => !row.miss && !row.pre).at(-1)?.d;
+    const kept = last ? `${Number(last.slice(5, 7))}월 ${Number(last.slice(8))}일까지의 기록을 유지합니다.` : "기록을 유지합니다.";
+    return { site, collected: false, message: `수집 못 함 · ${kept}` };
+  }
+  return { site, collected: true, message: collected.newDays > 0 ? `새로 확정된 숫자 ${collected.newDays}일치를 가져왔습니다.` : "새로 확정된 숫자가 없습니다." };
+}
+
+async function recheck(env, property) {
+  if (property.paused === true) throw new Reject(409, TEXT.paused);
+  const checkHomepage = await env.checkHomepage();
+  // 점검 한 곳이 기본값으로 1~2분 걸린다. 예산을 넘으면 점검 모듈이 못 읽은 쪽을 '확인 못 함'으로 남긴다(화면은 130초까지 기다린다).
+  // 전송 방법(fetchImpl)은 넘기지 않는다: 점검 모듈의 기본 전송이 확인한 IP 로만 붙는다.
+  const done = checkHomepage
+    ? await runHomepageCheck({ store: env.store, checkHomepage, property, todayKst: env.todayKst, nowMs: env.nowMs, options: { budgetMs: RECHECK_BUDGET_MS } })
+    : { ok: false };
+  // 점검하지 못한 것은 예상되는 실패다(5xx 가 아니다). 지난 점검 결과는 그대로다.
+  if (!done.ok) return { ok: false, message: "점검하지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
+  const message = done.first ? "점검했습니다." : done.changed ? `다시 점검했습니다. 달라진 항목 ${done.changed}개.` : "다시 점검했습니다. 달라진 항목이 없습니다.";
+  return { message };
+}
+
+// 작업 저장 규칙(목업 workForm·completeWork 와 같다).
+async function saveWork(env, property, input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Reject(400, TEXT.request);
+  const today = env.todayKst;
+  const typed = input.d;
+  const title = line(input.t);
+  const url = typeof input.url === "string" ? input.url.trim() : input.url === undefined || input.url === null ? "" : null;
+  if (!isDay(typed)) throw new Reject(400, "날짜를 확인해 주세요.");
+  if (!title) throw new Reject(400, "작업 내용을 입력해 주세요.");
+  if (lettersOf(title) > LIMITS.work) throw new Reject(400, `작업 내용은 ${LIMITS.work}자까지 입력할 수 있습니다.`);
+  // 확인 주소는 그 홈페이지 안쪽만(다른 도메인·비슷한 도메인·javascript:·@ 든 주소는 저장하지 않는다)
+  if (url === null || url.length > LIMITS.address || (url && !workHref(property.site_host, url))) throw new Reject(400, TEXT.address);
+  // 끝낸 일은 오늘까지의 날짜만. 날짜가 지났다고 저절로 끝낸 일이 되지 않는다.
+  const done = typed <= today && input.done === true;
+  const values = { work_date: typed, title, url, is_public: input.pub !== false, done, scheduled: null };
+  if (input.id === undefined || input.id === null) {
+    await env.store.saveWork(property.id, values);
+    return { message: "작업을 추가했습니다." };
+  }
+  const before = typeof input.id === "string" && UUID.test(input.id) ? await env.store.getWork(property.id, input.id) : null;
+  if (!before) throw new Reject(404, "작업을 찾을 수 없습니다.");
+  // 예정일 전에 완료했던 작업을 되돌리면 원래 일정을 살린다. 직접 바꾼 날짜가 우선이다.
+  if (!done && before.scheduled && before.work_date === typed) values.work_date = before.scheduled;
+  if (before.work_date === typed && done) values.scheduled = before.scheduled ?? null;
+  // 예정일(내일 이후) 전에 끝냈으면 원래 예정일을 기억해 둔다.
+  if (done && before.done !== true && before.work_date > today) values.scheduled = before.work_date;
+  await env.store.saveWork(property.id, { id: before.id, ...values });
+  return { message: "작업을 고쳤습니다." };
+}
+
+async function saveQuestions(env, property, input) {
+  if (!Array.isArray(input) || input.length > LIMITS.questions) throw new Reject(400, `질문은 ${LIMITS.questions}개까지 넣을 수 있습니다.`);
+  const questions = [];
+  for (const item of input) {
+    const question = line(item);
+    if (question === null) throw new Reject(400, TEXT.request);
+    if (!question) continue;
+    if (lettersOf(question) > LIMITS.question) throw new Reject(400, `질문은 ${LIMITS.question}자까지 입력할 수 있습니다.`);
+    if (questions.includes(question)) throw new Reject(400, "같은 질문은 한 번만 넣어 주세요.");
+    questions.push(question);
+  }
+  if (!questions.length) {
+    const had = (await env.store.loadSiteRows([property.id]))[property.id]?.questions.length;
+    if (!had) throw new Reject(400, "먼저 질문을 넣어 주세요.");
+  }
+  await env.store.saveQuestions(property.id, questions);
+  return { message: questions.length ? "질문을 저장했습니다." : "질문을 뺐습니다. 지난 기록은 남아 있습니다." };
+}
+
+function logKey(item) {
+  // 화면은 한글 이름('챗GPT')을 보낸다. 표의 부호('chatgpt')도 받는다. 그 밖의 값은 받지 않는다.
+  const name = typeof item?.ai === "string" ? item.ai : "";
+  const ai = Object.hasOwn(AI_CODES, name) ? AI_CODES[name] : Object.hasOwn(AI_LABELS, name) ? name : null;
+  const question = line(item?.q);
+  if (!ai || !question || lettersOf(question) > LIMITS.question) throw new Reject(400, TEXT.request);
+  return { ai, question };
+}
+
+// 같은 날·같은 AI·같은 질문은 덮어쓴다. 묻지 않은 질문(name 이 비어 있음)은 줄을 만들지 않는다.
+async function saveLogs(env, property, body) {
+  const today = env.todayKst;
+  const oldest = addDays(today, -LOG_DAYS);
+  if (!isDay(body.date) || body.date > today || body.date < oldest) throw new Reject(400, `${oldest}부터 오늘까지의 날짜를 확인해 주세요.`);
+  const entries = body.entries ?? [];
+  const removed = body.removed ?? [];
+  if (!Array.isArray(entries) || !Array.isArray(removed)) throw new Reject(400, TEXT.request);
+  if (entries.length > LIMITS.entries || removed.length > LIMITS.entries) throw new Reject(400, `한 번에 ${LIMITS.entries}개까지 저장할 수 있습니다.`);
+  const rows = new Map();
+  for (const entry of entries) {
+    const { ai, question } = logKey(entry);
+    if (entry.name === null || entry.name === undefined) continue; // 안 물음: 0(안 나옴)으로 바꿔 적지 않는다
+    const named = flag(entry.name);
+    const cited = entry.cite === undefined || entry.cite === null ? false : flag(entry.cite);
+    const citeUrl = cited ? line(entry.url ?? "") : "";
+    if (named === null || cited === null || citeUrl === null || citeUrl.length > LIMITS.address) throw new Reject(400, TEXT.request);
+    rows.set(`${ai}\n${question}`, { property_id: property.id, asked_on: body.date, ai, question, named, cited, cite_url: citeUrl, method: "manual" });
+  }
+  const pairs = new Map();
+  for (const item of removed) {
+    const pair = logKey(item);
+    if (!rows.has(`${pair.ai}\n${pair.question}`)) pairs.set(`${pair.ai}\n${pair.question}`, pair);
+  }
+  if (!rows.size && !pairs.size) throw new Reject(400, "물어본 질문을 골라 주세요");
+  const gone = pairs.size ? await env.store.deleteLogs(property.id, body.date, [...pairs.values()]) : [];
+  await env.store.upsertLogs([...rows.values()]);
+  const day = `${body.date.slice(5, 7)}.${body.date.slice(8)}`;
+  const tally = (list) => Object.keys(AI_LABELS)
+    .map((code) => [AI_LABELS[code], list.filter((row) => row.ai === code).length])
+    .filter(([, count]) => count)
+    .map(([label, count]) => `${label} ${count}개`)
+    .join(", ");
+  const messages = [];
+  if (rows.size) messages.push(`${day} ${tally([...rows.values()])}를 저장했습니다.`);
+  if (gone.length) messages.push(`${day} ${tally(gone)}를 지웠습니다.`);
+  return { saved: rows.size, removed: gone.length, message: messages.join(" ") || "지울 기록이 없습니다." };
+}
+
+async function excludeCheck(env, property, key, excluded) {
+  if (!CHECK_KEYS.includes(key)) throw new Reject(400, TEXT.request);
+  const patch = excluded ? { excluded: true, excluded_by: "owner", excluded_at: env.now } : { excluded: false, excluded_by: null, excluded_at: null };
+  if (!(await env.store.setCheckExcluded(property.id, key, patch))) throw new Reject(404, "점검한 뒤에 제외할 수 있습니다.");
+  return { message: `${key} 항목을 ${excluded ? "제외" : "복원"}했습니다.` };
+}
+
+async function act(env, body) {
+  if (body.action === "add") return add(env, body);
+  const property = await env.store.getProperty(propertyId(body));
+  if (!property) throw new Reject(404, TEXT.missing);
+  const withSite = async (result) => ({ site: await siteOf(env, property.id), ...result });
+  switch (body.action) {
+    case "connect":
+      return withSite(await connect(env, property, false));
+    case "match": {
+      // 주소가 다르다고 나온 곳만: 권한 필요 상태이거나, 수집 중 구글에서 그 주소가 사라진 곳
+      if (property.state !== "perm" && property.error_code !== "google_site_missing") throw new Reject(409, "주소가 다른 홈페이지만 바꿀 수 있습니다.");
+      return withSite(await connect(env, property, true));
+    }
+    case "address": {
+      if (property.state !== "perm") throw new Reject(409, "권한 필요 상태에서만 주소를 고칠 수 있습니다.");
+      // 연결했던 곳(권한이 끊긴 곳)은 쌓인 숫자가 옛 주소의 것이다. 주소를 바꾸면 다른 홈페이지의 숫자와 섞인다.
+      if (property.google_site || property.final_through) throw new Reject(409, "연결했던 홈페이지는 주소를 고칠 수 없습니다. 기록을 지우고 다시 추가해 주세요.");
+      const checked = checkAddress(body.site, (await otherSites(env, property.id)).others);
+      if (checked.error) throw new Reject(400, checked.error);
+      // 주소가 바뀌면 연결 확인을 처음부터 다시 한다.
+      if (checked.site !== property.site_host) await env.store.updateProperty(property.id, { site_host: checked.site, connect_tried: false });
+      return withSite({ message: "주소를 고쳤습니다." });
+    }
+    case "recollect":
+      return recollect(env, property);
+    case "recheck":
+      return withSite(await recheck(env, property));
+    case "pause":
+      await env.store.updateProperty(property.id, { paused: true });
+      return withSite({ message: "수집을 멈췄습니다. 기록은 남아 있습니다." });
+    case "resume":
+      await env.store.updateProperty(property.id, { paused: false });
+      return withSite({ message: "다시 연결했습니다. 빠진 날은 다시 채웁니다." });
+    case "erase": {
+      // 이름을 그대로 적었을 때만 지운다. 되돌릴 수 없다.
+      const names = new Map((await env.store.listAdvertisers()).map((row) => [row.id, row.name]));
+      const name = siteName(property, names);
+      if (typeof body.name !== "string" || !name || body.name !== name) throw new Reject(400, "이름을 그대로 입력해 주세요.");
+      await env.store.deleteProperty(property.id);
+      return { erased: true, message: "기록을 지웠습니다." };
+    }
+    case "publish":
+      // 연결 전에는 공개할 수 없다. 1단계에는 광고주 화면이 없어 연결된 곳도 열지 않는다.
+      throw new Reject(409, property.final_through ? TEXT.stage : "연결된 뒤에 공개할 수 있습니다.");
+    case "hide":
+      throw new Reject(409, TEXT.stage);
+    case "work-save":
+      return withSite(await saveWork(env, property, body.work));
+    case "work-delete": {
+      const removed = typeof body.workId === "string" && UUID.test(body.workId) && await env.store.deleteWork(property.id, body.workId);
+      if (!removed) throw new Reject(404, "작업을 찾을 수 없습니다.");
+      return withSite({ message: "작업을 지웠습니다." });
+    }
+    case "questions-save":
+      return withSite(await saveQuestions(env, property, body.questions));
+    case "logs-save":
+      return withSite(await saveLogs(env, property, body));
+    case "log-delete": {
+      const removed = typeof body.logId === "string" && UUID.test(body.logId) && await env.store.deleteLog(property.id, body.logId);
+      if (!removed) throw new Reject(404, "기록을 찾을 수 없습니다.");
+      return withSite({ message: "기록을 지웠습니다." });
+    }
+    case "check-exclude":
+      return withSite(await excludeCheck(env, property, body.key, true));
+    case "check-restore":
+      return withSite(await excludeCheck(env, property, body.key, false));
+    default:
+      throw new Reject(400, TEXT.request);
+  }
+}
+
+/**
+ * @param {Request} request
+ * @param {{ supabaseAdmin?: object }} ctx
+ * @param {{ store?: object, searchConsole?: object, checkHomepage?: Function, catalog?: Function, nowMs?: number }} deps 시험·화면 시험대용
+ */
+export async function handleSiteVisibilityRequest(request, ctx, deps = {}) {
+  if (new URL(request.url).pathname !== SITE_VISIBILITY_PATH) return reply(request, { ok: false, message: "Not found" }, 404);
+  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+  if (!SESSION_ROLES.has(sessionRole(request))) return reply(request, { ok: false, message: TEXT.login }, 401);
+  if (!ownerRequest(request)) return reply(request, { ok: false, message: TEXT.owner }, 403);
+  if (request.method !== "GET" && request.method !== "POST") return reply(request, { ok: false, message: "Method not allowed" }, 405);
+
+  const nowMs = Number.isFinite(deps.nowMs) ? deps.nowMs : Date.now();
+  let searchConsole = deps.searchConsole;
+  let checkHomepage = deps.checkHomepage;
+  const env = {
+    store: deps.store ?? createSupabaseStore(ctx.supabaseAdmin),
+    nowMs,
+    now: new Date(nowMs).toISOString(),
+    todayKst: kstDay(nowMs),
+    catalog: deps.catalog ?? describeFinding,
+    searchConsole: async () => (searchConsole ??= await defaultSearchConsole()),
+    checkHomepage: async () => (checkHomepage ??= await defaultCheckHomepage()),
+  };
+  try {
+    if (request.method === "GET") return reply(request, await listAll(env));
+    const result = await act(env, await readBody(request));
+    return reply(request, { ok: true, ...result });
+  } catch (error) {
+    if (error instanceof Reject) return reply(request, { ok: false, message: error.message, ...error.extra }, error.status);
+    if (error?.code === UNIQUE_VIOLATION) return reply(request, { ok: false, message: TEXT.duplicate }, 409);
+    // DB·구글 모듈이 던진 글은 싣지 않는다.
+    return reply(request, { ok: false, message: TEXT.failed }, 500);
+  }
+}
+
+export default {
+  fetch: withSupabase({ auth: "none" }, (request, ctx) => handleSiteVisibilityRequest(request, ctx)),
+};

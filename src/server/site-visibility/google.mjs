@@ -171,28 +171,37 @@ function readDays(body, { start, end, scope }) {
   return { rows, lastDay: rows.at(-1)?.day ?? null, firstIncomplete };
 }
 
-// ───────── 확정일 정하기: 어느 날까지가 확정 자료인지. 모르면 null.
+// ───────── 확정일 정하기: 어느 날까지가 확정 자료인지.
+// finalThrough: 마지막 확정 줄 기준의 보수적인 날(모르거나 줄이 없으면 null).
+// firstIncomplete: 구글이 "아직 집계 중"이라고 알린 첫날(두 답이 다르면 이른 쪽, 알리지 않았으면 null).
+// unsure: 답의 앞뒤가 안 맞아 모르는 경우만 true. 줄이 없어서 finalThrough 가 null 인 것은 false 다.
+// 화면 기간의 끝(제품 규칙)은 이 값들로 collect.mjs 가 정한다.
+
+const UNSURE = Object.freeze({ finalThrough: null, firstIncomplete: null, unsure: true });
 
 async function findFinalThrough(readRange, today, firstDay) {
   const from = later(addDays(today, -RECENT_DAYS), firstDay);
   const final = await readRange(from, today, "final");
   const recent = await readRange(from, today, "all"); // 확정 전까지 포함
-  if (contradicts(final, from, today, true) || contradicts(recent, from, today, false)) return null;
-  // 확정 답은 비었는데 최근 답에는 줄이 있으면, 그 줄이 확정 전인지 확정 답에서 빠진 것인지 알 수 없다.
-  if (!final.lastDay && recent.lastDay) return null;
-  // 구글이 "아직 집계 중"이라고 알린 첫날의 전날. 두 답이 다르면 이른 쪽.
+  if (contradicts(final, from, today, true) || contradicts(recent, from, today, false)) return UNSURE;
+  // 구글이 "아직 집계 중"이라고 알린 첫날. 두 답이 다르면 이른 쪽.
   const told = [final, recent].map((reply) => reply.firstIncomplete).filter(Boolean).sort()[0];
+  // 확정 답은 비었는데 최근 답에는 줄이 있는 경우. 그 줄이 모두 구글이 알린 '집계 중' 날부터라면 앞뒤가 맞는다
+  // (노출이 오래 없다가 다시 생긴 작은 사이트 — 알린 날의 전날까지가 확정이다). 알림이 없거나 알린 날보다 앞선 줄이
+  // 있으면, 그 줄이 확정 전인지 확정 답에서 빠진 것인지 알 수 없다.
+  if (!final.lastDay && recent.lastDay && (!told || recent.rows[0].day < told)) return UNSURE;
   const beforeIncomplete = told ? addDays(told, -1) : null;
   let lastDay = final.lastDay;
   if (!lastDay && !beforeIncomplete) {
     // 최근 노출이 없는 작은 사이트. 지난 자료에서 마지막 확정 줄을 찾으면 그날까지는 확정이다.
     const oldest = later(addDays(today, -HISTORY_DAYS), firstDay);
     const history = await readRange(oldest, today, "final");
-    if (contradicts(history, oldest, today, true)) return null;
+    if (contradicts(history, oldest, today, true)) return UNSURE;
     lastDay = history.lastDay;
   }
-  if (!lastDay || !beforeIncomplete) return lastDay ?? beforeIncomplete;
-  return earlier(lastDay, beforeIncomplete); // 확정 전 숫자가 섞이는 것보다 며칠 적게 보는 편이 안전하다
+  // 확정 전 숫자가 섞이는 것보다 며칠 적게 보는 편이 안전하다
+  const finalThrough = !lastDay || !beforeIncomplete ? lastDay ?? beforeIncomplete : earlier(lastDay, beforeIncomplete);
+  return { finalThrough, firstIncomplete: told ?? null, unsure: false };
 }
 
 // 답의 앞뒤가 안 맞는가: 미확정 시작일이 물은 기간 밖이거나, 확정 답인데 오늘이나 미확정이라고 알린 날의 줄이 있다.
@@ -331,7 +340,8 @@ export function createSearchConsole({
     });
   }
 
-  // 확정일까지만 묻는다. finalThrough 가 null 이면 확정 여부를 모르는 것이라 줄도 돌려주지 않는다.
+  // 확정일까지만 묻는다. finalThrough 가 null 이면(모르거나 줄이 없음) 줄도 돌려주지 않는다.
+  // 돌려주는 것: { rows, finalThrough, firstIncomplete, googleToday, unsure } — 뜻은 findFinalThrough 위의 설명과 같다.
   async function queryDaily({ site, start, end, scope }) {
     checkRequest({ site, start, end });
     if (scope !== "all" && scope !== "ai") throw new TypeError("scope 는 all 또는 ai 여야 합니다.");
@@ -340,14 +350,16 @@ export function createSearchConsole({
       { start: from, end: to, scope },
     );
     const firstDay = scope === "ai" ? AI_FIRST_DAY : "0000-00-00";
-    const finalThrough = await findFinalThrough(readRange, googleToday(now()), firstDay);
-    if (!finalThrough) return { rows: [], finalThrough: null };
+    const today = googleToday(now());
+    const found = await findFinalThrough(readRange, today, firstDay);
+    const { finalThrough } = found;
+    if (!finalThrough) return { rows: [], ...found, googleToday: today };
     const [from, to] = [later(start, firstDay), earlier(end, finalThrough)];
-    if (from > to) return { rows: [], finalThrough };
+    if (from > to) return { rows: [], ...found, googleToday: today };
     const { rows, firstIncomplete } = await readRange(from, to, "final");
     // 확정된 기간만 물었는데 그 안에 미확정 날이 있다는 답은 앞뒤가 안 맞는다.
-    if (firstIncomplete && firstIncomplete <= to) return { rows: [], finalThrough: null };
-    return { rows, finalThrough };
+    if (firstIncomplete && firstIncomplete <= to) return { rows: [], ...UNSURE, googleToday: today };
+    return { rows, ...found, googleToday: today };
   }
 
   // 구글은 클릭 많은 순으로 주므로, 노출 큰 순으로 고르려면 끝까지 받아야 한다. 빈 쪽이 올 때까지 넘긴다(공식 안내).

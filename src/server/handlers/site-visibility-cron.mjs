@@ -1,0 +1,158 @@
+// '검색·AI 노출' 매일 수집(대표 승인 2026-12-23). 연결된 홈페이지마다 하루 한 번 구글 검색 숫자를 받고,
+// 등록된 홈페이지마다 하루 한 번 점검한다. 같은 날 다시 불려도 이미 시도한 곳은 건너뛴다(구글·홈페이지에 다시 묻지 않는다).
+// 호출: GitHub Actions(.github/workflows/site-visibility-cron.yml) → POST /api/site-visibility-cron (Authorization: Bearer 크론 비밀키).
+// 한 번에 약 4분까지만 일하고(함수 제한 300초), 못 한 곳 수를 remaining 으로 알려 준다 — 부르는 쪽이 이어서 다시 부른다.
+// 응답과 기록에는 건수와 고정 코드만 남긴다. 홈페이지 주소·검색어·광고주 이름·구글이 준 글은 남기지 않는다(공개 저장소의 실행 기록).
+import { withSupabase } from "@supabase/server";
+import { cronAuthorized } from "../cron-auth.mjs";
+import { corsHeaders, protectedJson } from "../security.mjs";
+import { checkHomepage as defaultCheckHomepage } from "../site-visibility/check.mjs";
+import { collectProperty, runHomepageCheck } from "../site-visibility/collect.mjs";
+import { createSearchConsole } from "../site-visibility/google.mjs";
+import { createSupabaseStore } from "../site-visibility/store.mjs";
+import { kstDay } from "../site-visibility/summary.mjs";
+
+export const SITE_VISIBILITY_CRON_PATH = "/api/site-visibility-cron";
+// 함수 제한(300초)보다 넉넉히 앞에서 새 일을 시작하지 않는다. 마지막에 시작한 점검 한 곳이 끝날 시간(아래 75초)을 남긴다.
+export const SITE_VISIBILITY_CRON_BUDGET_MS = 200_000;
+// 점검 한 곳에 쓰는 시간 상한. 넘으면 못 읽은 쪽은 '확인 못 함'으로 남고 다음 날 다시 본다.
+export const SITE_VISIBILITY_CHECK_BUDGET_MS = 75_000;
+
+function json(request, body, status = 200) {
+  return protectedJson(request, body, status, { methods: "GET, POST, OPTIONS", headers: "authorization, content-type" });
+}
+
+const triedToday = (value, todayKst) => {
+  const ms = Date.parse(String(value || ""));
+  return Number.isFinite(ms) && kstDay(ms) === todayKst;
+};
+const oldestFirst = (key) => (a, b) => String(a[key] || "").localeCompare(String(b[key] || ""));
+
+// 고정 코드만 센다. 모르는 값은 'other' 로 묶는다(바깥 글이 응답에 섞이지 않게).
+const KNOWN_CODES = new Set([
+  "google_no_response", "google_unconfigured", "google_site_missing", "google_permission_denied",
+  "check_failed", "internal",
+]);
+function count(codes, code) {
+  const key = KNOWN_CODES.has(code) ? code : "other";
+  codes[key] = (codes[key] || 0) + 1;
+}
+
+export async function runSiteVisibilityCron({
+  store,
+  searchConsole,
+  checkHomepage,
+  nowMs = Date.now(),
+  clock = () => Date.now(),
+  budgetMs = SITE_VISIBILITY_CRON_BUDGET_MS,
+}) {
+  const startedAt = clock();
+  const todayKst = kstDay(nowMs);
+  const nowIso = new Date(nowMs).toISOString();
+  const overBudget = () => clock() - startedAt >= budgetMs;
+  const summary = {
+    ok: true,
+    checkedAt: nowIso,
+    configured: searchConsole?.configured === true,
+    sites: 0,
+    collected: 0,
+    noNew: 0,
+    failed: 0,
+    checks: 0,
+    checkFailed: 0,
+    remaining: 0,
+    codes: {},
+  };
+
+  const active = (await store.listProperties()).filter((property) => property.paused !== true);
+  summary.sites = active.length;
+  // 수집: 구글에 연결된 곳만. 오늘 이미 시도한 곳은 건너뛴다. 오래 못 본 곳부터.
+  const collectDue = active
+    .filter((property) => property.google_site && !triedToday(property.collect_tried_at, todayKst))
+    .sort(oldestFirst("collect_tried_at"));
+  // 점검: 구글 연결과 상관없이 등록된 곳 모두. 오늘 이미 시도한 곳은 건너뛴다.
+  const checkDue = active
+    .filter((property) => !triedToday(property.check_tried_at, todayKst) && !triedToday(property.checked_at, todayKst))
+    .sort(oldestFirst("checked_at"));
+
+  let collectLeft = collectDue.length;
+  for (const property of collectDue) {
+    if (overBudget()) break;
+    collectLeft -= 1;
+    try {
+      const result = await collectProperty({ store, searchConsole, property, todayKst, nowMs });
+      if (result?.ok) {
+        if (result.newDays > 0) summary.collected += 1;
+        else summary.noNew += 1;
+      } else {
+        summary.failed += 1;
+        count(summary.codes, result?.code);
+      }
+    } catch {
+      // 구글 탓이 아닌 오류(DB 등). 이 곳만 실패로 세고 다음 곳으로 간다. 오류 글은 남기지 않는다.
+      summary.failed += 1;
+      count(summary.codes, "internal");
+      await store.updateProperty(property.id, { collect_tried_at: nowIso }).catch(() => {});
+    }
+  }
+
+  let checkLeft = checkDue.length;
+  for (const property of checkDue) {
+    if (overBudget()) break;
+    checkLeft -= 1;
+    try {
+      // 먼저 '오늘 시도함'을 적는다 — 점검이 중간에 끊겨도 같은 날 다시 접속하지 않는다(하루 한 번).
+      await store.updateProperty(property.id, { check_tried_at: nowIso });
+      const result = await runHomepageCheck({
+        store, checkHomepage, property, todayKst, nowMs, options: { budgetMs: SITE_VISIBILITY_CHECK_BUDGET_MS },
+      });
+      if (result?.ok) summary.checks += 1;
+      else {
+        summary.checkFailed += 1;
+        count(summary.codes, "check_failed");
+      }
+    } catch {
+      summary.checkFailed += 1;
+      count(summary.codes, "internal");
+    }
+  }
+
+  summary.remaining = collectLeft + checkLeft;
+  return summary;
+}
+
+export async function handleSiteVisibilityCronRequest(request, ctx, deps = {}) {
+  if (new URL(request.url).pathname !== SITE_VISIBILITY_CRON_PATH) {
+    return json(request, { ok: false, message: "Not found" }, 404);
+  }
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: corsHeaders(request, { methods: "GET, POST, OPTIONS", headers: "authorization, content-type" }),
+    });
+  }
+  if (!["GET", "POST"].includes(request.method)) {
+    return json(request, { ok: false, message: "Method not allowed" }, 405);
+  }
+  if (!cronAuthorized(request, deps.env)) {
+    return json(request, { ok: false, message: "Unauthorized cron request" }, 401);
+  }
+  try {
+    const summary = await runSiteVisibilityCron({
+      store: deps.store ?? createSupabaseStore(ctx.supabaseAdmin),
+      searchConsole: deps.searchConsole ?? createSearchConsole({ credentials: process.env.MI_GSC_SERVICE_ACCOUNT }),
+      checkHomepage: deps.checkHomepage ?? defaultCheckHomepage,
+      nowMs: Number.isFinite(deps.nowMs) ? deps.nowMs : Date.now(),
+      ...(deps.clock ? { clock: deps.clock } : {}),
+      ...(Number.isFinite(deps.budgetMs) ? { budgetMs: deps.budgetMs } : {}),
+    });
+    return json(request, summary);
+  } catch {
+    // 5xx 본문은 서버가 SERVER_ERROR 로 바꾼다. 여기서도 오류 글은 싣지 않는다.
+    return json(request, { ok: false, code: "SITE_VISIBILITY_CRON_FAILED", message: "검색·AI 노출 수집 중 오류가 발생했습니다." }, 500);
+  }
+}
+
+export default {
+  fetch: withSupabase({ auth: "none" }, (request, ctx) => handleSiteVisibilityCronRequest(request, ctx)),
+};

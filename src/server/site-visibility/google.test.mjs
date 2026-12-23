@@ -8,6 +8,7 @@ import { AI_FIRST_DAY, createSearchConsole, SearchConsoleError } from "./google.
 const SITE = "https://www.example-a.co.kr/";
 const NOW = Date.parse("2026-12-23T03:00:00Z"); // 태평양 시간으로는 12월 22일
 const FINAL = "2026-12-19";
+const TODAY = "2026-12-22"; // 구글 오늘(태평양 시간)
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://www.googleapis.com/webmasters/v3";
 
@@ -145,7 +146,7 @@ test("날짜별: 확정일 뒤는 묻지 않고, 구글이 뺀 날은 채우지 
   const { rows, finalThrough } = await google.queryDaily({ ...week, end: "2026-12-22", scope: "all" });
   assert.equal(finalThrough, FINAL); assert.equal(queries().at(-1).endDate, FINAL);
   assert.deepEqual(rows.map(({ day }) => day.slice(-2)), ["13", "15", "16", "17", "18", "19"]); assert.equal(rows[1].position, null);
-  assert.deepEqual(await google.queryDaily({ ...week, start: "2026-12-21", end: "2026-12-22", scope: "all" }), { rows: [], finalThrough: FINAL });
+  assert.deepEqual(await google.queryDaily({ ...week, start: "2026-12-21", end: "2026-12-22", scope: "all" }), { rows: [], finalThrough: FINAL, firstIncomplete: "2026-12-20", googleToday: TODAY, unsure: false });
 });
 
 test("AI: 자료가 시작된 날보다 앞은 묻지 않는다", async () => {
@@ -168,18 +169,51 @@ test("확정일: 확정 줄과 구글이 알린 미확정 시작일 중 이른 �
     };
     const result = await fakeGoogle({ days, final: null, change }).google.queryDaily({ site: SITE, start: "2026-11-01", end: "2026-12-05", scope: "all" });
     if (result.finalThrough === null) assert.deepEqual(result.rows, []);
+    assert.equal(result.googleToday, TODAY);
+    // 앞뒤가 안 맞아 모르는 것(unsure)과 줄이 없어서 null 인 것을 가른다. 모를 때는 알린 날도 내보내지 않는다.
+    assert.deepEqual([result.unsure, result.firstIncomplete], unsure[name] ? [true, null] : [false, told[name] ?? null], name);
     return result.finalThrough;
   };
+  let name = "";
+  const unsure = { "최근 줄이 알린 날보다 앞": 1, "최근 줄이 있는데 알림 없음": 1, "그때 확정 답이 다른 날을 알림": 1, "확정 줄인데 스스로 미확정": 1, "확정 줄이 오늘": 1, "미확정 시작일이 조회 전": 1, "미확정 시작일이 미래": 1 };
+  const told = { "확정은 비었고 최근 줄은 알린 날부터": "2026-12-20", "둘이 맞음": "2026-12-20", "구글이 더 이르게 알림": "2026-12-18", "확정 줄이 더 이름": "2026-12-20", "둘 다 비었고 알려 줌": "2026-12-20", "둘 다 비었는데 두 답이 다름": "2026-12-16" };
   const old = fill("2026-11-01", "2026-11-30", numbers(5, 0));
-  for (const [name, replies, want, days] of [
+  for (const [label, replies, want, days] of [
     ["둘이 맞음", [[18, 19], null, [18, 19, 20], 20], "2026-12-19"], ["구글이 더 이르게 알림", [[18, 19], null, [18, 19], 18], "2026-12-17"], ["확정 줄이 더 이름", [[10], null, [10], 20], "2026-12-10"], ["알려 주지 않음", [[19], null, [19, 20], null], "2026-12-19"],
     ["둘 다 비었고 알려 줌", [[], null, [], 20], "2026-12-19"], ["둘 다 비었는데 두 답이 다름", [[], 16, [], 20], "2026-12-15"], ["둘 다 비고 지난 자료 있음", [[], null, [], null], "2026-11-30", old],
-    ["아무것도 없음", [[], null, [], null], null], ["확정은 비었는데 최근 줄 있음", [[], null, [20], 20], null, old], ["그때 확정 답이 다른 날을 알림", [[], 16, [15, 20], 20], null, old],
+    ["아무것도 없음", [[], null, [], null], null], ["확정은 비었고 최근 줄은 알린 날부터", [[], null, [20, 21], 20], "2026-12-19", old], ["최근 줄이 알린 날보다 앞", [[], null, [18, 20], 20], null, old], ["최근 줄이 있는데 알림 없음", [[], null, [20], null], null, old], ["그때 확정 답이 다른 날을 알림", [[], 16, [15, 20], 20], null, old],
     ["확정 줄인데 스스로 미확정", [[18, 19], 19, [18, 19], 20], null], ["확정 줄이 오늘", [[22], null, [22], null], null], ["미확정 시작일이 조회 전", [[19], null, [19], "01"], null], ["미확정 시작일이 미래", [[19], null, [19], 25], null],
-  ]) assert.equal(await ask(replies, days), want, name);
+  ]) { name = label; assert.equal(await ask(replies, days), want, name); }
   // 확정된 기간만 다시 물었는데 그 안에 미확정 날이 있다고 하면 확정이라고 하지 않는다
   const odd = fakeGoogle({ change: (query, body) => (query.startDate === week.start ? { ...body, metadata: { first_incomplete_date: "2026-12-16" } } : body) });
-  assert.deepEqual(await odd.google.queryDaily({ ...week, scope: "all" }), { rows: [], finalThrough: null });
+  assert.deepEqual(await odd.google.queryDaily({ ...week, scope: "all" }), { rows: [], finalThrough: null, firstIncomplete: null, googleToday: TODAY, unsure: true });
+});
+
+// 화면 기간의 끝(제품 규칙)은 collect.mjs 가 정한다: 알린 날이 있으면 그 전날, 없으면 마지막 확정 줄과 '구글 오늘 − 3일' 중 늦은 날.
+// 여기서는 그 계산에 쓰는 값이 사이트 모양마다 맞게 나오는지 본다.
+test("확정일에 쓰는 값: 노출이 드문 사이트·알림이 있을 때·모를 때·줄이 없는 새 사이트", async () => {
+  const ask = (options, range = { start: "2026-11-01", end: TODAY }) => fakeGoogle(options).google.queryDaily({ site: SITE, ...range, scope: "all" });
+  const quiet = fill("2026-11-01", "2026-12-14", numbers(5, 0)); // 12-15 부터(최근 5일 넘게) 노출이 없다
+  // 알림 없음: 마지막 확정 줄은 12-14. 제품 확정일은 구글 오늘 − 3일(12-19)이 된다(그 사이 날은 줄이 없다 = 노출 0).
+  const silent = await ask({ days: quiet, final: null });
+  assert.deepEqual([silent.finalThrough, silent.firstIncomplete, silent.googleToday, silent.unsure], ["2026-12-14", null, TODAY, false]);
+  assert.deepEqual([silent.rows.length, silent.rows.at(-1).day], [44, "2026-12-14"]);
+  assert.equal(addDays(silent.googleToday, -3), "2026-12-19");
+  // 알림 있음(12-20 부터 집계 중): 제품 확정일은 그 전날(12-19). 줄은 마지막 확정 줄까지만 온다.
+  const toldCase = await ask({ days: quiet });
+  assert.deepEqual([toldCase.finalThrough, toldCase.firstIncomplete, toldCase.unsure, toldCase.rows.at(-1).day], ["2026-12-14", "2026-12-20", false, "2026-12-14"]);
+  // 알림이 있는데 확정 답의 마지막 줄이 그날이거나 그 뒤: 모름. 줄도 내보내지 않는다.
+  const row = (day) => ({ keys: [day], impressions: 5, clicks: 0, position: 3 });
+  const odd = await ask({ days: quiet, change: (query, body) => (query.dataState === "final" && query.startDate === "2026-12-08"
+    ? { rows: [row("2026-12-18"), row("2026-12-19")], responseAggregationType: "byProperty", metadata: { first_incomplete_date: "2026-12-18" } } : body) });
+  assert.deepEqual(odd, { rows: [], finalThrough: null, firstIncomplete: null, googleToday: TODAY, unsure: true });
+  // 줄이 전혀 없는 새 사이트: 모르는 것이 아니라 없는 것이다.
+  assert.deepEqual(await ask({ days: {}, final: null }), { rows: [], finalThrough: null, firstIncomplete: null, googleToday: TODAY, unsure: false });
+  assert.deepEqual(await ask({ days: {} }), { rows: [], finalThrough: "2026-12-19", firstIncomplete: "2026-12-20", googleToday: TODAY, unsure: false });
+  // 같은 날 두 번 물어도 같은 답. 나중에 빈 날(12-16)에 줄이 생기면 그 줄이 온다.
+  assert.deepEqual(await ask({ days: quiet }), toldCase);
+  const later = await ask({ days: { ...quiet, "2026-12-16": numbers(3, 1) } }, { start: "2026-12-13", end: TODAY });
+  assert.deepEqual([later.rows.map(({ day }) => day), later.finalThrough, later.firstIncomplete], [["2026-12-13", "2026-12-14", "2026-12-16"], "2026-12-16", "2026-12-20"]);
 });
 
 test("항목: 검색어·쪽·AI 쪽을 노출 큰 순으로 돌려주고, AI 에는 검색어를 묻지 않는다", async () => {
@@ -273,4 +307,50 @@ test("비밀: 열쇠·토큰·구글 답의 조각(3~40자)을 어디에 섞어�
   const plain = await run("plain"); assert.doesNotMatch(plain, /plain/); assert.match(plain, /permission_denied/);
   const secrets = { "열쇠": account().private_key.split("\n")[5], "키 ID": account().private_key_id, "토큰": `ya29.sample-token-1-${"z".repeat(40)}`, "계정 주소": account().client_email };
   for (const [name, secret] of Object.entries(secrets)) for (const length of [3, 7, 16, 40]) assert.equal(await run(secret.slice(0, length)), plain, `${name} ${length}자`);
+});
+
+// 이 모듈의 답으로 collect.mjs 가 화면 기간의 끝(제품 확정일)을 정해 저장하는 데까지 이어서 본다.
+test("수집까지 이어서: 노출이 드문 사이트도 기간이 멈추지 않고, 늦게 생긴 줄은 다시 읽을 때 채워진다", async () => {
+  const { collectProperty } = await import("./collect.mjs");
+  const { createMemoryStore } = await import("./store.mjs");
+  const ID = "00000001-0000-4000-8000-000000000001";
+  const DAY_MS = 86400000;
+  const fresh = () => createMemoryStore({ properties: [{ id: ID, site_host: "www.example-a.co.kr", google_site: SITE, google_kind: "prefix", state: "ok", paused: false, final_through: null, data_from: null, items_at: null, ai_seen: false, ai_collected_at: null, created_at: "2026-12-01T00:00:00.000Z" }] });
+  const run = async (store, fake) => collectProperty({ store, searchConsole: fake.google, property: await store.getProperty(ID), todayKst: new Date(fake.state.now + 9 * 3600000).toISOString().slice(0, 10), nowMs: fake.state.now });
+  const allDays = async (store) => (await store.loadSiteRows([ID]))[ID].daily.filter((row) => row.scope === "all").map((row) => row.day).sort();
+  const quiet = fill("2026-11-01", "2026-12-14", numbers(5, 0)); // 12-15 부터(최근 5일 넘게) 노출 없음
+
+  // 알림 없음: 마지막 확정 줄은 12-14, 확정일은 구글 오늘(12-22) − 3일 = 12-19. 줄은 받은 것만.
+  const store = fresh();
+  const first = await run(store, fakeGoogle({ days: quiet, aiDays: {}, final: null }));
+  assert.deepEqual([first.ok, first.noFinal, first.aiFailed, first.aiUnsure], [true, undefined, false, undefined]);
+  let saved = await store.getProperty(ID);
+  assert.deepEqual([saved.final_through, saved.data_from, saved.state, Boolean(saved.ai_collected_at)], ["2026-12-19", "2026-11-01", "ok", true]);
+  assert.deepEqual([(await allDays(store)).length, (await allDays(store)).at(-1)], [44, "2026-12-14"]);
+  // 같은 날 두 번 돌려도 같은 결과
+  const again = await run(store, fakeGoogle({ days: quiet, aiDays: {}, final: null }));
+  assert.deepEqual([again.newDays, (await store.getProperty(ID)).final_through, (await allDays(store)).length], [0, "2026-12-19", 44]);
+  // 다음 날: 빈 날이던 12-16 에 줄이 생겼다 → 최근 7일을 다시 읽어 채운다. 확정일은 하루 나아간다.
+  const next = fakeGoogle({ days: { ...quiet, "2026-12-16": numbers(3, 1) }, aiDays: {}, final: null });
+  next.state.now = NOW + DAY_MS;
+  assert.equal((await run(store, next)).newDays, 1);
+  assert.deepEqual([(await store.getProperty(ID)).final_through, (await allDays(store)).slice(-2)], ["2026-12-20", ["2026-12-14", "2026-12-16"]]);
+
+  // 알림 있음(12-21 부터 집계 중): 그 전날 12-20 까지 확정
+  const told = fresh();
+  await run(told, fakeGoogle({ days: quiet, aiDays: {}, final: "2026-12-20" }));
+  assert.deepEqual([(await told.getProperty(ID)).final_through, (await allDays(told)).at(-1)], ["2026-12-20", "2026-12-14"]);
+
+  // 알림이 있는데 확정 답의 마지막 줄이 그날이거나 그 뒤: 모름 → 기록·상태 그대로(noFinal)
+  const row = (day) => ({ keys: [day], impressions: 5, clicks: 0, position: 3 });
+  const odd = fresh();
+  const result = await run(odd, fakeGoogle({ days: quiet, aiDays: {}, change: (query, body) => (query.dataState === "final" && query.startDate === "2026-12-08"
+    ? { rows: [row("2026-12-18"), row("2026-12-19")], responseAggregationType: "byProperty", metadata: { first_incomplete_date: "2026-12-18" } } : body) }));
+  assert.deepEqual(result, { ok: true, newDays: 0, code: null, noFinal: true });
+  assert.deepEqual([(await odd.getProperty(ID)).final_through, (await odd.getProperty(ID)).state, await allDays(odd)], [null, "ok", []]);
+
+  // 줄이 전혀 없는 새 사이트: 확정일은 잡히고(구글 오늘 − 3일) 자료 첫 날은 비어 있다
+  const empty = fresh();
+  assert.equal((await run(empty, fakeGoogle({ days: {}, aiDays: {}, final: null }))).ok, true);
+  assert.deepEqual([(await empty.getProperty(ID)).final_through, (await empty.getProperty(ID)).data_from, await allDays(empty)], ["2026-12-19", null, []]);
 });

@@ -40,6 +40,9 @@ const handlerLoaders = {
   // C 30일 순위(쿠팡). 독립 모듈 — 대표 승인 2026-10-16(D1), 줄 추가만.
   coupangRankTrackers: () => import("./handlers/coupang-rank-trackers.mjs"),
   coupangRankWorker: () => import("./handlers/coupang-rank-worker.mjs"),
+  // 검색·AI 노출(총관리자 전용 화면 API + 매일 수집 크론). 독립 모듈 — 대표 승인 2026-12-23, 줄 추가만.
+  siteVisibility: () => import("./handlers/site-visibility.mjs"),
+  siteVisibilityCron: () => import("./handlers/site-visibility-cron.mjs"),
 };
 
 const handler = createHandlerResolver(handlerLoaders);
@@ -171,6 +174,15 @@ async function routeRequest(request) {
     // 이용 기간 만료 + 유예 5일 지난 광고주 데이터 정리(대표 결정 2026-09-07). 크론 비밀키로만 열린다.
     if (url.pathname === "/api/account-expiry-cron") {
       return dispatch("accountExpiryCron", request);
+    }
+
+    // 검색·AI 노출(대표 승인 2026-12-23): 화면 API 는 총관리자만(핸들러가 역할을 검사), 크론은 비밀키로만 열린다.
+    if (url.pathname === "/api/site-visibility") {
+      return dispatch("siteVisibility", request);
+    }
+
+    if (url.pathname === "/api/site-visibility-cron") {
+      return dispatch("siteVisibilityCron", request);
     }
 
     // 오늘 현황 방문 신호(대표 지시 2026-09-07). 세션 없이 POST 만 받고 항상 204 로 끝난다.

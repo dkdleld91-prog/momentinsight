@@ -44,6 +44,8 @@ const SESSION_FREE_PATHS = new Set([
   // C 30일 순위 수집기(쿠팡, 대표 승인 2026-10-16 D1). 세션 쿠키 없이 관리자 화면에서 발급한 연결 코드(Bearer)로만 열린다.
   // 게이트가 머리글을 지우지 않으므로 핸들러가 x-mi-* 머리글을 모두 무시한다.
   "/api/coupang-rank-worker",
+  // 검색·AI 노출 매일 수집 크론(대표 승인 2026-12-23). 크론 비밀키(Bearer)로만 열리고 세션 머리글은 쓰지 않는다.
+  "/api/site-visibility-cron",
 ]);
 const TEAM_ACCOUNT_ONLY_RANK_PATHS = new Set([
   "/api/naver-rank-trackers",

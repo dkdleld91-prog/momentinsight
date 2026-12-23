@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { requiresCodeSession } from "../session-gate.mjs";
+import { createMemoryStore } from "../site-visibility/store.mjs";
+import { kstDay } from "../site-visibility/summary.mjs";
+import {
+  SITE_VISIBILITY_CRON_PATH,
+  handleSiteVisibilityCronRequest,
+  runSiteVisibilityCron,
+} from "./site-visibility-cron.mjs";
+
+// '검색·AI 노출' 매일 수집 크론. 구글·홈페이지는 가짜를 넣는다(실제 요청 없음). 예시 주소만 쓴다.
+
+const NOW_MS = Date.parse("2026-12-23T06:10:00+09:00");
+const TODAY = kstDay(NOW_MS);
+const URL_ = `https://insight.momentlabs.co.kr${SITE_VISIBILITY_CRON_PATH}`;
+const ENV = { CRON_SECRET: "cron-test-secret" };
+const CHECK_KEYS = ["접속", "검색 허용", "제목", "큰 제목", "검색용 정보", "자주 묻는 질문", "사이트맵"];
+
+function property(letter, extra = {}) {
+  const n = "abcdefgh".indexOf(letter) + 1;
+  return {
+    id: `10000000-0000-4000-8000-00000000000${n}`,
+    client_id: null,
+    label: `예시 홈페이지 ${letter.toUpperCase()}`,
+    site_host: `example-${letter}.co.kr`,
+    google_site: `sc-domain:example-${letter}.co.kr`,
+    google_kind: "domain",
+    state: "ok",
+    paused: false,
+    created_at: `2026-12-0${n}T00:00:00.000Z`,
+    ...extra,
+  };
+}
+
+// 구글 가짜: 호출을 세고, 곳마다 정해 둔 답을 준다.
+function fakeSearchConsole(plan = {}, { configured = true } = {}) {
+  const calls = [];
+  const answer = (site) => plan[site] ?? "rows";
+  return {
+    calls,
+    configured,
+    async listSites() { return []; },
+    async queryDaily({ site, scope }) {
+      calls.push(`daily:${scope}:${site}`);
+      const kind = answer(site);
+      if (kind === "down") throw Object.assign(new Error("search_console_failed"), { code: "network" });
+      if (kind === "denied") throw Object.assign(new Error("search_console_failed"), { code: "permission_denied" });
+      const rows = kind === "empty" || scope === "ai" ? [] : [
+        { day: "2026-12-19", impressions: 40, clicks: 2, position: 11.5 },
+        { day: "2026-12-20", impressions: 44, clicks: 3, position: 10.25 },
+      ];
+      return { rows, finalThrough: rows.length ? "2026-12-20" : null, firstIncomplete: null, googleToday: "2026-12-22", unsure: false };
+    },
+    async queryItems({ site, kind }) {
+      calls.push(`items:${kind}:${site}`);
+      return [];
+    },
+  };
+}
+
+function fakeChecker(plan = {}) {
+  const calls = [];
+  const check = async ({ host }) => {
+    calls.push(host);
+    if (plan[host] === "throw") throw new Error("boom");
+    return { pages: 1, findings: CHECK_KEYS.map((key) => ({ key, status: "ok", code: "", where: "", count: null })) };
+  };
+  check.calls = calls;
+  return check;
+}
+
+const request = (init = {}) => new Request(URL_, { method: "POST", ...init });
+const withSecret = (init = {}) => request({ ...init, headers: { authorization: "Bearer cron-test-secret", ...(init.headers || {}) } });
+
+test("크론 경로는 비밀키가 있어야 하고 로그인 문지기 밖이다", async () => {
+  assert.equal(requiresCodeSession(new Request(URL_)), false);
+  const store = createMemoryStore({ properties: [property("a")] });
+  const deps = { env: ENV, store, searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS };
+  assert.equal((await handleSiteVisibilityCronRequest(request(), {}, deps)).status, 401);
+  assert.equal((await handleSiteVisibilityCronRequest(request({ headers: { authorization: "Bearer nope" } }), {}, deps)).status, 401);
+  assert.equal((await handleSiteVisibilityCronRequest(withSecret({ method: "PUT" }), {}, deps)).status, 405);
+  assert.equal(deps.searchConsole.calls.length, 0, "거절한 요청은 구글에 묻지 않는다");
+  assert.equal(deps.checkHomepage.calls.length, 0);
+  const ok = await handleSiteVisibilityCronRequest(withSecret(), {}, deps);
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).ok, true);
+  // 비밀키가 서버에 없으면 누구도 통과하지 못한다
+  assert.equal((await handleSiteVisibilityCronRequest(withSecret(), {}, { ...deps, env: {} })).status, 401);
+});
+
+test("연결된 곳은 수집하고, 멈춘 곳은 건너뛰고, 연결 전인 곳은 점검만 한다 — 응답에는 건수와 고정 코드뿐", async () => {
+  const store = createMemoryStore({ properties: [
+    property("a"),
+    property("b", { paused: true }),
+    property("c", { google_site: null, google_kind: null, state: "perm" }),
+    property("d"),
+    property("e"),
+  ] });
+  const searchConsole = fakeSearchConsole({ "sc-domain:example-d.co.kr": "down", "sc-domain:example-e.co.kr": "empty" });
+  const checkHomepage = fakeChecker();
+  const summary = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.equal(summary.ok, true);
+  assert.equal(summary.configured, true);
+  assert.equal(summary.sites, 4, "멈춘 곳은 세지 않는다");
+  assert.equal(summary.collected, 1);
+  assert.equal(summary.noNew, 1, "구글이 줄을 주지 않은 곳은 실패가 아니다");
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(summary.codes, { google_no_response: 1 });
+  assert.equal(summary.checks, 4);
+  assert.equal(summary.checkFailed, 0);
+  assert.equal(summary.remaining, 0);
+  assert.ok(!searchConsole.calls.some((call) => call.includes("example-b") || call.includes("example-c")), "멈춘 곳·연결 전인 곳은 구글에 묻지 않는다");
+  assert.deepEqual([...checkHomepage.calls].sort(), ["example-a.co.kr", "example-c.co.kr", "example-d.co.kr", "example-e.co.kr"]);
+  const text = JSON.stringify(summary);
+  assert.doesNotMatch(text, /example|예시|sc-domain|co\.kr/u, "주소·이름이 응답에 없다");
+  // 실패한 곳은 기록을 남기고 오류 상태가 된다. 성공한 곳은 숫자가 저장된다.
+  const after = Object.fromEntries((await store.listProperties()).map((row) => [row.site_host, row]));
+  assert.equal(after["example-d.co.kr"].state, "error");
+  assert.equal(after["example-a.co.kr"].state, "ok");
+  assert.equal(after["example-a.co.kr"].final_through >= "2026-12-20", true);
+  assert.equal(after["example-b.co.kr"].collect_tried_at, undefined);
+});
+
+test("같은 날 다시 불러도 구글과 홈페이지에 다시 묻지 않는다(하루 한 번)", async () => {
+  const store = createMemoryStore({ properties: [property("a"), property("d")] });
+  const searchConsole = fakeSearchConsole({ "sc-domain:example-d.co.kr": "down" });
+  const checkHomepage = fakeChecker({ "example-d.co.kr": "throw" });
+  const first = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.equal(first.failed, 1);
+  assert.equal(first.checkFailed, 1);
+  const googleCalls = searchConsole.calls.length;
+  const checkCalls = checkHomepage.calls.length;
+  const second = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS + 60 * 60 * 1000 });
+  assert.equal(searchConsole.calls.length, googleCalls, "실패한 곳도 같은 날 다시 묻지 않는다");
+  assert.equal(checkHomepage.calls.length, checkCalls, "점검이 끊긴 곳도 같은 날 다시 접속하지 않는다");
+  assert.deepEqual(
+    { collected: second.collected, noNew: second.noNew, failed: second.failed, checks: second.checks, checkFailed: second.checkFailed, remaining: second.remaining },
+    { collected: 0, noNew: 0, failed: 0, checks: 0, checkFailed: 0, remaining: 0 },
+  );
+  // 다음 날에는 다시 한다
+  const nextDay = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS + 24 * 60 * 60 * 1000 });
+  assert.ok(searchConsole.calls.length > googleCalls);
+  assert.equal(nextDay.checks + nextDay.checkFailed, 2);
+});
+
+test("시간이 모자라면 멈추고 남은 곳 수를 알려 주며, 이어서 부르면 남은 곳만 한다", async () => {
+  const store = createMemoryStore({ properties: ["a", "b", "c", "d"].map((letter) => property(letter)) });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  let now = 0;
+  // 한 곳을 수집하거나 점검할 때마다 100초가 흐른 것으로 친다.
+  const slowStore = new Proxy(store, { get: (target, key) => (key === "updateProperty"
+    ? async (...args) => { now += 50_000; return target.updateProperty(...args); }
+    : target[key]) });
+  const first = await runSiteVisibilityCron({ store: slowStore, searchConsole, checkHomepage, nowMs: NOW_MS, clock: () => now, budgetMs: 200_000 });
+  assert.ok(first.remaining > 0, "남은 곳이 있다");
+  assert.ok(first.collected + first.noNew >= 1);
+  let rounds = 1;
+  let last = first;
+  while (last.remaining > 0 && rounds < 10) {
+    now = 0;
+    last = await runSiteVisibilityCron({ store: slowStore, searchConsole, checkHomepage, nowMs: NOW_MS + rounds * 60_000, clock: () => now, budgetMs: 200_000 });
+    rounds += 1;
+  }
+  assert.equal(last.remaining, 0);
+  assert.ok(rounds > 1 && rounds < 10);
+  // 네 곳 모두 한 번씩만 수집·점검됐다
+  const dailyAll = searchConsole.calls.filter((call) => call.startsWith("daily:all:"));
+  assert.equal(new Set(dailyAll).size, 4);
+  assert.equal(dailyAll.length, 4);
+  assert.equal(checkHomepage.calls.length, 4);
+  assert.equal(new Set(checkHomepage.calls).size, 4);
+});
+
+test("열쇠가 없으면 configured:false 로 알리고, 한 곳에서 난 내부 오류는 그 곳만 실패로 센다", async () => {
+  const store = createMemoryStore({ properties: [property("a"), property("d")] });
+  const unconfigured = fakeSearchConsole({}, { configured: false });
+  unconfigured.queryDaily = async () => { throw Object.assign(new Error("search_console_failed"), { code: "not_configured" }); };
+  const first = await runSiteVisibilityCron({ store, searchConsole: unconfigured, checkHomepage: fakeChecker(), nowMs: NOW_MS });
+  assert.equal(first.configured, false);
+  assert.equal(first.failed, 2);
+  assert.deepEqual(first.codes, { google_unconfigured: 2 });
+
+  const store2 = createMemoryStore({ properties: [property("a"), property("d")] });
+  const searchConsole = fakeSearchConsole();
+  const original = searchConsole.queryDaily;
+  searchConsole.queryDaily = async (args) => {
+    if (args.site.includes("example-a")) throw new TypeError("caller bug with secret-looking text sk_live_abcdef");
+    return original(args);
+  };
+  const second = await runSiteVisibilityCron({ store: store2, searchConsole, checkHomepage: fakeChecker(), nowMs: NOW_MS });
+  assert.equal(second.failed, 1);
+  assert.equal(second.collected, 1, "다른 곳은 계속 수집한다");
+  assert.doesNotMatch(JSON.stringify(second), /sk_live|caller bug/u, "오류 글은 응답에 없다");
+  assert.ok(Object.keys(second.codes).every((code) => /^[a-z_]+$/u.test(code)));
+});

@@ -36,8 +36,8 @@ const oldestFirst = (key) => (a, b) => String(a[key] || "").localeCompare(String
 const KNOWN_CODES = new Set([
   "google_no_response", "google_unconfigured", "google_site_missing", "google_permission_denied",
   "check_failed", "internal",
-  // changed: 도는 사이 그 홈페이지가 지워졌거나 주소·구글 속성이 바뀌어 결과를 버림. deadline: 시작할 시간이 없었음.
-  "changed", "deadline",
+  // deadline: 시작할 시간이 없었음.
+  "deadline",
   // busy: 같은 곳을 다른 실행(손으로 누른 수집·점검)이 돌고 있어 이번에는 하지 않음.
   "busy",
 ]);
@@ -78,6 +78,8 @@ export async function runSiteVisibilityCron({
     // 다른 실행이 돌고 있어 이번에 못 한 곳 / 시작도 못 한 곳(DB 응답 없음 등). 둘 다 '남은 곳'에 넣어 부르는 쪽이 잠시 뒤 다시 부른다.
     busy: 0,
     notStarted: 0,
+    // 바깥에 묻기 전에 취소된 곳(도는 사이 주소·구글 속성이 바뀜). 실패가 아니며 '남은 곳'으로 다시 한다.
+    changed: 0,
     // 고르는 사이 손으로 누른 실행이 먼저 끝낸 곳(오늘 이미 했으므로 다시 묻지 않음).
     skipped: 0,
     remaining: 0,
@@ -103,12 +105,12 @@ export async function runSiteVisibilityCron({
   const collectDue = collectDueOf(active).sort(oldestFirst("collect_tried_at"));
   const checkDue = checkDueOf(active).sort(oldestFirst("checked_at"));
 
-  // 다시 불러야 하는 곳 수(시간이 모자라 시작 못 함 + 다른 실행이 도는 중 + 시작도 못 함).
+  // 다시 불러야 하는 곳 수(시간이 모자라 시작 못 함 + 다른 실행이 도는 중 + 시작도 못 함 + 묻기 전에 취소됨).
   let again = 0;
-  let collectLeft = collectDue.length;
-  for (const property of collectDue) {
-    if (overBudget()) break;
-    collectLeft -= 1;
+  const collected = new Set(); // 이번 부름에서 수집을 시도한 곳
+
+  async function collectOne(property) {
+    collected.add(property.id);
     try {
       const result = await collectProperty({
         store, searchConsole, property, todayKst, nowMs: currentMs(), onlyIfDue: true,
@@ -118,6 +120,10 @@ export async function runSiteVisibilityCron({
       else if (result?.code === "busy") {
         // 시도 시각이 적히지 않았으므로 다음 부름에서 다시 고른다.
         summary.busy += 1;
+        again += 1;
+      } else if (result?.code === "changed") {
+        // 구글에 묻기 전에 취소됐다(도는 사이 주소·구글 속성이 바뀜). 실패가 아니다 — 다음 부름에서 새 내용으로 다시 한다.
+        summary.changed += 1;
         again += 1;
       } else if (result?.ok) {
         if (result.newDays > 0) summary.collected += 1;
@@ -130,11 +136,19 @@ export async function runSiteVisibilityCron({
         count(summary.codes, result?.code);
       }
     } catch {
-      // 수집은 작업 표를 쥔 뒤의 오류를 스스로 'internal' 로 돌려준다. 여기까지 던져졌으면 시작도 못 한 것이다(DB 응답 없음 등).
+      // 수집은 바깥에 물은 뒤의 오류를 스스로 'internal' 로 돌려준다. 여기까지 던져졌으면 시작도 못 한 것이다(DB 응답 없음 등).
       // 구글에 묻지 않았으니 '오늘 시도함'을 적지 않고, 잠시 뒤 다시 부르게 한다. 오류 글은 남기지 않는다.
       summary.notStarted += 1;
       again += 1;
     }
+  }
+
+  let collectLeft = collectDue.length;
+  for (const property of collectDue) {
+    if (overBudget()) break;
+    collectLeft -= 1;
+    // eslint-disable-next-line no-await-in-loop
+    await collectOne(property);
   }
 
   let checkLeft = checkDue.length;
@@ -142,7 +156,8 @@ export async function runSiteVisibilityCron({
     if (overBudget()) break;
     checkLeft -= 1;
     try {
-      // 점검은 시작할 때 스스로 '오늘 시도함'을 적는다 — 중간에 끊겨도 같은 날 다시 접속하지 않는다(하루 한 번).
+      // 점검은 홈페이지를 연 직후 스스로 '오늘 시도함'을 적는다(하루 한 번).
+      // eslint-disable-next-line no-await-in-loop
       const result = await runHomepageCheck({
         store, checkHomepage, property, todayKst, nowMs: currentMs(), onlyIfDue: true,
         options: { budgetMs: SITE_VISIBILITY_CHECK_BUDGET_MS },
@@ -151,10 +166,14 @@ export async function runSiteVisibilityCron({
       else if (result?.code === "busy") {
         summary.busy += 1;
         again += 1;
+      } else if (result?.code === "changed") {
+        // 홈페이지를 열기 전에 취소됐거나(주소가 바뀜) 결과를 버렸다. 실패가 아니다 — 시도 시각이 없으면 다음 부름에서 다시 한다.
+        summary.changed += 1;
+        again += 1;
       } else if (result?.ok) summary.checks += 1;
       else {
         summary.checkFailed += 1;
-        count(summary.codes, result?.code === "changed" || result?.code === "internal" ? result.code : "check_failed");
+        count(summary.codes, result?.code === "internal" ? result.code : "check_failed");
       }
     } catch {
       // 수집과 같다: 여기까지 던져졌으면 시작도 못 한 것이다. 홈페이지를 열지 않았으니 잠시 뒤 다시 부르게 한다.
@@ -163,17 +182,34 @@ export async function runSiteVisibilityCron({
     }
   }
 
-  // 남은 곳은 끝에서 다시 읽어 센다: 오늘 아직 시도하지 않은 수집·점검의 수.
-  // 도는 사이 새로 연결된 곳(점검이 돌던 중이라 첫 수집이 밀린 곳)도 여기서 잡혀 잠시 뒤 다시 불린다.
-  // 다시 읽지 못하면 위에서 센 값을 쓰되 적어도 1 로 알린다 — 그 사이 새로 연결된 곳이 있었는지 모르므로
-  // 한 번 더 부르게 한다(다음 부름의 첫 읽기가 판정한다. 이미 시도한 곳은 바깥에 다시 묻지 않는다).
+  // 끝에서 다시 읽는다. 남은 곳 = 오늘 아직 시도하지 않은 수집·점검의 수.
+  // 다시 읽지 못하면 위에서 센 값을 쓴다. 다만 처음에 연결 전인 곳이 있었으면 그 사이 연결됐을 수 있으니
+  // 적어도 1 로 알려 한 번 더 부르게 한다(다음 부름의 첫 읽기가 판정한다. 이미 시도한 곳은 바깥에 다시 묻지 않는다).
+  const mayHaveNew = active.some((property) => !property.google_site);
   summary.remaining = collectLeft + checkLeft + again;
-  try {
-    const fresh = await store.listProperties();
-    summary.remaining = collectDueOf(fresh).length + checkDueOf(fresh).length;
-  } catch {
-    summary.remaining = Math.max(summary.remaining, 1);
+  const reread = async () => {
+    try {
+      return await store.listProperties();
+    } catch {
+      return null;
+    }
+  };
+  let fresh = await reread();
+  if (fresh) {
+    // 점검이 도는 사이 처음 연결된 곳(첫 수집이 '수집·점검 중'으로 밀린 곳)은 시간이 남아 있으면 이번 부름에서 바로 수집한다
+    // — 마지막 부름이어도 그날 첫 수집이 빠지지 않는다.
+    const late = collectDueOf(fresh).filter((property) => !collected.has(property.id)).sort(oldestFirst("collect_tried_at"));
+    let ran = false;
+    for (const property of late) {
+      if (overBudget()) break;
+      ran = true;
+      // eslint-disable-next-line no-await-in-loop
+      await collectOne(property);
+    }
+    if (ran) fresh = await reread();
   }
+  if (fresh) summary.remaining = collectDueOf(fresh).length + checkDueOf(fresh).length;
+  else summary.remaining = Math.max(collectLeft + checkLeft + again, mayHaveNew ? 1 : 0);
   return summary;
 }
 

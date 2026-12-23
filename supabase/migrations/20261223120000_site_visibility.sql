@@ -514,6 +514,11 @@ begin
     end if;
   end loop;
 
+  -- 빈 묶음은 아무것도 바꾸지 않는다: '작업 표가 아직 내 것인가'만 답한다(바깥에 묻기 직전의 확인).
+  if p_patch = '{}'::jsonb then
+    return exists (select 1 from public.site_visibility_properties where id = p_property and busy_token = p_token);
+  end if;
+
   update public.site_visibility_properties
      set state = case when p_patch ? 'state' then p_patch ->> 'state' else state end,
          error_code = case when p_patch ? 'error_code' then p_patch ->> 'error_code' else error_code end,

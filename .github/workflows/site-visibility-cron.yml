@@ -35,7 +35,7 @@ jobs:
           node --input-type=module <<'NODE'
           const endpoint = "https://insight.momentlabs.co.kr/api/site-visibility-cron";
           const secret = process.env.MI_RANK_CRON_SECRET;
-          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, aiFailed: 0, itemsFailed: 0, unsure: 0, checks: 0, checkFailed: 0, busy: 0, notStarted: 0, skipped: 0, remaining: 0 };
+          const totals = { rounds: 0, sites: 0, collected: 0, noNew: 0, failed: 0, aiFailed: 0, itemsFailed: 0, unsure: 0, checks: 0, checkFailed: 0, busy: 0, notStarted: 0, changed: 0, skipped: 0, remaining: 0 };
           let configured = true;
           for (let round = 1; round <= 6; round += 1) {
             const response = await fetch(endpoint, {
@@ -58,7 +58,7 @@ jobs:
             }
             totals.rounds = round;
             totals.sites = Math.max(totals.sites, Number(payload.sites) || 0);
-            for (const key of ["collected", "noNew", "failed", "aiFailed", "itemsFailed", "unsure", "checks", "checkFailed", "busy", "notStarted", "skipped"]) totals[key] += Number(payload[key]) || 0;
+            for (const key of ["collected", "noNew", "failed", "aiFailed", "itemsFailed", "unsure", "checks", "checkFailed", "busy", "notStarted", "changed", "skipped"]) totals[key] += Number(payload[key]) || 0;
             totals.remaining = Number(payload.remaining) || 0;
             configured = payload.configured !== false;
             if (!totals.remaining) break;

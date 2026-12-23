@@ -417,15 +417,47 @@ test("도는 사이 멈춤이 풀린 곳: 끝에서 목록을 못 읽어도 그�
   assert.deepEqual({ collected: same.collected, checks: same.checks, remaining: same.remaining }, { collected: 1, checks: 0, remaining: 1 });
 });
 
-test("구글에 물은 뒤 결과를 저장하지 못한 곳(작업 표를 잃음)은 실패로 알린다 — 조용히 성공으로 끝나지 않는다", async () => {
-  const store = createMemoryStore({ properties: [property("a")] });
-  // 날짜 숫자 저장이 거절된다(도는 사이 다른 실행이 작업 표를 가져간 것과 같은 결과).
-  const refused = new Proxy(store, { get: (target, key) => (key === "applyDaily" ? async () => false : target[key]) });
-  const summary = await runSiteVisibilityCron({ store: refused, searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS });
-  assert.equal(summary.failed, 1);
-  assert.equal(summary.changed, 0);
-  assert.deepEqual(summary.codes, { changed: 1 });
-  assert.equal(summary.collected, 0);
+test("바깥에 물은 뒤 결과를 저장하지 못한 곳은 그 자리에서 실패로 알린다 — 끝의 목록 읽기가 실패해도 조용히 성공으로 끝나지 않는다", async () => {
+  // 저장이 거절된다(도는 사이 다른 실행이 작업 표를 가져간 것과 같은 결과). 끝의 목록 다시 읽기는 되는 날과 두 번 다 안 되는 날 모두.
+  for (const lastReadFails of [false, true]) {
+    for (const [refusedCall, expected] of [
+      ["applyDaily", { failed: 1, checkFailed: 0 }],
+      ["applyChecks", { failed: 0, checkFailed: 1 }],
+    ]) {
+      const store = createMemoryStore({ properties: [property("a")] });
+      const refusing = new Proxy(store, { get: (target, key) => (key === refusedCall ? async () => false : target[key]) });
+      const summary = await runSiteVisibilityCron({
+        store: lastReadFails ? failReads(refusing, 2, 3) : refusing,
+        searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), nowMs: NOW_MS,
+      });
+      const label = `${refusedCall} · 끝 읽기 ${lastReadFails ? "실패" : "정상"}`;
+      assert.deepEqual({ failed: summary.failed, checkFailed: summary.checkFailed, changed: summary.changed }, { ...expected, changed: 0 }, label);
+      assert.deepEqual(summary.codes, { changed: 1 }, label);
+    }
+  }
+});
+
+test("바깥에 묻기 전에 취소된 곳(그 사이 지워짐)은 실패가 아니다 — 다시 할 일로도 남지 않는다", async () => {
+  const A = property("a");
+  const store = createMemoryStore({ properties: [A] });
+  const searchConsole = fakeSearchConsole();
+  const checkHomepage = fakeChecker();
+  // 크론이 첫 목록을 읽은 직후 총관리자가 그 홈페이지 기록을 지웠다.
+  let listed = false;
+  const racing = new Proxy(store, { get: (target, key) => (key === "listProperties"
+    ? async () => {
+      const rows = await target.listProperties();
+      if (!listed) { listed = true; await target.deleteProperty(A.id); }
+      return rows;
+    }
+    : target[key]) });
+  const summary = await runSiteVisibilityCron({ store: racing, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.deepEqual(
+    { failed: summary.failed, checkFailed: summary.checkFailed, notStarted: summary.notStarted, remaining: summary.remaining, codes: summary.codes },
+    { failed: 0, checkFailed: 0, notStarted: 0, remaining: 0, codes: {} },
+  );
+  assert.equal(searchConsole.calls.length, 0);
+  assert.equal(checkHomepage.calls.length, 0);
 });
 
 test("바깥에 묻기 전에 취소된 곳(도는 사이 주소가 바뀜)은 실패로 세지 않고, 다시 부르면 새 주소로 한다", async () => {

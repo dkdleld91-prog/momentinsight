@@ -448,6 +448,13 @@ test("이전 분류의 기사와 같은 제목이면 이번에 새로 모은 기
   assert.deepEqual(value.body.articles.filter((article) => article.title === title).map((article) => article.group), ["marketing"]);
 });
 
+test("같은 분류에 같은 제목이 둘이면 먼저 받은 옛 기사가 아니라 최신 기사가 남는다", async () => {
+  const title = "디지털 광고 시장 올해 두 자릿수 성장 전망";
+  const f = fixture({ ...SAMPLE, marketing: [news(title, { hours: 48, link: "https://news.example.com/old" }), news(title, { hours: 0, link: "https://news.example.com/new" })] });
+  const { body } = await f.load();
+  assert.deepEqual(body.articles.filter((article) => article.title === title).map((article) => article.link), ["https://news.example.com/new"]);
+});
+
 test("7일이 지난 이전 기사가 같은 제목의 새 기사를 밀어내지 않는다", async () => {
   const title = "네이버 검색광고 입찰 방식 개편, 광고주 대응은";
   const f = fixture({ ...SAMPLE, naver: [news(title, { hours: 24 * 6 })] });

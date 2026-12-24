@@ -177,7 +177,7 @@ function sectionEntries({ group, pick }, items, nowMs) {
     const article = link && pick({ ...item, originallink: link }, nowMs);
     if (article) entries.push(prepare({ ...article, group }));
   }
-  return distinct(entries, MAX_PER_SECTION);
+  return distinct(entries.sort((a, b) => b.publishedMs - a.publishedMs), MAX_PER_SECTION); // 같은 이야기는 최신 것을 남긴다
 }
 
 // ── 모으기 ───────────────────────────────────────────────────────
@@ -268,9 +268,10 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
         else if (!next.has(section.group)) next.set(section.group, { entries, at: startedAt });
       }
       // 7일이 지난 기사를 먼저 뺀다. 안 그러면 곧 사라질 옛 기사가 같은 제목의 새 기사를 밀어낸다.
-      // 이번에 모은 분류를 앞에 둔다. 같은 기사가 이전 분류에도 있으면 새로 모은 쪽이 남는다.
-      const ordered = [...SECTIONS].sort((a, b) => Number(next.get(b.group)?.at === startedAt) - Number(next.get(a.group)?.at === startedAt));
-      const rows = distinct(ordered.flatMap(({ group }) => next.get(group)?.entries || []).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt)))
+      // 같은 이야기는 이번에 새로 모은 분류 → 앞 분류 순으로 하나만 남긴다(marketing 이 맨 뒤인 까닭). 분류 안에서는 이미 최신 것을 남겼다.
+      const renewed = (entry) => next.get(entry.group).at === startedAt;
+      const rows = distinct(SECTIONS.flatMap(({ group }) => next.get(group)?.entries || [])
+        .sort((a, b) => Number(renewed(b)) - Number(renewed(a))).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt)))
         .sort((a, b) => b.publishedMs - a.publishedMs);
       // 여기까지 오류 없이 끝났을 때만 한꺼번에 바꾼다.
       const failedQueries = [...results.values()].flat().filter((answer) => !answer).length;

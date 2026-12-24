@@ -1,6 +1,7 @@
 // 승인된 목업의 예시 6곳을 표의 줄로 바꾼 것. 시험과 화면 시험대(로컬)에서만 쓴다.
 // 예시 이름과 example 주소뿐이다. 실제 고객 자료를 넣지 않는다.
-// 숫자·검색어·작업·기록은 fixtures/sample-sites.json(목업 data.json 사본)에서 읽고,
+// 숫자·검색어·작업·기록은 fixtures/sample-sites.json(10판 목업 data.json 사본. 기록은 서버가 내보내는 서비스 순서로 두고,
+// 아직 만들지 않은 애널리틱스 예시 — AI 에서 온 방문·들어온 글 — 는 넣지 않았다)에서 읽고,
 // 표에만 있는 사실(수집·점검 시각, 오류 부호, 점검 부호)은 아래에 손으로 적었다.
 import fs from "node:fs";
 import { okCode } from "./check-catalog.mjs";

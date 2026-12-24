@@ -614,7 +614,12 @@
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         if (state === code && !cooldown()) {
-          get('message').hidden = true;
+          state = 'confirm';
+          get('state').textContent = get('live').textContent = '이제 다시 조회할 수 있습니다';
+          get('why').textContent = '';
+          get('action').hidden = false;
+          get('action').textContent = '다시 조회';
+          get('signup').hidden = get('contact').hidden = true;
           get('quota').hidden = false;
           updateQuota();
         }
@@ -786,6 +791,10 @@
   }
   query.addEventListener('paste', guardLength);
   query.addEventListener('beforeinput', guardLength);
+  // 한글 조합은 막을 수 없어 브라우저가 60자에서 자른다. 자른 뒤에 알린다.
+  query.addEventListener('compositionend', () => {
+    get('length').hidden = query.value.length < query.maxLength;
+  });
   query.addEventListener('input', () => {
     get('length').hidden = true;
     query.removeAttribute('aria-invalid');

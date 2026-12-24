@@ -118,11 +118,13 @@
     return a
   }
 
+  // 받은 제목이 이미 '...'로 잘린 기사는 최신 6건 안에서 온전한 제목 뒤로 미룬다.
+  const cut = item => /(?:\.{3}|…)$/.test(item.title)
+  const wholeFirst = items => items.slice(0, 6).sort((a, b) => cut(a) - cut(b))
   function headlines(items) {
-    if (selected !== 'all') return items.slice(0, 1)
-    const picks = items.filter(item => item.group === 'marketing').slice(0, 2)
-    const other = items.find(item => item.group !== 'marketing')
-    if (other) picks.push(other)
+    if (selected !== 'all') return wholeFirst(items).slice(0, 1)
+    const picks = wholeFirst(items.filter(item => item.group === 'marketing')).slice(0, 2)
+    picks.push(...wholeFirst(items.filter(item => item.group !== 'marketing')).slice(0, 1))
     const rest = items.filter(item => !picks.includes(item))
     return [...picks, ...rest.slice(0, 3 - picks.length)]
   }
@@ -366,6 +368,18 @@
       ruleIndex = sheet.insertRule('.mo-news-tools { --mo-tools-height:' + entry.contentRect.height + 'px }', sheet.cssRules.length)
     }).observe(tools)
   }
+  // 고정된 오른쪽 열은 스크롤로 꺼낼 수 없다. Tab으로 간 자리가 가려졌을 때만 고정을 풀어 보이게 한다.
+  tools.addEventListener('focusin', ({ target }) => requestAnimationFrame(() => {
+    if (document.activeElement !== target || !target.matches(':focus-visible')) return
+    const { top, bottom } = target.getBoundingClientRect()
+    const bar = document.querySelector('.mo-bar').getBoundingClientRect().bottom
+    if (top >= bar && bottom <= window.innerHeight) return
+    tools.classList.add('mo-tools-free')
+    target.scrollIntoView({ block:'center' })
+  }))
+  tools.addEventListener('focusout', ({ relatedTarget }) => {
+    if (!tools.contains(relatedTarget)) tools.classList.remove('mo-tools-free')
+  })
   function refresh({ currentTarget }) {
     if (!window.matchMedia('(prefers-reduced-motion:reduce)').matches) {
       currentTarget.querySelector('svg').animate({ transform:['rotate(0deg)', 'rotate(360deg)'] }, 450)

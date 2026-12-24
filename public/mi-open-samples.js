@@ -16,7 +16,7 @@
   phone.addEventListener('change', placeContact);
 
   const number = value => Number.isFinite(value) ? value.toLocaleString('ko-KR') : '–';
-  const rank = value => value === null ? '자료 없음' : value === 0 ? '순위권 밖' : number(value) + '위';
+  const rank = value => value === null ? '자료 없음' : value === 0 ? '300위 밖' : number(value) + '위';
   const shortDate = date => date.slice(5).replace('-', '.');
   const period = (from, to) => shortDate(from) + ' – ' + shortDate(to);
 
@@ -33,7 +33,7 @@
 
   function change(now, old, compact = false) {
     if (old === 0 && now > 0) return element('span', '진입', 'mo-sample-up');
-    if (old > 0 && now === 0) return element('span', '순위권 밖', 'mo-sample-down');
+    if (old > 0 && now === 0) return element('span', '300위 밖', 'mo-sample-down');
     if (!old || !now) return element('span', '–');
     if (old === now) return element('span', compact ? '–' : '변동 없음', 'mo-muted');
     const up = old > now;
@@ -138,7 +138,7 @@
       }));
       const absence = get('mo-track-absence');
       const gaps = [];
-      if (outside) gaps.push('순위권 밖 ' + outside + '회');
+      if (outside) gaps.push('300위 밖 ' + outside + '일');
       if (checks < dates.length) gaps.push('자료 없음 ' + (dates.length - checks) + '일');
       absence.hidden = !gaps.length;
       absence.textContent = gaps.join(' · ');
@@ -147,7 +147,7 @@
         ['지금 순위', rank(values[30])],
         ['최고 순위', ranked.length ? rank(Math.min(...ranked)) : rank(outside ? 0 : null)],
         ['30일 전보다', change(values[30], values[0]), rank(values[0]) + ' → ' + rank(values[30])],
-        ['확인 횟수', checks + '회']
+        ['기록한 날', checks + '일']
       ];
       get('mo-track-stats').replaceChildren(...stats.map(([key, content, detail]) => {
         const cell = element('div');

@@ -54,7 +54,7 @@
     const x = i => left + i / end * (right - left);
     const y = v => top + (bottom - top) * (rank ? (v - 1) / (ceil - 1) : 1 - v / ceil);
     const defined = v => Number.isFinite(v) && (!rank || v > 0);
-    const label = v => !Number.isFinite(v) ? '자료 없음' : rank && v === 0 ? '순위권 밖' : v + unit;
+    const label = v => !Number.isFinite(v) ? '자료 없음' : rank && v === 0 ? '300위 밖' : v + unit;
     const scene = svg('svg', { viewBox: '0 0 ' + w + ' ' + h, 'aria-hidden': 'true' });
 
     const ticks = [rank ? 1 : 0];
@@ -73,7 +73,7 @@
     if (hasOutside) {
       scene.append(
         svg('rect', { x: left - 6, y: outside - 11, width: right - left + 12, height: 22, rx: 4, fill: 'var(--soft)' }),
-        svg('text', { x: left - 9, y: outside + 4, 'text-anchor': 'end', 'letter-spacing': '-.04em' }, '순위권 밖')
+        svg('text', { x: left - 9, y: outside + 4, 'text-anchor': 'end', 'letter-spacing': '-.04em' }, '300위 밖')
       );
     }
 

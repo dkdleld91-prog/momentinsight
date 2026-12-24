@@ -267,7 +267,7 @@ body[data-page="news"] .mo-main { padding-top:10px }
     position:sticky;
     top:min(calc(var(--bar) + 14px), calc(100vh - var(--mo-tools-height, 0px) - 14px));
   }
-  .mo-news-tools:has(.mo-column:focus-visible) { position:static }
+  .mo-news-tools.mo-tools-free { position:static }
 }
 .mo-news-tools .mo-card { padding:18px }
 .mo-news-tools h2,.mo-quick h2 { font-size:15px }

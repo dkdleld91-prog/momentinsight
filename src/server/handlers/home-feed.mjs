@@ -666,6 +666,11 @@ async function loadMetrics(config, env, accountCode, trackers, nowMs, deadlineMs
       categoryTrend: { ok: false, reason: "not_wired" },
       demographics: { ok: false, reason: "not_wired" },
     };
+    // 검색량을 하나도 못 받았으면(429·장애) 빈 값을 24시간 굳히지 않는다: 이전 정상값이 있으면 그것을 보이고, 10분 뒤 다시 묻는다.
+    if (sampled.length && searchAdConfigured(env) && volumes.size === 0) {
+      const usable = cached.stale?.volumeChange?.some((row) => row.monthlyVolume !== null) ? cached.stale : payload;
+      return cacheWrite(metricCache, cacheKey, usable, nowMs - METRIC_CACHE_TTL_MS + 10 * 60 * 1000);
+    }
     return cacheWrite(metricCache, cacheKey, payload, nowMs);
   } catch (error) {
     if (cached.stale) return cached.stale;

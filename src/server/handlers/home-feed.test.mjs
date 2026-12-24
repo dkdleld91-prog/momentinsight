@@ -455,6 +455,62 @@ test("trial homes never call DataLab (2026-11-13 네이버 답변) and still sha
   }
 });
 
+test("검색량을 하나도 못 받으면 24시간 굳히지 않는다: 10분 뒤 다시 묻고, 이전 정상값이 있으면 그것을 보인다", async (t) => {
+  const keys = ["NAVER_API_HUB_MODE", "NAVER_SEARCHAD_API_KEY", "NAVER_SEARCHAD_SECRET_KEY", "NAVER_SEARCHAD_CUSTOMER_ID"];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const savedFetch = globalThis.fetch;
+  Object.assign(process.env, { NAVER_API_HUB_MODE: "not-configured", NAVER_SEARCHAD_API_KEY: "test-key", NAVER_SEARCHAD_SECRET_KEY: "test-secret", NAVER_SEARCHAD_CUSTOMER_ID: "1" });
+  let limited = true;
+  let calls = 0;
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    assert.equal(url.hostname, "api.searchad.naver.com");
+    calls += 1;
+    if (limited) return new Response("{}", { status: 429 });
+    return Response.json({ keywordList: [{ relKeyword: url.searchParams.get("hintKeywords"), monthlyPcQcCnt: 100, monthlyMobileQcCnt: 200 }] });
+  };
+  const MINUTE = 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const volumes = async () => {
+    const response = await handleHomeFeedRequest(new Request("https://insight.momentlabs.co.kr/api/client/home-feed", {
+      headers: { "x-mi-session-role": "client", "x-mi-session-scope": "trial", "x-mi-agency-code": "trial-10293847" },
+    }), {});
+    return (await response.json()).metrics.volumeChange.map((row) => row.monthlyVolume);
+  };
+  try {
+    resetHomeFeedCaches();
+    assert.deepEqual(await volumes(), []);
+    const perLoad = calls;
+    assert.ok(perLoad > 0);
+    t.mock.timers.tick(10 * MINUTE - 1);
+    assert.deepEqual(await volumes(), []);
+    assert.equal(calls, perLoad, "10분 안에는 다시 묻지 않는다");
+    limited = false;
+    t.mock.timers.tick(2);
+    const good = await volumes();
+    assert.ok(good.length > 0 && good.every((volume) => volume === 300));
+    assert.equal(calls, perLoad * 2);
+    t.mock.timers.tick(23 * 60 * MINUTE);
+    await volumes();
+    assert.equal(calls, perLoad * 2, "정상값은 그대로 24시간 저장한다");
+    limited = true;
+    t.mock.timers.tick(2 * 60 * MINUTE);
+    assert.deepEqual(await volumes(), good, "이전 정상값을 보인다");
+    assert.deepEqual(await volumes(), good);
+    assert.equal(calls, perLoad * 3, "이전 값을 보이는 동안에도 10분은 쉰다");
+    t.mock.timers.tick(10 * MINUTE + 1);
+    assert.deepEqual(await volumes(), good, "계속 실패해도 정상값을 잃지 않는다");
+    assert.equal(calls, perLoad * 4);
+  } finally {
+    globalThis.fetch = savedFetch;
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    resetHomeFeedCaches();
+  }
+});
+
 test("stripMetricsDatalab removes the DataLab change rate from advertiser/trial home metrics, including stale cached payloads", () => {
   const stripped = stripMetricsDatalab({
     ok: true,

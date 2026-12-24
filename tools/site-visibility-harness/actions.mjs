@@ -48,7 +48,12 @@ const said = async (page, expected) => {
 const posts = (page) => page.evaluate(() => window.__harness.calls.filter((call) => call.method === "POST"));
 const dialogOpen = (page) => page.evaluate(() => document.querySelector("#sa-dialog").open);
 const discardOpen = (page) => page.evaluate(() => document.querySelector("#sa-discard").open);
+// 직접 확인 기록은 기본으로 접혀 있다. 접혀 있을 때만 사람처럼 눌러 펼친다.
+const openRecord = async (page) => {
+  if (!(await page.evaluate(() => document.querySelector("#sa-logs .sa-record").open))) await page.click("#sa-logs .sa-record > summary");
+};
 const openLog = async (page) => {
+  await openRecord(page);
   await page.click('#sa-logs >> text="기록하기"');
   await page.waitForSelector("#sa-dialog.sa-log[open]");
 };
@@ -100,7 +105,7 @@ test("기록: 저장하고 다음 AI", async () => {
   await page.click('#sa-dialog .sa-footer >> text="저장하고 다음 AI"');
   await page.waitForFunction(() => document.querySelector("#sa-dialog .sa-log-feedback").textContent.includes("저장했습니다"));
   assert.equal(await page.textContent("#sa-dialog .sa-log-feedback"), "12.23 챗GPT 1개를 저장했습니다.");
-  assert.equal(await page.getAttribute('#sa-dialog .sa-log-tabs .sa-tab:has-text("퍼플렉시티")', "aria-pressed"), "true");
+  assert.equal(await page.getAttribute('#sa-dialog .sa-log-tabs .sa-tab:has-text("제미나이")', "aria-pressed"), "true");
   assert.equal(await dialogOpen(page), true);
   return page;
 });
@@ -222,6 +227,7 @@ test("질문 고치기 → 기록 창으로 돌아온다", async () => {
 test("기록 고치기 · 지우기(표의 칸을 눌러)", async () => {
   const page = await open();
   await client(page, "a");
+  await openRecord(page);
   await page.click("#sa-logs .sa-answer summary >> nth=0");
   await page.click("#sa-logs .sa-marks >> nth=0");
   await page.waitForSelector("#sa-dialog.sa-edit-log[open]");
@@ -339,12 +345,15 @@ test("숫자 띠를 고르면 그래프와 표가 바뀐다 · 더 보기 · 그
 
   await page.click(".sa-figure >> nth=1");
   assert.equal(await page.getAttribute(".sa-figure >> nth=1", "aria-pressed"), "true");
-  assert.match(await page.getAttribute(".sa-graph", "aria-label"), /구글 클릭/);
+  assert.match(await page.getAttribute(".sa-graph", "aria-label"), /구글 검색 클릭/);
   const clicks = await page.$$eval(".sa-popular .sa-ranking tbody tr:not(.sa-rest) td:nth-child(3)", (cells) => cells.map((cell) => Number(cell.textContent)));
   assert.deepEqual(clicks, [...clicks].sort((a, b) => b - a), "클릭 많은 순서");
-  await page.click(".sa-figure >> nth=2");
-  assert.equal(await page.textContent(".sa-popular .sa-title"), "AI에 많이 나온 쪽");
-  assert.match(await page.getAttribute(".sa-graph", "aria-label"), /구글 AI 노출/);
+  await page.click(".sa-overview .sa-figure >> nth=0");
+  assert.equal(await page.textContent(".sa-popular .sa-title"), "구글 AI 개요·AI 모드에 많이 나온 쪽");
+  assert.match(await page.getAttribute(".sa-graph", "aria-label"), /구글 AI 개요·AI 모드 노출/);
+  assert.deepEqual(await page.$$eval(".sa-legend .sa-series-key", (keys) => keys.map((key) => key.textContent)), ["구글 검색", "그중 AI 개요·AI 모드"]);
+  await page.click(".sa-overview .sa-figure >> nth=1");
+  assert.match(await page.getAttribute(".sa-graph", "aria-label"), /구글 AI 개요·AI 모드 클릭/);
   await page.click(".sa-figure >> nth=0");
   assert.equal(await page.locator(".sa-popular .sa-tabs .sa-tab").count(), 2);
   return page;
@@ -746,6 +755,155 @@ test("누르는 곳 높이 40px 이상(390)", async () => {
   await page.waitForSelector(".sa-public-head");
   report["미리보기"] = await short();
   assert.deepEqual(report, { 목록: [], 상세: [], "기록 창": [], 미리보기: [] });
+  return page;
+});
+
+// ───────── 10판: 이름·꼬리표·접힌 기록
+
+// 10판에서 없앤 말(뭉뚱그린 이름 · 옛 꼬리표). 화면 뿌리 안의 글자(접힌 안쪽 포함)와 aria-label · title 을 훑는다.
+const GONE = [/그중 AI(?! 개요·AI 모드)/, /구글 AI(?! 개요)/, /AI 답변에 나온 기록/, /AI에게 직접 물어본 기록/, /AI 답변 (기록하기|고치기)/, /자동으로 재지 않음/,
+  /앞 \d+일 대비/, /검색·AI 성과/, /홈페이지별 노출/, /많이 나온 검색어/, /애널리틱스/, /구글 노출|구글 클릭/];
+const wording = (page) => page.evaluate(() => {
+  const root = document.querySelector(".mi-site-visibility");
+  const attrs = [...root.querySelectorAll("[aria-label],[title]")].map((node) => `${node.getAttribute("aria-label") || ""} ${node.getAttribute("title") || ""}`).join(" ");
+  const preview = root.querySelector(".sa-page.sa-public");
+  const body = preview ? [...preview.children].filter((node) => !node.classList.contains("sa-preview-bar")).map((node) => node.textContent).join(" ") : "";
+  return { text: `${root.textContent} ${attrs}`, tags: [...root.querySelectorAll(".sa-source")].map((node) => node.textContent), body };
+});
+for (const [width, height] of [[1440, 936], [390, 844]]) {
+  test(`10판: 없앤 말 0 · 꼬리표는 출처 이름 · 광고주 화면은 쉬운 말(${width})`, async () => {
+    const page = await open(width, height);
+    const seen = [];
+    const look = async (name) => {
+      seen.push(name);
+      const { text, tags, body } = await wording(page);
+      for (const gone of GONE) assert.equal(gone.test(text), false, `${name}: ${gone} → "${(text.match(gone) || [""])[0]}"`);
+      assert.deepEqual(tags.filter((tag) => tag !== "서치콘솔"), [], `${name}: 꼬리표`);
+      if (body) assert.equal(/노출|클릭률|수집|서치콘솔/.test(body), false, `${name}: 광고주 화면 낱말 "${(body.match(/노출|클릭률|수집|서치콘솔/) || [""])[0]}"`);
+    };
+    await look("목록");
+    await page.click('.sa-list-head >> text="홈페이지 추가"');
+    await look("추가 창");
+    await page.keyboard.press("Escape");
+    for (const letter of ["a", "b", "c", "d", "e", "f"]) {
+      await client(page, letter);
+      await look(`상세 ${letter}`);
+      for (const item of ["연결 상태", "사용 방법"]) {
+        await page.click("#sa-more");
+        await look(`더보기 ${letter}`);
+        await page.click(`#sa-dialog >> text="${item}"`);
+        await look(`${item} ${letter}`);
+        await page.keyboard.press("Escape");
+        if (await dialogOpen(page)) await page.keyboard.press("Escape");
+      }
+      await openRecord(page);
+      await page.click('#sa-logs >> text="기록하기"');
+      await page.waitForSelector("#sa-dialog[open]");
+      await look(`기록 창 ${letter}`);
+      await page.keyboard.press("Escape");
+      if (await page.locator('.sa-actions >> text="광고주 화면 보기"').count()) {
+        // 숫자 칸을 AI 쪽으로 바꿔 둔 채로 넘어가도 광고주 화면은 보인 횟수부터다.
+        if (await page.locator(".sa-overview .sa-figure").count()) await page.click(".sa-overview .sa-figure >> nth=0");
+        await look(`상세 ${letter} · AI 칸`);
+        await page.click('.sa-actions >> text="광고주 화면 보기"');
+        await page.waitForSelector(".sa-public-head");
+        for (const fold of await page.$$(".sa-extras > .sa-fold > summary")) await fold.click();
+        await look(`미리보기 ${letter}`);
+        await page.click(".sa-segment .sa-tab >> nth=1");
+        await page.click(".sa-day >> nth=15", { position: { x: 2, y: 50 } });
+        await look(`미리보기 ${letter} · 들어온 횟수`);
+        await page.click(".sa-preview-bar .sa-back");
+        await page.waitForSelector(".sa-detail-head");
+      }
+      await page.click(".sa-back");
+      await page.waitForSelector(".sa-list");
+    }
+    page.note = `훑은 화면·창 ${seen.length}개`;
+    return page;
+  });
+}
+
+test("10판: 숫자 띠 두 묶음 · 범례 · 값 상자 · 순서 · 접힌 기록 · 준비 중 줄", async () => {
+  const page = await open();
+  assert.deepEqual(await page.$$eval(".sa-sites thead th", (cells) => cells.map((cell) => cell.textContent)), ["광고주", "상태", "구글 검색 노출", "그중 AI 개요·AI 모드", "고칠 것", "수집", ""]);
+  assert.equal(await page.locator(".sa-list-head p").count(), 0, "목록 제목 아래 설명 줄이 없다");
+  assert.equal(await page.textContent('.sa-site-row:has-text("예시 광고주 C") .sa-part'), "그중 AI 개요·AI 모드자료 없음");
+  await client(page, "a");
+  // 숫자 띠: 구글 검색(서치콘솔, 그 전 28일 대비) 안에 구글 AI 개요·AI 모드(1,240번 중 · 58번 중)
+  assert.deepEqual(await page.$$eval(".sa-figures .sa-group-head", (heads) => heads.map((head) => [...head.children].map((node) => node.textContent))),
+    [["구글 검색", "서치콘솔", "그 전 28일 대비"], ["구글 AI 개요·AI 모드"]]);
+  assert.deepEqual(await page.$$eval(".sa-overview .sa-figure-label", (labels) => labels.map((label) => [...label.children].map((node) => node.textContent))), [["노출", "1,240번 중"], ["클릭", "58번 중"]]);
+  assert.deepEqual(await page.$$eval(".sa-overview .sa-value", (values) => values.map((value) => value.textContent)), ["148번", "5번"]);
+  assert.deepEqual(await page.$$eval(".sa-legend .sa-series-key", (keys) => keys.map((key) => key.textContent)), ["구글 검색", "그중 AI 개요·AI 모드"]);
+  await page.click(".sa-day >> nth=15", { position: { x: 2, y: 50 } });
+  assert.match(await page.textContent(".sa-tip"), /^12월 8일 · 노출구글 검색 \d+번그중 AI 개요·AI 모드 \d+번/);
+  // 순서: 그래프 → 왼쪽 열(검색어 표 → AI 에서 온 방문 → 직접 확인 기록) / 오른쪽 열(점검 → 작업)
+  assert.deepEqual(await page.$$eval(".sa-columns > .sa-stack", (stacks) => stacks.map((stack) => [...stack.children].map((card) => card.id || [...card.classList].find((name) => /^sa-(popular|visits)$/.test(name))))),
+    [["sa-popular", "sa-visits", "sa-logs"], ["sa-checks", "sa-works"]]);
+  assert.equal(await page.textContent(".sa-popular .sa-tabs .sa-tab >> nth=0"), "사람들이 구글에 검색한 말");
+  // AI 에서 온 방문: 연결이 생기기 전까지 '준비 중' 한 줄. 누르는 것이 없다.
+  assert.deepEqual(await page.$$eval(".sa-visits .sa-connect-visits > *", (nodes) => nodes.map((node) => node.textContent)), ["AI 에서 온 방문", "준비 중"]);
+  assert.equal(await page.locator(".sa-visits :is(button, a, summary)").count(), 0);
+  // 직접 확인 기록: 기본은 접힘, 접힌 줄에 마지막 기록 날
+  assert.equal(await page.evaluate(() => document.querySelector("#sa-logs .sa-record").open), false);
+  assert.deepEqual(await page.$$eval("#sa-logs .sa-record > summary > :not(svg)", (nodes) => nodes.map((node) => node.textContent)), ["직접 확인 기록", "마지막 12월 22일"]);
+  assert.equal(await page.isVisible('#sa-logs >> text="기록하기"'), false);
+  await openRecord(page);
+  assert.deepEqual(await page.$$eval("#sa-logs .sa-answer-item strong", (names) => names.map((name) => name.textContent)), ["챗GPT", "제미나이", "퍼플렉시티", "네이버 AI 브리핑"]);
+  // 다른 저장(작업 완료)으로 다시 그려도 기록 창 뒤에서는 펼친 채로 둔다
+  await openLog(page);
+  assert.equal(await page.textContent("#sa-dialog-title"), "직접 확인 기록");
+  assert.deepEqual(await page.$$eval("#sa-dialog .sa-log-tabs .sa-tab", (tabs) => tabs.map((tab) => tab.textContent)), ["챗GPT", "제미나이", "퍼플렉시티", "네이버 AI 브리핑"]);
+  await pick(page, 0, 2);
+  await page.click('#sa-dialog .sa-footer >> text="저장" >> nth=0');
+  await said(page, "12.23 챗GPT 1개를 저장했습니다.");
+  assert.equal(await page.evaluate(() => document.querySelector("#sa-logs .sa-record").open), true, "저장한 뒤에는 방금 적은 기록이 보이게 펼친다");
+  assert.equal(await page.textContent("#sa-logs .sa-record > summary time"), "마지막 12월 23일");
+  // 기록이 없는 곳: 접힌 줄은 '기록 없음', 펼치면 네 서비스가 '아직 안 물어봄'
+  await page.click(".sa-back");
+  await client(page, "f");
+  assert.deepEqual(await page.$$eval("#sa-logs .sa-record > summary > :not(svg)", (nodes) => nodes.map((node) => node.textContent)), ["직접 확인 기록", "기록 없음"]);
+  await openRecord(page);
+  assert.deepEqual(await page.$$eval("#sa-logs .sa-unasked", (rows) => rows.map((row) => row.textContent)), ["챗GPT아직 안 물어봄", "제미나이아직 안 물어봄", "퍼플렉시티아직 안 물어봄", "네이버 AI 브리핑아직 안 물어봄"]);
+  // 연결 상태 창: 서치콘솔 줄 바로 아래에 어디까지 받았는지. 애널리틱스 줄은 아직 없다.
+  await page.click("#sa-more");
+  await page.click('#sa-dialog >> text="연결 상태"');
+  assert.deepEqual(await page.$$eval("#sa-dialog .sa-dialog-site", (lines) => lines.map((line) => line.firstElementChild.textContent)), ["예시 광고주 F", "서치콘솔"]);
+  assert.match(await page.textContent("#sa-dialog .sa-dialog-site >> nth=1"), /12월 20일까지 수집/);
+  await page.keyboard.press("Escape");
+  // 사용 방법 창: 이유는 줄마다가 아니라 여기에 모은다
+  await page.click("#sa-more");
+  await page.click('#sa-dialog >> text="사용 방법"');
+  assert.deepEqual(await page.$$eval("#sa-dialog .sa-help strong", (names) => names.map((name) => name.textContent)), ["구글 검색", "구글 AI 개요·AI 모드", "그래프 읽기", "AI 에서 온 방문", "직접 확인 기록", "작업 기록"]);
+  const help = await page.textContent("#sa-dialog .sa-help");
+  for (const line of ["AI 서비스의 답변에서 링크를 눌러 홈페이지로 들어온 횟수 · 준비 중", "챗GPT·퍼플렉시티 · 자동으로 묻는 것은 유료라 하지 않음", "제미나이 · 구글 약관의 분석 제한", "네이버 AI 브리핑 · 공식 연결 못 찾음"]) {
+    assert.ok(help.includes(line), line);
+  }
+  return page;
+});
+
+test("10판: 광고주 화면 — 주소 · 큰 문장 · 접힌 줄 이름", async () => {
+  const page = await open();
+  await client(page, "a");
+  await page.click('.sa-actions >> text="광고주 화면 보기"');
+  await page.waitForSelector(".sa-public-head");
+  assert.equal(await page.textContent(".sa-brand-line strong"), "example-a.co.kr");
+  assert.match(await page.textContent(".sa-public-head h1"), /^최근 28일 구글 검색에서 1,240번 보였고 58번 눌렸습니다\.$/);
+  assert.equal(await page.textContent(".sa-included > span"), "1,240번 중 AI 개요·AI 모드에 148번");
+  assert.deepEqual(await page.$$eval(".sa-legend .sa-series-key", (keys) => keys.map((key) => key.textContent)), ["구글 검색", "그중 AI 개요·AI 모드"]);
+  assert.deepEqual(await page.$$eval(".sa-extras > .sa-fold > summary > span", (names) => names.map((name) => name.textContent)), ["사람들이 구글에 검색한 말", "저희가 AI에 직접 물어본 결과최근 4주", "홈페이지 점검"]);
+  await page.click(".sa-day >> nth=15", { position: { x: 2, y: 50 } });
+  assert.match(await page.textContent(".sa-tip"), /^12월 8일 · 보인 횟수구글 검색 \d+번그중 AI 개요·AI 모드 \d+번/);
+  await page.click(".sa-segment .sa-tab >> nth=1");
+  await page.click(".sa-day >> nth=15", { position: { x: 2, y: 50 } });
+  assert.match(await page.textContent(".sa-tip"), /^12월 8일 · 들어온 횟수구글 검색 \d+번/);
+  await page.click(".sa-preview-bar .sa-back");
+  await page.click(".sa-back");
+  await client(page, "f");
+  await page.click('.sa-actions >> text="광고주 화면 보기"');
+  await page.waitForSelector(".sa-public-head");
+  assert.match(await page.textContent(".sa-public-head h1"), /^최근 13일 구글 검색에서 /);
+  assert.equal(await page.textContent(".sa-extras > .sa-fold >> nth=1 >> summary > span"), "저희가 AI에 직접 물어본 결과기록 없음");
   return page;
 });
 

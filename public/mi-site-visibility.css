@@ -245,6 +245,8 @@
   .mi-site-visibility .sa-site-row .sa-volume { grid-area:2/1 }
   .mi-site-visibility .sa-site-row .sa-part { grid-area:2/2 }
   .mi-site-visibility .sa-part > :is(strong,.sa-muted) { display:block; line-height:24px }
+  /* 좁은 목록에서는 숫자가 제 줄을 차지한다. 쿼크 보정용 폭 없는 글자가 줄을 하나 더 만들지 않게 뺀다. */
+  .mi-site-visibility .sa-sites .sa-part::after { content:none }
   .mi-site-visibility .sa-site-row .sa-fixes { grid-area:2/3/3/5 }
   .mi-site-visibility .sa-site-row :is(.sa-volume,.sa-part,.sa-fixes:not([colspan])) { align-self:end }
   .mi-site-visibility .sa-site-row .sa-run { grid-area:1/3/2/4; justify-self:end; align-self:end; display:flex; margin-right:5px }

@@ -46,10 +46,14 @@ const more = (text) => async (page) => {
 const chain = (...steps) => async (page) => {
   for (const step of steps) await step(page);
 };
+// 직접 확인 기록은 기본으로 접혀 있다. 안의 단추를 누르려면 먼저 펼친다.
+const openRecord = (page) => page.click("#sa-logs .sa-record > summary");
+const record = (page) => page.click('#sa-logs >> text="기록하기"');
 
 const SCENES = [
   { name: "list", steps: async () => {} },
   { name: "client_a", steps: openClient("a") },
+  { name: "client_b", steps: openClient("b") },
   { name: "client_c", steps: openClient("c") },
   { name: "client_d", steps: openClient("d") },
   { name: "client_e", steps: openClient("e") },
@@ -57,15 +61,19 @@ const SCENES = [
   { name: "view_a", steps: openView("a"), anchor: ".sa-summary" },
   { name: "view_b", steps: openView("b"), anchor: ".sa-summary" },
   { name: "view_e", steps: openView("e"), anchor: ".sa-summary" },
-  { name: "open_log", steps: chain(openClient("a"), (page) => page.click('#sa-logs >> text="기록하기"')), dialog: true },
+  { name: "client_a_record", steps: chain(openClient("a"), openRecord) },
+  { name: "client_f_record", steps: chain(openClient("f"), openRecord) },
+  { name: "open_log", steps: chain(openClient("a"), openRecord, record), dialog: true },
   { name: "open_work", steps: chain(openClient("a"), (page) => page.click('#sa-works >> text="작업 추가"')), dialog: true },
   { name: "open_work_edit", steps: chain(openClient("a"), (page) => page.click("#sa-works .sa-work-edit >> nth=0")), dialog: true },
-  { name: "open_questions", steps: chain(openClient("a"), (page) => page.click('#sa-logs >> text="기록하기"'), inDialog("질문 고치기")), dialog: true },
-  { name: "open_edit_log", steps: chain(openClient("a"), (page) => page.click("#sa-logs .sa-answer summary >> nth=0"), (page) => page.click("#sa-logs .sa-marks >> nth=0")), dialog: true },
+  { name: "open_questions", steps: chain(openClient("a"), openRecord, record, inDialog("질문 고치기")), dialog: true },
+  { name: "open_edit_log", steps: chain(openClient("a"), openRecord, (page) => page.click("#sa-logs .sa-answer summary >> nth=0"), (page) => page.click("#sa-logs .sa-marks >> nth=0")), dialog: true },
   { name: "open_more", steps: more(""), dialog: true, floating: true },
   { name: "open_stop", steps: more("연결 끊기"), dialog: true },
   { name: "open_erase", steps: more("기록 지우기"), dialog: true },
   { name: "open_help", steps: more("사용 방법"), dialog: true },
+  { name: "open_state", steps: more("연결 상태"), dialog: true },
+  { name: "open_state_e", steps: chain(openClient("e"), (page) => page.click("#sa-more"), inDialog("연결 상태")), dialog: true },
   { name: "open_connect", steps: chain(openClient("d"), (page) => page.click('.sa-wait >> text="연결 방법"')), dialog: true },
   { name: "open_add", steps: (page) => page.click('.sa-list-head >> text="홈페이지 추가"'), dialog: true },
   {
@@ -75,7 +83,9 @@ const SCENES = [
       (page) => page.click('.sa-actions >> text="연결 확인"'), (page) => page.waitForSelector(".sa-compare-address")),
   },
   { name: "client_a_clicks", steps: chain(openClient("a"), (page) => page.click(".sa-figure >> nth=1")) },
-  { name: "client_a_ai", steps: chain(openClient("a"), (page) => page.click(".sa-figure >> nth=2")) },
+  { name: "client_a_ai", steps: chain(openClient("a"), (page) => page.click(".sa-overview .sa-figure >> nth=0")) },
+  { name: "client_a_ai_clicks", steps: chain(openClient("a"), (page) => page.click(".sa-overview .sa-figure >> nth=1")) },
+  { name: "client_a_ai_day", steps: chain(openClient("a"), (page) => page.click(".sa-overview .sa-figure >> nth=0"), (page) => page.click(".sa-day >> nth=15", { position: { x: 2, y: 50 } })) },
   { name: "client_a_more_rows", steps: chain(openClient("a"), (page) => page.click('.sa-popular >> text="더 보기"')) },
   { name: "client_a_flag", steps: chain(openClient("a"), (page) => page.click(".sa-day.sa-workday >> nth=0", { position: { x: 3, y: 60 } })) },
   { name: "view_a_flag", steps: chain(openView("a"), (page) => page.click(".sa-day.sa-workday >> nth=0", { position: { x: 3, y: 60 } })), anchor: ".sa-summary" },
@@ -92,11 +102,11 @@ const SCENES = [
     ready: ".sa-page",
   },
   { name: "client_a_hover", steps: chain(openClient("a"), (page) => page.hover(".sa-day >> nth=9", { position: { x: 2, y: 50 } })), keepMouse: true },
-  { name: "client_a_folds", steps: chain(openClient("a"), async (page) => { for (const fold of await page.$$("#sa-checks summary, #sa-logs .sa-answer > summary")) await fold.click(); }, (page) => page.click('#sa-works >> text="더 보기"').catch(() => {})) },
+  { name: "client_a_folds", steps: chain(openClient("a"), openRecord, async (page) => { for (const fold of await page.$$("#sa-checks summary, #sa-logs .sa-answer > summary")) await fold.click(); }, (page) => page.click('#sa-works >> text="더 보기"').catch(() => {})) },
   { name: "toast", steps: chain(openClient("a"), (page) => page.click("#sa-works .sa-work-link >> nth=0"), (page) => page.waitForSelector("#sa-status:not([hidden])")), root: "#sa-status", viewport: true },
-  { name: "discard", steps: chain(openClient("a"), (page) => page.click('#sa-logs >> text="기록하기"'), (page) => page.click("#sa-dialog .sa-answer-edit >> nth=0 >> .sa-outcomes label >> nth=2"),
+  { name: "discard", steps: chain(openClient("a"), openRecord, record, (page) => page.click("#sa-dialog .sa-answer-edit >> nth=0 >> .sa-outcomes label >> nth=2"),
     (page) => page.keyboard.press("Escape"), (page) => page.waitForSelector("#sa-discard[open]")), root: "#sa-discard", viewport: true },
-  { name: "log_filled", steps: chain(openClient("a"), (page) => page.click('#sa-logs >> text="기록하기"'), (page) => page.click("#sa-dialog .sa-answer-edit >> nth=0 >> .sa-outcomes label >> nth=2"),
+  { name: "log_filled", steps: chain(openClient("a"), openRecord, record, (page) => page.click("#sa-dialog .sa-answer-edit >> nth=0 >> .sa-outcomes label >> nth=2"),
     (page) => page.click("#sa-dialog .sa-answer-edit >> nth=0 >> .sa-check"), (page) => page.click("#sa-dialog .sa-answer-edit >> nth=2 >> .sa-outcomes label >> nth=1")), dialog: true },
   { name: "work_bad_url", steps: chain(openClient("a"), (page) => page.click('#sa-works >> text="작업 추가"'), (page) => page.fill('#sa-dialog [placeholder="작업 내용"]', "주소 시험"),
     (page) => page.fill('#sa-dialog [placeholder="example.co.kr/care"]', "naver.com/other"), (page) => page.click('#sa-dialog .sa-footer >> text="저장"')), dialog: true },
@@ -111,8 +121,27 @@ const SCENES = [
 ].filter((scene) => !only || only.includes(scene.name));
 
 // 1단계에 없는 것을 목업 쪽에서 지운다(명세 1장). PUBLIC=1 이면 2단계처럼(stage.publicEnabled=true) 그대로 두고 견준다.
+// 애널리틱스 연결도 아직 없다(10판 1차). 목업의 'AI 에서 온 방문'(숫자·들어온 글·연결 방법)과 연결 상태 창의 애널리틱스 줄은
+// 운영 화면의 '준비 중' 한 줄 꼴로 바꿔 놓고 견준다. 연결을 만들면 이 묶음을 지운다.
 const PUBLIC = Boolean(process.env.PUBLIC);
 const STAGE_ONE = (keepPublic) => {
+  for (const card of document.querySelectorAll(".sa-page .sa-visits")) {
+    const line = document.createElement("div");
+    line.className = "sa-connect-visits";
+    const name = document.createElement("h2");
+    name.className = "sa-title";
+    name.textContent = "AI 에서 온 방문";
+    const soon = document.createElement("span");
+    soon.textContent = "준비 중";
+    line.append(name, soon);
+    card.replaceChildren(line);
+  }
+  for (const line of document.querySelectorAll("#sa-dialog .sa-dialog-site")) {
+    if (line.firstElementChild?.textContent === "애널리틱스") line.remove();
+  }
+  for (const text of document.querySelectorAll("#sa-dialog .sa-help p")) {
+    if (text.textContent === "AI 서비스의 답변에서 링크를 눌러 홈페이지로 들어온 횟수") text.textContent += " · 준비 중";
+  }
   // 홈페이지 추가 창: 광고주 고르기 맨 위에 '우리 홈페이지'가 있다.
   const owner = document.querySelector("#sa-dialog select.mi-input");
   if (owner && owner.options[0]?.textContent === "광고주 선택") owner.options[0].after(new Option("우리 홈페이지", "@ours"));
@@ -167,8 +196,8 @@ const SNAPSHOT = ({ rootSelector, anchorSelector }) => {
       cls: depth ? [...node.classList].sort().join(".") : "",
       text: own,
       aria: [node.getAttribute("aria-label") || "", node.getAttribute("aria-pressed") || "", node.getAttribute("aria-expanded") || "", node.title || "", extra].join("|"),
-      // display:contents 와 접힌 option 은 상자가 없다(자리는 화면 왼쪽 위 0,0 으로 나온다).
-      box: style.display === "contents" || node.tagName === "OPTION" ? [0, 0, 0, 0] : [round(rect.left - origin.left), round(rect.top - origin.top), round(rect.width), round(rect.height)],
+      // display:contents · 접힌 option · 줄바꿈 자리(wbr)는 상자가 없다(자리는 화면 왼쪽 위 0,0 으로 나온다).
+      box: style.display === "contents" || node.tagName === "OPTION" || node.tagName === "WBR" ? [0, 0, 0, 0] : [round(rect.left - origin.left), round(rect.top - origin.top), round(rect.width), round(rect.height)],
       look,
     });
     for (const child of node.children) visit(child, depth + 1);

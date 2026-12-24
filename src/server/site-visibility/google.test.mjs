@@ -407,6 +407,13 @@ test("수집까지 이어서: 노출이 드문 사이트도 기간이 멈추지 
 // ───────── 두 번째 연결 방식: 구글 계정 연결(authorized_user)
 
 test("구글 계정 연결: 글자 그대로와 base64 를 모두 받고, 밖으로 내는 것은 연결한 계정 주소(account)뿐이다. 모양이 틀리면 configured 가 false 다", async () => {
+  // 연결 도구가 받아 저장하는 모양의 끝값들(클라이언트 ID 의 대문자·짧은 번호, 비밀값 8·256자, 연결 값 16·2048자)도 받는다.
+  const edges = [
+    { client_id: "1234-AbCdEf12.apps.googleusercontent.com" }, { client_id: `${"9".repeat(30)}-${"Z9".repeat(40)}.apps.googleusercontent.com` },
+    { client_secret: "s".repeat(8) }, { client_secret: "S".repeat(256) }, { refresh_token: "1//" + "r".repeat(13) }, { refresh_token: "1//" + "R".repeat(2045) },
+    { account: "a.b_c%d+e-f@sub-1.example.co.kr" },
+  ];
+  for (const over of edges) assert.equal(createSearchConsole({ credentials: JSON.stringify(user(over)) }).configured, true, JSON.stringify(over).slice(0, 60));
   for (const credentials of [USER_KEY, `  ${USER_KEY}\n`, Buffer.from(USER_KEY).toString("base64")]) {
     const google = createSearchConsole({ credentials });
     assert.deepEqual([google.configured, google.account], [true, "agency.sample@example.com"]);

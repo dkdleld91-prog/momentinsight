@@ -816,7 +816,7 @@ main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크
 |---|---|
 | 화면 API | `/api/site-visibility` (총관리자 세션만, `src/server/handlers/site-visibility.mjs`) |
 | 매일 수집 | `/api/site-visibility-cron` (크론 비밀키, `src/server/handlers/site-visibility-cron.mjs`) ← GitHub Actions `Site Visibility Collect` KST 06:10 |
-| 구글 | 서치콘솔 API 읽기 전용(`webmasters.readonly`), 서비스 계정. Vercel 환경 변수 `MI_GSC_SERVICE_ACCOUNT`(열쇠 JSON 통째 또는 base64) |
+| 구글 | 서치콘솔 API 읽기 전용(`webmasters.readonly`). 연결 방식은 둘(아래 '구글 연결 방식 두 가지'): 서비스 계정 열쇠 또는 구글 계정 연결 값. 어느 쪽이든 Vercel 환경 변수 `MI_GSC_SERVICE_ACCOUNT` 하나에 넣는다(JSON 통째 또는 base64 — 서버가 모양을 보고 가린다) |
 | 표 7개 · 함수 10개 | `site_visibility_properties`·`_daily`·`_items`·`_checks`·`_questions`·`_changes`, `ai_answer_logs` + 묶음 저장 함수 `site_visibility_*` (`docs/sql/site-visibility-1-tables.sql`) |
 | 화면 | `public/mi-site-visibility.js`·`.css`, 관리자 `#site-visibility` |
 
@@ -824,7 +824,20 @@ main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크
 1. **Supabase SQL 편집기용**: `docs/sql/site-visibility-1-tables.sql` 실행 → `site-visibility-1-tables.verify-applied.sql` 결과 `tables 7 | rls_on 7 | open_to_public 0 | functions 10 | functions_open 0`.
 2. 대표가 Vercel → Settings → Environment Variables(Production)에 `MI_GSC_SERVICE_ACCOUNT` 를 넣는다(열쇠 값은 대표만 다룬다. 저장소·채팅·로그에 적지 않는다).
 3. 배포(환경 변수는 새 배포부터 읽힌다).
-4. 화면에서 홈페이지 추가 → 구글 서치콘솔 '설정 → 사용자 및 권한'에 서비스 계정 메일을 '제한됨'으로 추가 → 화면 [연결 확인].
+4. 화면에서 홈페이지 추가 → 구글 서치콘솔 '설정 → 사용자 및 권한'에 화면 '연결 방법'에 보이는 주소(서비스 계정 메일, 구글 계정 연결이면 연결한 계정 주소)를 '제한됨'으로 추가 → 화면 [연결 확인]. 연결한 계정이 이미 그 홈페이지의 소유자·사용자면 추가할 것이 없다.
+
+### 구글 연결 방식 두 가지
+| | ① 서비스 계정 열쇠 | ② 구글 계정 연결 |
+|---|---|---|
+| 값의 모양 | `type: service_account` (구글 클라우드가 내려 주는 열쇠 파일) | `type: authorized_user` (운영자 맥의 연결 도구가 만든 값: 클라이언트 ID·비밀값·연결 값·계정 주소) |
+| 읽을 수 있는 범위 | 서치콘솔에 사용자로 추가된 사이트만 | 연결한 구글 계정이 볼 수 있는 사이트 전부. 서버는 화면에 등록한 홈페이지와 맞는 속성만 읽는다 |
+| 광고주가 추가할 주소 | 서비스 계정 메일 | 연결한 구글 계정 주소 |
+| 끊기는 경우 | 열쇠를 지웠을 때 | 계정 주인이 구글 계정의 '서드 파티 앱 연결'에서 끊었을 때, 6개월 동안 한 번도 쓰지 않았을 때(매일 수집이 쓰므로 평소에는 해당 없음) |
+
+- ②를 둔 이유: 2026-12-24 서치콘솔이 새로 만든 서비스 계정을 "이메일 찾을 수 없음"으로 거절했다(2026-04부터 이어진 구글 쪽 오류, 고칠 날짜 없음). 일반 구글 계정은 이 오류에 걸리지 않는다.
+- 권한은 두 방식 모두 읽기 전용이다. 연결 도구는 서치콘솔 읽기와 계정 주소 확인 말고 다른 권한이 섞이면 연결 값을 만들지 않는다.
+- 방식을 바꾸려면 환경 변수 값을 다른 모양의 값으로 바꾸고 다시 배포한다. 화면의 '연결 방법' 주소가 따라 바뀌므로, 이미 연결한 홈페이지는 새 주소를 서치콘솔에 추가한 뒤 [연결 확인]을 누른다. 쌓인 숫자는 그대로다(같은 구글 속성을 읽는다).
+- ②가 끊기면 화면은 '구글 연결 설정 전', 매일 수집은 `google_unconfigured` 로 보인다. 연결 도구로 다시 연결해 값을 새로 만들고, 환경 변수를 바꾼 뒤 다시 배포한다.
 
 | 빠진 것 | 화면 | 매일 수집 |
 |---|---|---|
@@ -844,8 +857,8 @@ main 배포가 없으면 Actions 화면을 확인한다. 꺼졌으면 각 워크
 | 코드 | 뜻 | 할 일 |
 |---|---|---|
 | `google_no_response` | 구글이 답하지 않음(일시) | 다음 날 자동 재시도. 사흘 이어지면 화면 [다시 수집] |
-| `google_unconfigured` | 서버에 열쇠가 없음·읽지 못함 | 위 2번 확인 후 재배포 |
-| `google_permission_denied` · `google_site_missing` | 서치콘솔에서 서비스 계정이 빠졌거나 속성이 바뀜 | 서치콘솔 권한 다시 추가 → [연결 확인] |
+| `google_unconfigured` | 서버에 연결 값이 없음·읽지 못함, 또는 구글이 그 계정의 로그인을 거절함(열쇠 삭제·구글 계정 연결 끊김) | 위 2번 확인 후 재배포. 구글 계정 연결이면 다시 연결해 값을 새로 넣는다 |
+| `google_permission_denied` · `google_site_missing` | 서치콘솔에서 연결 주소(서비스 계정·연결한 구글 계정)가 빠졌거나 속성이 바뀜 | 서치콘솔 권한 다시 추가 → [연결 확인] |
 | `check_failed` | 홈페이지 점검을 끝내지 못함 | 다음 날 자동 재시도 |
 | `internal` | 우리 쪽 오류(DB 등) | Vercel 함수 로그 확인 |
 | `changed`(건수) | 구글·홈페이지에 묻기 전에 취소됨(도는 사이 주소·구글 속성이 바뀜). 실패로 세지 않는다 | 할 일 없음. 1분 뒤 새 내용으로 다시 한다 |

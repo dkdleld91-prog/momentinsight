@@ -737,7 +737,7 @@ test("표를 만들기 전이면 409 '준비 전'으로 답하고, 다른 DB 오
 
 // ───────── 배포 전 검수에서 더한 규칙
 
-test("구글 설정: 서치콘솔에 사용자로 더할 서비스 계정 주소(account)만 싣고, 설정 전이면 \"\" 이며, 비밀 열쇠는 응답 어디에도 없다", async () => {
+test("구글 설정: 서치콘솔에 사용자로 더할 주소(account)만 싣고, 설정 전이면 \"\" 이며, 비밀 열쇠·연결 값은 응답 어디에도 없다", async () => {
   const { generateKeyPairSync } = await import("node:crypto");
   const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }); // 돌릴 때마다 새로 만들고 저장하지 않는다
   const keyId = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
@@ -749,6 +749,14 @@ test("구글 설정: 서치콘솔에 사용자로 더할 서비스 계정 주소
     const listed = await call("GET");
     assert.deepEqual([listed.status, listed.body.google], [200, { configured: true, account: "example@example-project.iam.gserviceaccount.com" }]);
     for (const secret of ["private_key", "PRIVATE KEY", keyId, pem.split("\n")[1]]) assert.equal(listed.text.includes(secret), false, secret.slice(0, 12));
+    // 두 번째 연결 방식(구글 계정 연결): 같은 환경 변수에 연결 값을 넣는다. 화면에는 연결한 계정 주소만 간다.
+    const userSecret = "GOCSPX-sample_client-secret_0123456789";
+    const userRefresh = `1//0g-sample_refresh-token_${"r".repeat(60)}`;
+    const clientId = "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com";
+    process.env.MI_GSC_SERVICE_ACCOUNT = Buffer.from(JSON.stringify({ type: "authorized_user", client_id: clientId, client_secret: userSecret, refresh_token: userRefresh, account: "agency.sample@example.com" })).toString("base64");
+    const linked = await harness(sampleSeed(), { searchConsole: undefined }).call("GET");
+    assert.deepEqual([linked.status, linked.body.google], [200, { configured: true, account: "agency.sample@example.com" }]);
+    for (const secret of [userSecret, userRefresh, clientId, "client_secret", "refresh_token"]) assert.equal(linked.text.includes(secret), false, secret.slice(0, 12));
     delete process.env.MI_GSC_SERVICE_ACCOUNT;
     assert.deepEqual((await harness(sampleSeed(), { searchConsole: undefined }).call("GET")).body.google, { configured: false, account: "" });
   } finally {
@@ -758,7 +766,8 @@ test("구글 설정: 서치콘솔에 사용자로 더할 서비스 계정 주소
   // 구글 모듈이 주는 값이 주소 모양이 아니면 싣지 않는다. 설정 전이면 값이 있어도 "" 다.
   const shown = async (searchConsole) => (await harness(sampleSeed(), { searchConsole }).call("GET")).body.google;
   assert.deepEqual(await shown({ ...fakeGoogle(), account: "example@example-project.iam.gserviceaccount.com" }), { configured: true, account: "example@example-project.iam.gserviceaccount.com" });
-  for (const account of [undefined, null, 7, "", "주소가 아닌 글", "example@example.com", "a b@example-project.iam.gserviceaccount.com", { private_key: SECRET }, `-----BEGIN PRIVATE KEY----- ${SECRET}`]) {
+  assert.deepEqual(await shown({ ...fakeGoogle(), account: "agency.sample@example.com" }), { configured: true, account: "agency.sample@example.com" }); // 구글 계정 연결
+  for (const account of [undefined, null, 7, "", "주소가 아닌 글", "example@example", "example@@example.com", `${"a".repeat(65)}@example.com`, "a b@example-project.iam.gserviceaccount.com", { private_key: SECRET }, `-----BEGIN PRIVATE KEY----- ${SECRET}`]) {
     assert.deepEqual(await shown({ ...fakeGoogle(), account }), { configured: true, account: "" }, String(account));
   }
   assert.deepEqual(await shown({ ...fakeGoogle({ configured: false }), account: "example@example-project.iam.gserviceaccount.com" }), { configured: false, account: "" });

@@ -23,6 +23,20 @@ const account = (over = {}) => ({
 });
 const KEY = JSON.stringify(account());
 
+// 두 번째 연결 방식(구글 계정 연결). 값은 모두 지어낸 것이다.
+const USER_SECRET = "GOCSPX-sample_client-secret_0123456789";
+const USER_REFRESH = `1//0g-sample_refresh-token_${"r".repeat(60)}`;
+const user = (over = {}) => ({
+  type: "authorized_user",
+  client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com",
+  client_secret: USER_SECRET,
+  refresh_token: USER_REFRESH,
+  account: "agency.sample@example.com",
+  token_uri: "https://attacker.example/token",
+  ...over,
+});
+const USER_KEY = JSON.stringify(user());
+
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const fill = (from, to, value) => { const out = {}; for (let d = from; d <= to; d = addDays(d, 1)) out[d] = value; return out; };
 const numbers = (impressions, clicks, position = 8) => ({ impressions, clicks, position });
@@ -32,7 +46,7 @@ const reply = (status, body, headers = {}) => new Response(typeof body === "stri
 const refusal = (status, reason, message = "x") => reply(status, { error: { code: status, message, errors: [{ reason, message }] } });
 
 // 문서에 적힌 규칙대로 답하는 가짜 구글. change 로 답을 바꾸고, queue 에 넣은 것은 먼저 내준다.
-function fakeGoogle({ days = FULL.days, aiDays = FULL.aiDays, final = FINAL, items = [], sites = [], change = (query, body) => body, expiresIn = 3600 } = {}) {
+function fakeGoogle({ days = FULL.days, aiDays = FULL.aiDays, final = FINAL, items = [], sites = [], change = (query, body) => body, expiresIn = 3600, credentials = KEY } = {}) {
   const state = { calls: [], queue: [], now: NOW, waits: [], tokens: 0 };
   const answer = (query) => {
     const ai = query.scope === "generativeAi";
@@ -56,7 +70,7 @@ function fakeGoogle({ days = FULL.days, aiDays = FULL.aiDays, final = FINAL, ite
     if (url === `${API}/sites`) return reply(200, sites.length ? { siteEntry: sites } : {});
     return reply(200, change(call.query, answer(call.query)));
   };
-  const google = createSearchConsole({ credentials: KEY, fetchImpl, now: () => state.now, sleep: async (ms) => { state.waits.push(ms); } });
+  const google = createSearchConsole({ credentials, fetchImpl, now: () => state.now, sleep: async (ms) => { state.waits.push(ms); } });
   return { ...state, state, google, fail: (...steps) => state.queue.push(...steps.map((step) => ({ on: "api", ...step }))), queries: () => state.calls.map((c) => c.query).filter(Boolean) };
 }
 const caught = async (promise) => { try { await promise; } catch (error) { return error; } return assert.fail("오류가 나야 합니다"); };
@@ -388,4 +402,78 @@ test("수집까지 이어서: 노출이 드문 사이트도 기간이 멈추지 
   const empty = fresh();
   assert.equal((await run(empty, fakeGoogle({ days: {}, aiDays: {}, final: null }))).ok, true);
   assert.deepEqual([(await empty.getProperty(ID)).final_through, (await empty.getProperty(ID)).data_from, await allDays(empty)], ["2026-12-19", null, []]);
+});
+
+// ───────── 두 번째 연결 방식: 구글 계정 연결(authorized_user)
+
+test("구글 계정 연결: 글자 그대로와 base64 를 모두 받고, 밖으로 내는 것은 연결한 계정 주소(account)뿐이다. 모양이 틀리면 configured 가 false 다", async () => {
+  for (const credentials of [USER_KEY, `  ${USER_KEY}\n`, Buffer.from(USER_KEY).toString("base64")]) {
+    const google = createSearchConsole({ credentials });
+    assert.deepEqual([google.configured, google.account], [true, "agency.sample@example.com"]);
+    assert.equal(Object.isFrozen(google), true);
+    assert.deepEqual(Object.keys(google), ["configured", "account", "listSites", "queryDaily", "queryItems"]);
+    const seen = `${JSON.stringify(google)}${inspect(google, { depth: 9, showHidden: true })}`;
+    for (const secret of [USER_SECRET, USER_REFRESH, "client_secret", "refresh_token", user().client_id]) assert.equal(seen.includes(secret), false);
+  }
+  const bad = [
+    { client_id: undefined }, { client_id: "" }, { client_id: "123456789012-abc.apps.googleusercontent.com.attacker.example" }, { client_id: "abc.apps.googleusercontent.com" },
+    { client_secret: undefined }, { client_secret: "" }, { client_secret: "short" }, { client_secret: "has space inside the secret" }, { client_secret: `line\nbreak-secret-value` }, { client_secret: 12345678 },
+    { refresh_token: undefined }, { refresh_token: "" }, { refresh_token: "1//0g has space" }, { refresh_token: "x".repeat(2049) }, { refresh_token: ["1//0g-list"] },
+    { account: undefined }, { account: "" }, { account: "주소가 아닌 글" }, { account: "a b@example.com" }, { account: "agency@example" }, { account: "agency@@example.com" },
+    { account: "sample-reader@sample-project.iam.gserviceaccount.com" }, { account: `${"a".repeat(65)}@example.com` },
+  ].map((over) => JSON.stringify(user(over)));
+  for (const credentials of bad) {
+    let calls = 0;
+    const google = createSearchConsole({ credentials, fetchImpl: async () => { calls += 1; return reply(200, {}); } });
+    assert.deepEqual([google.configured, google.account], [false, ""], credentials.slice(0, 80));
+    const error = await caught(google.listSites());
+    assert.equal(error.code, "not_configured");
+    for (const secret of [USER_SECRET, USER_REFRESH]) assert.equal(inspect(error).includes(secret), false);
+    assert.equal(calls, 0);
+  }
+});
+
+test("구글 계정 연결: 저장해 둔 연결 값으로 토큰을 받는다. 받는 곳은 고정 주소이고, 넘기라는 답은 따라가지 않으며, 열쇠 서명은 보내지 않는다", async () => {
+  const { google, calls } = fakeGoogle({ credentials: USER_KEY, sites: [{ siteUrl: SITE, permissionLevel: "siteOwner" }] });
+  assert.deepEqual(await google.listSites(), [{ site: SITE, kind: "prefix", host: "www.example-a.co.kr", permission: "owner" }]);
+  const [{ url, init }, api] = calls;
+  assert.equal(url, TOKEN_URL); assert.equal(init.method, "POST"); assert.equal(init.redirect, "error"); assert.ok(init.signal instanceof AbortSignal);
+  assert.equal(init.headers["content-type"], "application/x-www-form-urlencoded");
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(init.body)), {
+    grant_type: "refresh_token", client_id: user().client_id, client_secret: USER_SECRET, refresh_token: USER_REFRESH,
+  });
+  // 연결 값은 토큰 주소로만 간다. 조회 요청에는 받은 토큰만 싣는다.
+  assert.equal(api.url, `${API}/sites`); assert.match(api.init.headers.authorization, /^Bearer ya29\.sample-token-1-/);
+  for (const secret of [USER_SECRET, USER_REFRESH]) assert.equal(JSON.stringify(api.init).includes(secret), false);
+});
+
+test("구글 계정 연결: 토큰을 다시 쓰는 규칙과 숫자 읽기는 서비스 계정과 같다", async () => {
+  const { google, state, queries } = fakeGoogle({ credentials: USER_KEY });
+  await Promise.all([google.listSites(), google.listSites(), google.listSites()]); assert.equal(state.tokens, 1);
+  state.now = NOW + 55 * 60000; await google.listSites(); assert.equal(state.tokens, 2);
+  const daily = await google.queryDaily({ ...week, scope: "all" });
+  assert.deepEqual([daily.finalThrough, daily.unsure, daily.rows.length, daily.rows.at(-1).day], [FINAL, false, 7, FINAL]);
+  assert.equal(queries().every((query) => query.type === "web"), true);
+});
+
+test("구글 계정 연결: 구글이 연결을 거절하면(끊김·만료) auth_failed 이고, 오류에 연결 값과 구글이 보낸 글이 없다. 다음 호출은 다시 시도한다", async () => {
+  const { google, state, fail } = fakeGoogle({ credentials: USER_KEY });
+  const cases = [
+    [400, { error: "invalid_grant", error_description: `Token has been expired or revoked. ${USER_REFRESH}` }, "auth_failed"],
+    [401, { error: "invalid_client", error_description: `The OAuth client was not found. ${USER_SECRET}` }, "auth_failed"],
+    [429, { error: "rate_limit" }, "quota"],
+  ];
+  for (const [status, body, code] of cases) {
+    fail({ on: "token", give: () => reply(status, body) }, { on: "token", give: () => reply(status, body) }); // 429 는 한 번 더 묻는다
+    const error = await caught(google.listSites());
+    assert.equal(error.code, code);
+    const shown = `${error.message}${inspect(error, { depth: 9, showHidden: true })}`;
+    for (const secret of [USER_SECRET, USER_REFRESH, "expired or revoked", "was not found"]) assert.equal(shown.includes(secret), false, secret.slice(0, 12));
+    state.queue.length = 0;
+  }
+  await google.listSites(); assert.equal(state.tokens, 1);
+  // 토큰 주소가 다른 곳으로 넘기라고 답해도(redirect) 따라가지 않는다: fetch 가 던지는 오류는 network 로만 알린다.
+  const thrown = createSearchConsole({ credentials: USER_KEY, fetchImpl: async () => { throw new TypeError(`redirect mode is set to error ${USER_REFRESH}`); } });
+  const error = await caught(thrown.listSites());
+  assert.equal(error.code, "network"); assert.equal(inspect(error, { depth: 9 }).includes(USER_REFRESH), false);
 });

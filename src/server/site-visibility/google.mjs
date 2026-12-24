@@ -1,4 +1,7 @@
-// 구글 서치콘솔 읽기 전용 연결(서비스 계정). 확정(final) 자료만 돌려준다.
+// 구글 서치콘솔 읽기 전용 연결. 확정(final) 자료만 돌려준다.
+// 연결 방식은 둘이다: ① 서비스 계정 열쇠 ② 구글 계정 연결(사람 계정 하나를 읽기 전용으로 연결한 값, authorized_user).
+// ②는 서치콘솔이 새 서비스 계정을 사용자로 받아 주지 않을 때(구글 쪽 오류, 2026-12-24 실제로 겪음) 쓴다.
+// ②로 연결한 계정은 그 계정이 볼 수 있는 사이트를 모두 읽을 수 있다. 어느 사이트를 읽을지는 핸들러가 등록된 홈페이지로만 고른다.
 // 원칙: 모르면 지어내지 않는다. 열쇠·토큰·구글이 보낸 글은 오류에 넣지 않고 고정 문구만 쓴다.
 // 다른 서버로 보낼 수 없게 주소는 고정이고, 넘기라는 답(redirect)은 따라가지 않는다.
 //
@@ -40,7 +43,7 @@ const ITEM_KINDS = {
 
 const MESSAGES = {
   not_configured: "구글 연결 설정이 없거나 모양이 다릅니다.",
-  auth_failed: "구글이 서버용 계정의 로그인을 받아 주지 않았습니다.",
+  auth_failed: "구글이 연결한 계정의 로그인을 받아 주지 않았습니다.",
   permission_denied: "이 사이트의 숫자를 볼 권한이 없습니다.",
   not_found: "구글에 등록된 사이트 주소와 다릅니다.",
   quota: "구글 사용 한도를 넘었습니다.",
@@ -80,18 +83,34 @@ const later = (a, b) => (a > b ? a : b);
 
 // ───────── 열쇠와 서명
 
-// 열쇠 JSON 글자 또는 그것을 base64 로 싼 글자. 하나라도 이상하면 이유 없이 null 이다.
+// 구글 계정 연결 값의 모양. 연결 도구가 만든 값만 받는다(빈칸·줄바꿈이 섞인 값은 옮기다 깨진 것이다).
+const CLIENT_ID = /^\d{6,30}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$/;
+const SECRET_TEXT = /^[\x21-\x7e]{8,2048}$/;
+const USER_EMAIL = /^[^@\s]{1,64}@[^@\s.]{1,63}(?:\.[^@\s.]{1,63}){1,8}$/;
+
+// 구글 계정 연결(authorized_user). account 는 연결한 사람 계정 주소다 — 서치콘솔에 사용자로 더할 주소로 화면에 보인다.
+function readUser(key) {
+  const { client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, account } = key;
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) return null;
+  if (![clientSecret, refreshToken].every((value) => typeof value === "string" && SECRET_TEXT.test(value))) return null;
+  if (typeof account !== "string" || !USER_EMAIL.test(account) || /\.gserviceaccount\.com$/i.test(account)) return null;
+  return { kind: "user", email: account, clientId, clientSecret, refreshToken };
+}
+
+// 연결 설정 JSON 글자 또는 그것을 base64 로 싼 글자. 서비스 계정 열쇠와 구글 계정 연결 값, 두 모양만 받는다.
+// 하나라도 이상하면 이유 없이 null 이다.
 function readCredentials(input) {
   try {
     const text = String(input ?? "").trim();
     const key = JSON.parse(text.startsWith("{") ? text : Buffer.from(text, "base64").toString("utf8"));
+    if (key?.type === "authorized_user") return readUser(key);
     if (key?.type !== "service_account") return null;
     if (typeof key.client_email !== "string" || !/^[^@\s]+@[^@\s]+\.gserviceaccount\.com$/.test(key.client_email)) return null;
     // 환경값에 옮기며 줄바꿈이 글자 "\n" 으로 남은 열쇠도 받는다.
     const privateKey = createPrivateKey(String(key.private_key).replaceAll("\\n", "\n"));
     if (privateKey.asymmetricKeyType !== "rsa" || privateKey.asymmetricKeyDetails.modulusLength < 2048) return null;
     const keyId = typeof key.private_key_id === "string" ? key.private_key_id : "";
-    return { email: key.client_email, privateKey, keyId };
+    return { kind: "service", email: key.client_email, privateKey, keyId };
   } catch {
     return null;
   }
@@ -284,10 +303,10 @@ export function createSearchConsole({
     const body = await send(TOKEN_URL, () => ({
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: new URLSearchParams({
-        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        assertion: signedAssertion(account, now()),
-      }).toString(),
+      // 구글 계정 연결은 저장해 둔 연결 값으로, 서비스 계정은 열쇠로 서명한 글로 토큰을 받는다. 받는 곳은 둘 다 같은 고정 주소다.
+      body: new URLSearchParams(account.kind === "user"
+        ? { grant_type: "refresh_token", client_id: account.clientId, client_secret: account.clientSecret, refresh_token: account.refreshToken }
+        : { grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signedAssertion(account, now()) }).toString(),
     }), classifyTokenError, until);
     if (typeof body.access_token !== "string" || !body.access_token) throw badResponse();
     const seconds = Number.isFinite(body.expires_in) ? body.expires_in : 3600;
@@ -400,7 +419,7 @@ export function createSearchConsole({
       .slice(0, limit);
   }
 
-  // account: 서치콘솔에 사용자로 더할 서비스 계정 주소(열쇠의 client_email). 열쇠가 없거나 못 읽으면 "".
-  // 열쇠의 다른 값(비밀 열쇠·열쇠 번호)은 밖으로 내지 않는다.
+  // account: 서치콘솔에 사용자로 더할 주소. 서비스 계정이면 열쇠의 client_email, 구글 계정 연결이면 연결한 계정 주소다.
+  // 설정이 없거나 못 읽으면 "". 다른 값(비밀 열쇠·열쇠 번호·연결 값)은 밖으로 내지 않는다.
   return Object.freeze({ configured: account !== null, account: account ? account.email : "", listSites, queryDaily, queryItems });
 }

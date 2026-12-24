@@ -117,3 +117,50 @@ test("실제 구글 모듈로 매일 수집이 끝까지 돌고, 화면 API 가 
   assert.deepEqual({ collected: again.collected, checks: again.checks, remaining: again.remaining }, { collected: 0, checks: 0, remaining: 0 });
   assert.equal(google.calls.length, before);
 });
+
+test("구글 계정 연결(두 번째 방식)로도 매일 수집이 끝까지 돌고, 화면에는 연결한 계정 주소만 나온다", async () => {
+  const secret = "GOCSPX-sample_client-secret_0123456789";
+  const refresh = `1//0g-sample_refresh-token_${"r".repeat(60)}`;
+  const linked = Buffer.from(JSON.stringify({
+    type: "authorized_user", client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com",
+    client_secret: secret, refresh_token: refresh, account: "agency.sample@example.com",
+  })).toString("base64");
+  const google = fakeGoogleFetch();
+  const forms = [];
+  const fetchImpl = async (url, init) => {
+    if (String(url) === TOKEN_URL) forms.push(Object.fromEntries(new URLSearchParams(init.body)));
+    else assert.equal(JSON.stringify(init).includes(refresh) || JSON.stringify(init).includes(secret), false, "연결 값은 토큰 주소로만 간다");
+    return google.fetchImpl(url, init);
+  };
+  const searchConsole = createSearchConsole({ credentials: linked, fetchImpl, now: () => NOW_MS, sleep: async () => {} });
+  assert.deepEqual([Object.isFrozen(searchConsole), searchConsole.configured, searchConsole.account], [true, true, "agency.sample@example.com"]);
+
+  const store = createMemoryStore({ properties: [{
+    id: PROPERTY, client_id: null, label: "우리 홈페이지", site_host: "example-a.co.kr",
+    google_site: GOOGLE_SITE, google_kind: "domain", state: "ok", paused: false, created_at: "2026-12-01T00:00:00.000Z",
+  }] });
+  const checkHomepage = async () => ({ pages: [], findings: CHECK_KEYS.map((key) => ({ key, status: "ok", code: "", where: "", count: null })) });
+  const summary = await runSiteVisibilityCron({ store, searchConsole, checkHomepage, nowMs: NOW_MS });
+  assert.deepEqual(
+    { configured: summary.configured, sites: summary.sites, collected: summary.collected, failed: summary.failed, notStarted: summary.notStarted, remaining: summary.remaining, codes: summary.codes },
+    { configured: true, sites: 1, collected: 1, failed: 0, notStarted: 0, remaining: 0, codes: {} },
+  );
+  assert.ok(forms.length >= 1);
+  assert.equal(forms.every((form) => form.grant_type === "refresh_token" && form.refresh_token === refresh && form.client_secret === secret && !("assertion" in form)), true);
+
+  const saved = await store.getProperty(PROPERTY);
+  assert.deepEqual({ state: saved.state, final: saved.final_through, ai: saved.ai_final_through }, { state: "ok", final: FINAL, ai: FINAL });
+
+  const response = await handleSiteVisibilityRequest(
+    new Request("https://insight.momentlabs.co.kr/api/site-visibility", { headers: { "x-mi-session-role": "owner", "x-mi-owner-agency-code": "mml93-a01" } }),
+    { supabaseAdmin: null },
+    { store, searchConsole, nowMs: NOW_MS },
+  );
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  const body = JSON.parse(text);
+  assert.deepEqual(body.google, { configured: true, account: "agency.sample@example.com" });
+  const site = body.sites.find((entry) => entry.id === PROPERTY);
+  assert.deepEqual({ imp: site.sum.cur.imp, clk: site.sum.cur.clk, ai: site.sum.cur.ai }, { imp: 1400, clk: 56, ai: 224 });
+  for (const hidden of [secret, refresh, "refresh_token", "client_secret", "apps.googleusercontent.com"]) assert.equal(text.includes(hidden), false, hidden.slice(0, 12));
+});

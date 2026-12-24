@@ -163,3 +163,49 @@ test("엑셀에 조회 조건을 함께 적고 없는 구간은 비우며 특수
   assert.equal(sheet.includes("A&B<x>"), false);
   assert.ok(sheet.includes("<v>12.5</v>"));
 });
+
+// ── 2026-12-24 화면 개편: 최근 흐름·월별 모양·단위 기본값 ─────────────────────────────
+const day = (date, add = 0) => new Date(Date.parse(`${date}T00:00:00Z`) + add * 86400000).toISOString().slice(0, 10);
+const point = (period, value) => ({ period, time: Date.parse(`${period}T00:00:00Z`), value });
+
+test("최근 4주 흐름(일간): 마지막 28일 평균을 그 앞 28일과 견준다. 하루라도 비면 셈하지 않는다", () => {
+  const end = "2026-12-23";
+  const points = Array.from({ length: 60 }, (_, index) => point(day(end, -index), index < 28 ? 30 : 20)).reverse();
+  assert.equal(trend.recentChange(points, "date", end), 50);
+  assert.equal(trend.recentChange(points.filter((entry) => entry.period !== day(end, -3)), "date", end), null);
+  assert.equal(trend.recentChange(points.slice(-40), "date", end), null, "앞 구간이 모자라면 셈하지 않는다");
+  assert.equal(trend.recentChange(points.map((entry) => ({ ...entry, value: Date.parse(`${entry.period}T00:00:00Z`) > Date.parse(`${day(end, -28)}T00:00:00Z`) ? 5 : 0 })), "date", end), null, "앞 구간이 0 이면 나누지 않는다");
+});
+
+test("최근 4주 흐름(주간·월간): 덜 찬 마지막 주·달은 빼고 견준다", () => {
+  // 2026-12-23(수)에 끝나는 조회: 마지막 주(12-21 시작)는 덜 찼다 → 11-23~12-14 네 주 ÷ 10-26~11-16 네 주
+  const weeks = Array.from({ length: 12 }, (_, index) => day("2026-10-05", index * 7)).map((period) => point(period, period >= "2026-12-21" ? 999 : period >= "2026-11-23" ? 12 : 10));
+  assert.equal(weeks.at(-1).period, "2026-12-21");
+  assert.equal(trend.recentChange(weeks, "week", "2026-12-23"), 20);
+  assert.equal(trend.recentChange(weeks, "week", "2026-12-27"), Math.round(((12 * 3 + 999) / 4 / ((10 * 3 + 12) / 4) - 1) * 100), "일요일까지 찼으면 마지막 주도 센다");
+  const months = ["2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01"].map((period, index) => point(period, [10, 20, 15, 999][index]));
+  assert.equal(trend.recentChange(months, "month", "2026-12-23"), -25, "12월은 덜 찼으니 11월 ÷ 10월");
+  assert.equal(trend.recentChange(months, "month", "2026-12-31"), Math.round((999 / 15 - 1) * 100));
+});
+
+test("월별 모양: 주제어마다 가장 높은 달이 100, 여러 해는 같은 달끼리 평균, 덜 찬 달은 다른 해에 찬 달이 있으면 뺀다", () => {
+  const months = [];
+  for (const year of [2025, 2026]) for (let month = 1; month <= 12; month += 1) months.push(point(`${year}-${String(month).padStart(2, "0")}-01`, year === 2026 && month === 12 ? 1000 : month === 5 ? 80 : 40));
+  const shape = plain(trend.monthShape(months, { startDate: "2025-01-01", endDate: "2026-12-23", timeUnit: "month" }));
+  assert.equal(shape.length, 12);
+  assert.equal(shape[4], 100);
+  assert.equal(shape[0], 50);
+  assert.equal(shape[11], 50, "덜 찬 2026년 12월(1000)은 빼고 2025년 12월만 쓴다");
+  const gap = plain(trend.monthShape(months.filter((entry) => !entry.period.includes("-07-")), { startDate: "2025-01-01", endDate: "2026-12-23", timeUnit: "month" }));
+  assert.equal(gap[6], null, "자료가 없는 달은 0 이 아니라 빈칸");
+});
+
+test("단위 기본값: 짧으면 일간, 1년은 주간, 전체는 월간, 직접 입력은 길이에 맞춘다", () => {
+  assert.equal(trend.defaultUnit("1m", "2026-11-23", "2026-12-23"), "date");
+  assert.equal(trend.defaultUnit("3m", "2026-09-23", "2026-12-23"), "date");
+  assert.equal(trend.defaultUnit("1y", "2025-12-23", "2026-12-23"), "week");
+  assert.equal(trend.defaultUnit("all", "2016-01-01", "2026-12-23"), "month");
+  assert.equal(trend.defaultUnit("custom", "2026-09-15", "2026-12-23"), "date");
+  assert.equal(trend.defaultUnit("custom", "2026-01-01", "2026-12-23"), "week");
+  assert.equal(trend.defaultUnit("custom", "2023-01-01", "2026-12-23"), "month");
+});

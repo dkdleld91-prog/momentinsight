@@ -11,7 +11,7 @@
   var DEVICE_LABEL = { "": "전체", mo: "모바일", pc: "PC" };
   var GENDER_LABEL = { "": "전체", f: "여성", m: "남성" };
   var AGE_OPTIONS = [["1", "~12"], ["2", "13~18"], ["3", "19~24"], ["4", "25~29"], ["5", "30~34"], ["6", "35~39"], ["7", "40~44"], ["8", "45~49"], ["9", "50~54"], ["10", "55~59"], ["11", "60~"]];
-  var PERIODS = [["all", "전체"], ["1m", "1개월"], ["3m", "3개월"], ["1y", "1년"], ["custom", "직접입력"]];
+  var PERIODS = [["1m", "최근 1개월"], ["3m", "최근 3개월"], ["1y", "최근 1년"], ["all", "전체"], ["custom", "직접 입력"]];
   var SVG_NS = "http://www.w3.org/2000/svg";
 
   function text(value) { return String(value === null || value === undefined ? "" : value).replace(/\s+/g, " ").trim(); }
@@ -43,13 +43,114 @@
     });
   }
 
+  function defaultUnit(period, startDate, endDate) {
+    if (period === "1m" || period === "3m") return "date";
+    if (period === "all") return "month";
+    if (period !== "custom") return "week";
+    var days = (ms(endDate) - ms(startDate)) / DAY + 1;
+    if (!(days > 0)) return "week";
+    return days <= 100 ? "date" : days <= 800 ? "week" : "month";
+  }
+
+  function monthIndex(time) {
+    var date = new Date(time);
+    return date.getUTCFullYear() * 12 + date.getUTCMonth();
+  }
+  function monthStart(index) { return Date.UTC(Math.floor(index / 12), index % 12, 1); }
+  function lastFullMonth(endTime) { return monthIndex(endTime + DAY) - 1; }
+  function validRatio(value) {
+    return (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && isFinite(value);
+  }
+  function eachValue(points, visit) {
+    points.forEach(function (point) {
+      var time = typeof point.time === "number" ? point.time : ms(point.period);
+      var value = point.value === undefined ? point.ratio : point.value;
+      if (isFinite(time) && validRatio(value)) visit(time, Number(value));
+    });
+  }
+
+  // 실제 달력 칸으로 비교한다. 중간이나 끝이 빠져도 더 오래된 값으로 당겨 채우지 않는다.
+  function changePercent(points, unit, endDate) {
+    var end = ms(endDate);
+    var monthly = unit === "month";
+    var weekly = unit === "week";
+    var size = monthly ? 1 : weekly ? 4 : 28;
+    var step = monthly ? 1 : weekly ? 7 * DAY : DAY;
+    var last = monthly ? lastFullMonth(end) : weekly ? -Infinity : end;
+    var values = Object.create(null);
+    eachValue(points, function (time, value) {
+      if (time > end) return;
+      if (weekly && time + 6 * DAY <= end) last = Math.max(last, time);
+      // 소수 다섯 자리까지 정수로 합산해 0.5 반올림과 300% 경계를 보존한다.
+      values[monthly ? monthIndex(time) : time] = Math.round(value * 100000);
+    });
+    if (weekly && end - last >= 13 * DAY) return null;
+    var current = 0;
+    var previous = 0;
+    for (var i = 0; i < size * 2; i += 1) {
+      var value = values[last - i * step];
+      if (value === undefined) return null;
+      if (i < size) current += value;
+      else previous += value;
+    }
+    return previous ? (current - previous) * 100 / previous : null;
+  }
+  function roundChange(percent) {
+    if (percent === null) return null;
+    var magnitude = Math.round(Math.abs(percent));
+    return percent < 0 && magnitude ? -magnitude : magnitude;
+  }
+  // 정수 변화율(%) 또는 null. 화면의 300% 초과 여부는 반올림 전에 판정한다.
+  function recentChange(points, unit, endDate) {
+    return roundChange(changePercent(points, unit, endDate));
+  }
+
+  // 월별로 먼저 평균을 낸 뒤 같은 달끼리 합친다. 완전한 달이 있으면 양끝의 부분 월은 제외한다.
+  function monthShape(points, conditions) {
+    var start = ms(conditions.startDate);
+    var end = ms(conditions.endDate);
+    var firstMonth = monthIndex(start);
+    var byMonth = Object.create(null);
+    var months = [];
+    var i;
+    for (i = 0; i < 12; i += 1) months.push({ full: [], partial: [] });
+    eachValue(points, function (time, value) {
+      if (conditions.timeUnit === "week" && time < start) {
+        if (time + 6 * DAY < start) return;
+        time = start;
+      }
+      var key = monthIndex(time);
+      if (key < firstMonth || time > end || (time < start && conditions.timeUnit === "date")) return;
+      var bucket = byMonth[key] || (byMonth[key] = { sum: 0, count: 0 });
+      bucket.sum += value;
+      bucket.count += 1;
+    });
+    Object.keys(byMonth).forEach(function (key) {
+      var index = Number(key);
+      var full = monthStart(index) >= start && monthStart(index + 1) <= end + DAY;
+      var bucket = byMonth[key];
+      months[index % 12][full ? "full" : "partial"].push(bucket.sum / bucket.count);
+    });
+    var peak = 0;
+    var averages = months.map(function (month) {
+      var list = month.full.length ? month.full : month.partial;
+      if (!list.length) return null;
+      var avg = list.reduce(function (sum, v) { return sum + v; }, 0) / list.length;
+      peak = Math.max(peak, avg);
+      return avg;
+    });
+    return averages.map(function (avg) { return avg === null ? null : peak ? Math.round(avg / peak * 100) : 0; });
+  }
+
   // 응답 → 그래프·표·엑셀이 함께 쓰는 값. 네이버가 보내지 않은 구간은 null 로 남긴다.
   function buildModel(payload, slots) {
     var known = Object.create(null);
     var list = (payload && Array.isArray(payload.results) ? payload.results : []).map(function (result, index) {
-      var points = (Array.isArray(result.data) ? result.data : []).map(function (point) {
+      var points = [];
+      (Array.isArray(result.data) ? result.data : []).forEach(function (point) {
+        if (!point || !validRatio(point.ratio)) return;
         known[point.period] = true;
-        return { period: point.period, time: ms(point.period), value: Number(point.ratio) };
+        points.push({ period: point.period, time: ms(point.period), value: Number(point.ratio) });
       });
       var total = 0;
       var peak = null;
@@ -308,128 +409,211 @@
     if (parent) parent.appendChild(node);
     return node;
   }
+  function button(label, className) {
+    var node = el("button", className, label);
+    node.type = "button";
+    return node;
+  }
+
+  function icon(name) {
+    var paths = {
+      search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14M16 16l5 5",
+      add: "M5 12h14M12 5v14",
+      close: "M6 6l12 12M6 18L18 6",
+      down: "M6 9l6 6 6-6",
+      chart: "M3 4v16h18M6 15l5-6 4 3 6-7",
+      table: "M3 4h18v16H3zM3 10h18M3 15h18M10 4v16",
+      save: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+      upRight: "M5 19 18 6M6 6h12v12",
+      downRight: "M5 5l13 13M6 18h12V6",
+      eye: "M2 12c5-9 15-9 20 0-5 9-15 9-20 0ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+      hidden: "M3 3l18 18M9 6c5-2 10 1 13 6l-3 4M5 8l-3 4c3 5 8 8 14 6"
+    };
+    var svg = svgEl(null, "svg", { viewBox: "0 0 24 24", class: "mi-trend-icon", "aria-hidden": "true" });
+    svgEl(svg, "path", { d: paths[name] });
+    return svg;
+  }
+  function dot(slot) {
+    var node = el("i", "mi-trend-key");
+    node.style.setProperty("--series", series(slot));
+    return node;
+  }
   function segmentGroup(label, entries, active) {
-    var group = el("div", "mi-segment");
+    var group = el("div", "mi-trend-choices");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", label);
     entries.forEach(function (entry) {
-      var button = el("button", entry[0] === active ? "is-active" : "", entry[1]);
-      button.type = "button";
-      button.setAttribute("data-value", entry[0]);
-      group.appendChild(button);
+      var option = button(entry[1]);
+      option.setAttribute("data-value", entry[0]);
+      press(option, entry[0] === active);
+      group.appendChild(option);
     });
     return group;
-  }
-  function field(label, control, extraClass) {
-    var wrap = el("div", "mi-trend-option" + (extraClass ? " " + extraClass : ""));
-    wrap.appendChild(el("span", "mi-trend-label", label));
-    wrap.appendChild(control);
-    return wrap;
   }
   function selectedValue(group) {
     var active = group.querySelector(".is-active");
     return active ? active.getAttribute("data-value") : "";
   }
-  function activate(group, button) {
-    Array.prototype.forEach.call(group.children, function (child) { child.classList.toggle("is-active", child === button); });
+  function press(node, selected) {
+    node.classList.toggle("is-active", selected);
+    node.setAttribute("aria-pressed", String(selected));
   }
+  function activate(group, option) {
+    Array.prototype.forEach.call(group.children, function (child) { press(child, child === option); });
+  }
+  function selectValue(group, value) { activate(group, group.querySelector('[data-value="' + value + '"]')); }
 
+  var instanceId = 0;
   function mount(host, options) {
-    var state = { view: "chart", hidden: Object.create(null), model: null, requestId: 0, controller: null, resizeTimer: 0, lastWidth: 0 };
+    var state = { view: "chart", hidden: Object.create(null), model: null, allPeriod: false, requestId: 0, controller: null, resizeTimer: 0, lastWidth: 0 };
     var nowMs = options.now || Date.now;
     var defaultEnd = latestDate(nowMs());
-
+    var prefix = "mi-trend-" + (++instanceId) + "-";
+    var opened = null;
+    var manualUnit = false;
+    var lastRequest = "";
+    var failedRequest = "";
+    var lastSlots = "";
+    var lastSuccessAt = 0;
+    var cursor = -1;
+    var focusSlot = -1;
+    var selectedSlot = -1;
+    var leadSlot = -1;
+    var mobile = false;
+    var examples = ["캠핑 의자", "차량용 거치대", "필라테스", "단백질 쉐이크"];
     host.textContent = "";
-    var form = el("article", "mi-card mi-trend-form");
-    var gridHead = el("div", "mi-trend-grid-head");
-    gridHead.setAttribute("aria-hidden", "true");
-    gridHead.appendChild(el("span"));
-    gridHead.appendChild(el("span", "", "주제어"));
-    var keywordHead = el("span", "", "포함할 검색어");
-    keywordHead.appendChild(el("em", "", "쉼표로 나눠 입력하면 합쳐서 한 선으로 그립니다"));
-    gridHead.appendChild(keywordHead);
-    form.appendChild(gridHead);
+    host.classList.add("mi-trend-root");
 
+    var form = el("section", "mi-trend-form");
+    form.setAttribute("aria-label", "조회 조건");
+    var topicLine = el("div", "mi-trend-topic-line");
     var topicsRoot = el("div", "mi-trend-topics");
+    topicsRoot.setAttribute("data-trend-topics", "");
     var topicRows = [];
-    for (var slot = 0; slot < MAX_TOPICS; slot += 1) {
-      topicRows.push(createTopicRow(slot));
-      topicsRoot.appendChild(topicRows[slot].row);
-    }
-    form.appendChild(topicsRoot);
+    for (var slot = 0; slot < MAX_TOPICS; slot += 1) topicRows.push(createTopicRow(slot));
+    topicLine.appendChild(topicsRoot);
+    var addButton = button("주제어 추가", "mi-trend-add");
+    addButton.insertBefore(icon("add"), addButton.firstChild);
+    var entry = el("div", "mi-trend-entry");
+    var quick = textInput("주제어 추가", "비교할 말을 넣고 Enter");
+    entry.appendChild(icon("search"));
+    entry.appendChild(quick);
+    topicLine.appendChild(entry);
+    topicLine.appendChild(addButton);
+    form.appendChild(topicLine);
 
     var optionsRoot = el("div", "mi-trend-options");
-    var periodGroup = segmentGroup("조회 기간", PERIODS, "1y");
+    var filters = [];
+    var periodGroup = filter("기간", PERIODS, "1y");
     var startInput = dateInput("시작일", presetStart("1y", defaultEnd));
     var endInput = dateInput("종료일", defaultEnd);
     var dates = el("div", "mi-trend-dates");
-    dates.appendChild(startInput);
-    dates.appendChild(el("span", "", "~"));
-    dates.appendChild(endInput);
-    var periodLine = el("div", "mi-trend-line");
-    periodLine.appendChild(periodGroup);
-    periodLine.appendChild(dates);
-    optionsRoot.appendChild(field("기간", periodLine));
-    var unitGroup = segmentGroup("집계 단위", [["date", "일간"], ["week", "주간"], ["month", "월간"]], "date");
-    optionsRoot.appendChild(field("집계", unitGroup));
-
-    var moreButton = el("button", "mi-trend-more");
-    moreButton.type = "button";
-    moreButton.setAttribute("aria-expanded", "false");
-    moreButton.appendChild(el("b", "", "상세 조건"));
-    var moreSummary = el("span");
-    moreButton.appendChild(moreSummary);
-    optionsRoot.appendChild(moreButton);
-
-    var deviceGroup = segmentGroup("범위", [["", "전체"], ["mo", "모바일"], ["pc", "PC"]], "");
-    var genderGroup = segmentGroup("성별", [["", "전체"], ["f", "여성"], ["m", "남성"]], "");
-    var ageGroup = segmentGroup("연령 선택", [["", "전체"]].concat(AGE_OPTIONS), "");
-    optionsRoot.appendChild(field("범위", deviceGroup, "is-advanced"));
-    optionsRoot.appendChild(field("성별", genderGroup, "is-advanced"));
-    optionsRoot.appendChild(field("연령", ageGroup, "is-advanced is-grow"));
+    dates.appendChild(field("시작일", startInput));
+    dates.appendChild(field("종료일", endInput));
+    dates.appendChild(doneButton());
+    periodGroup.parentNode.appendChild(dates);
+    var unitGroup = filter("단위", [["date", "일간"], ["week", "주간"], ["month", "월간"]], "week");
+    var deviceGroup = filter("기기", [["", "전체"], ["mo", "모바일"], ["pc", "PC"]], "");
+    var genderGroup = filter("성별", [["", "전체"], ["f", "여성"], ["m", "남성"]], "");
+    var ageGroup = filter("연령", [["", "전체"]].concat(AGE_OPTIONS), "");
+    ageGroup.parentNode.classList.add("mi-trend-ages");
+    ageGroup.parentNode.appendChild(doneButton());
+    var runButton = button("", "mi-trend-run");
+    var runText = el("span", "", "조회");
+    runButton.appendChild(icon("search"));
+    runButton.appendChild(runText);
+    optionsRoot.appendChild(runButton);
     form.appendChild(optionsRoot);
-
-    var foot = el("div", "mi-trend-foot");
-    var status = el("p", "", "");
+    var status = el("p", "mi-trend-status");
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    var runButton = el("button", "mi-button", "조회");
-    runButton.type = "button";
-    foot.appendChild(status);
-    foot.appendChild(runButton);
-    form.appendChild(foot);
+    form.appendChild(status);
     host.appendChild(form);
 
-    var result = el("article", "mi-card mi-trend-result");
+    var result = el("article", "mi-trend-result");
     var resultHead = el("div", "mi-trend-result-head");
-    var titleWrap = el("div");
+    var titleWrap = el("div", "mi-trend-heading");
     titleWrap.appendChild(el("h2", "", "비교 결과"));
     var conditionsRoot = el("div", "mi-trend-conditions");
     titleWrap.appendChild(conditionsRoot);
     resultHead.appendChild(titleWrap);
     var actions = el("div", "mi-trend-actions");
     var viewGroup = segmentGroup("보기 방식", [["chart", "그래프"], ["table", "표"]], "chart");
-    var saveButton = el("button", "mi-button is-ghost", "엑셀로 저장");
-    saveButton.type = "button";
+    Array.prototype.forEach.call(viewGroup.children, function (node) {
+      node.insertBefore(icon(node.getAttribute("data-value")), node.firstChild);
+    });
+    var saveButton = button("엑셀로 저장", "mi-trend-save");
+    saveButton.insertBefore(icon("save"), saveButton.firstChild);
     actions.appendChild(viewGroup);
     actions.appendChild(saveButton);
     resultHead.appendChild(actions);
-    result.appendChild(resultHead);
+    var comparison = el("div", "mi-trend-comparison");
+    var comparisonLabel = el("span");
+    comparison.appendChild(comparisonLabel);
+    comparison.appendChild(el("span", "", "가장 높은 때"));
     var cards = el("div", "mi-trend-series");
     var chart = el("div", "mi-trend-chart");
     var table = el("div", "mi-trend-table");
-    table.hidden = true;
+    table.tabIndex = 0;
+    table.setAttribute("role", "region");
+    table.setAttribute("aria-label", "날짜별 비교 결과");
+    var shape = el("section", "mi-trend-shape");
     var empty = el("div", "mi-trend-empty");
-    var source = el("p", "mi-trend-source");
-    result.appendChild(cards);
-    result.appendChild(chart);
-    result.appendChild(table);
-    result.appendChild(empty);
-    result.appendChild(source);
+    var retryMessage = el("div", "mi-trend-error");
+    var retryButton = button("다시 조회", "mi-trend-retry");
+    var source = el("div", "mi-trend-source");
+    var sourceFull = el("span", "mi-trend-source-full");
+    var sourceToggle = button("자세히", "mi-trend-source-toggle");
+    sourceFull.id = prefix + "source";
+    sourceToggle.setAttribute("aria-controls", sourceFull.id);
+    sourceToggle.addEventListener("click", function () {
+      expandSource(!source.classList.contains("is-expanded"));
+    });
+    source.appendChild(el("span", "mi-trend-source-short", "가장 높은 지점이 100인 상대 수치 · 네이버 데이터랩"));
+    source.appendChild(sourceFull);
+    source.appendChild(sourceToggle);
+    [resultHead, comparison, cards, chart, table, shape, empty, source].forEach(function (node) { result.appendChild(node); });
     host.appendChild(result);
+    var phone = window.matchMedia && window.matchMedia("(max-width: 760px)");
+    orderSummary();
 
+    function expandSource(expanded) {
+      source.classList.toggle("is-expanded", expanded);
+      sourceToggle.setAttribute("aria-expanded", String(expanded));
+      sourceToggle.textContent = expanded ? "접기" : "자세히";
+    }
+
+    // 그래프는 그대로 두고 요약을 옮겨 화면 순서와 Tab 순서를 일치시킨다.
+    function orderSummary() {
+      if (!phone || mobile === phone.matches) return;
+      mobile = phone.matches;
+      var before = mobile ? shape : chart;
+      var active = window.document.activeElement;
+      var restore = cards.contains(active);
+      focusSlot = -1;
+      state.lastWidth = 0;
+      result.insertBefore(comparison, before);
+      result.insertBefore(cards, before);
+      syncCards();
+      if (restore) active.focus({ preventScroll: true });
+    }
+
+    function field(label, input) {
+      var wrap = el("label", "mi-trend-field", label);
+      wrap.appendChild(input);
+      return wrap;
+    }
+    function textInput(label, placeholder) {
+      var input = el("input", "mi-trend-input");
+      input.type = "text";
+      input.maxLength = 1300;
+      input.autocomplete = "off";
+      input.placeholder = placeholder;
+      input.setAttribute("aria-label", label);
+      return input;
+    }
     function dateInput(label, value) {
-      var input = el("input", "mi-input");
+      var input = el("input", "mi-trend-input");
       input.type = "date";
       input.min = MIN_DATE;
       input.max = defaultEnd;
@@ -437,167 +621,540 @@
       input.setAttribute("aria-label", label);
       return input;
     }
-    function createTopicRow(index) {
-      var row = el("div", "mi-trend-row is-empty");
-      row.style.setProperty("--series", series(index));
-      row.appendChild(el("span", "mi-trend-key"));
-      function cell(label, placeholder) {
-        var wrap = el("div", "mi-trend-input");
-        wrap.appendChild(el("span", "mi-trend-input-label", label));
-        var input = el("input", "mi-input");
-        input.placeholder = placeholder;
-        input.maxLength = 1300;
-        input.setAttribute("aria-label", "주제어 " + (index + 1) + " " + (label === "포함할 검색어" ? "검색어" : "이름"));
-        input.autocomplete = "off";
-        input.addEventListener("input", function () { syncRow(row, nameInputOf(row)); markDirty(); });
-        var clear = el("button", "mi-trend-clear", "×");
-        clear.type = "button";
-        clear.setAttribute("aria-label", "지우기");
-        clear.addEventListener("click", function () { input.value = ""; syncRow(row, nameInputOf(row)); markDirty(); input.focus(); });
-        wrap.appendChild(input);
-        wrap.appendChild(clear);
-        row.appendChild(wrap);
-        return input;
-      }
-      var name = cell("주제어 " + (index + 1), "주제어 " + (index + 1));
-      var keywords = cell("포함할 검색어", "검색어를 쉼표로 나눠 입력");
-      return { row: row, name: name, keywords: keywords };
-    }
-    function nameInputOf(row) { return row.querySelectorAll("input"); }
-    function syncRow(row, inputs) {
-      var filled = Array.prototype.some.call(inputs, function (input) { return text(input.value); });
-      row.classList.toggle("is-empty", !filled);
-    }
-    function ageValues() {
-      return Array.prototype.filter.call(ageGroup.children, function (child) { return child.classList.contains("is-active") && child.getAttribute("data-value"); }).map(function (child) { return child.getAttribute("data-value"); });
-    }
-    function updateMoreSummary() {
-      var ages = Array.prototype.filter.call(ageGroup.children, function (child) { return child.classList.contains("is-active"); }).map(function (child) { return child.textContent; }).join(", ");
-      moreSummary.textContent = "범위 " + DEVICE_LABEL[selectedValue(deviceGroup)] + ", 성별 " + GENDER_LABEL[selectedValue(genderGroup)] + ", 연령 " + ages;
-    }
     function setStatus(message, tone) {
       status.textContent = message;
-      status.className = tone ? "is-" + tone : "";
+      status.classList.toggle("is-error", tone === "error");
+      status.classList.toggle("is-silent", !tone);
     }
-    function restStatus() { setStatus("2016년 1월 이후 조회할 수 있습니다. 종료일은 어제까지 선택합니다."); }
+    function updateDirty() {
+      var request = requestBody();
+      var signature = JSON.stringify(request.body);
+      var pendingTopic = Boolean(text(quick.value));
+      var retry = !pendingTopic && signature === failedRequest;
+      var dirty = !retry && (pendingTopic || signature !== lastRequest || request.slots.join(",") !== lastSlots);
+      runButton.classList.toggle("is-retry", retry);
+      runButton.classList.toggle("is-dirty", dirty);
+      runButton.setAttribute("aria-label", runButton.disabled ? "조회 중" : dirty ? "조회, 조건 변경" : "조회");
+    }
     function markDirty() {
-      updateMoreSummary();
-      if (state.model) setStatus("조건이 바뀌었습니다. 조회를 누르면 결과가 새로 나옵니다.");
+      if (!runButton.disabled) setStatus("");
+      updateDirty();
     }
 
-    periodGroup.addEventListener("click", function (event) {
-      var button = event.target.closest("button");
-      if (!button) return;
-      activate(periodGroup, button);
-      var period = button.getAttribute("data-value");
-      if (period !== "custom") {
-        var end = refreshDateLimits();
-        endInput.value = end;
-        startInput.value = presetStart(period, end);
+    // 열린 창은 하나만 유지한다. 키보드로 창을 벗어나거나 바깥을 누르면 편집 초안을 버린다.
+    function popup(trigger, id, label) {
+      var panel = el("div", "mi-trend-pop");
+      panel.id = prefix + id;
+      panel.hidden = true;
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-label", label);
+      trigger.setAttribute("aria-controls", panel.id);
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-haspopup", "dialog");
+      return panel;
+    }
+    function placePopup() {
+      if (!opened) return;
+      var box = form.getBoundingClientRect();
+      var anchor = opened.trigger.getBoundingClientRect();
+      var panel = opened.panel;
+      var left = Math.max(0, Math.min(anchor.left - box.left, box.width - panel.offsetWidth));
+      panel.style.left = left + "px";
+      panel.style.top = (anchor.bottom - box.top + 7) + "px";
+    }
+    function outside(event) {
+      if (opened && !opened.panel.contains(event.target) && !opened.trigger.contains(event.target)) closePopup(false);
+    }
+    function dismissPopup() { closePopup(false); }
+    function closePopup(restoreFocus) {
+      if (!opened) return;
+      var previous = opened;
+      opened = null;
+      window.document.removeEventListener("click", outside, true);
+      window.document.removeEventListener("focusin", outside, true);
+      window.removeEventListener("resize", placePopup);
+      window.removeEventListener("pagehide", dismissPopup);
+      if (previous.observer) previous.observer.disconnect();
+      previous.trigger.setAttribute("aria-expanded", "false");
+      previous.panel.hidden = true;
+      if (previous.cancel) previous.cancel();
+      if (restoreFocus) previous.trigger.focus({ preventScroll: true });
+    }
+    function openPopup(trigger, panel, focus, cancel) {
+      var same = opened && opened.trigger === trigger;
+      closePopup(false);
+      if (same) return;
+      opened = { trigger: trigger, panel: panel, cancel: cancel };
+      panel.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      placePopup();
+      window.document.addEventListener("click", outside, true);
+      window.document.addEventListener("focusin", outside, true);
+      window.addEventListener("resize", placePopup);
+      window.addEventListener("pagehide", dismissPopup);
+      // 메뉴 전환과 화면 제거는 바깥 클릭이나 초점 이동 없이도 일어날 수 있다.
+      if (typeof window.MutationObserver === "function") {
+        var view = host.closest(".mi-view");
+        opened.observer = new window.MutationObserver(function () {
+          if (!panel.isConnected || (view && !view.classList.contains("is-active")) || host.closest("[hidden]")) dismissPopup();
+        });
+        for (var parent = host; parent; parent = parent.parentNode) {
+          opened.observer.observe(parent, { childList: true, attributes: true, attributeFilter: ["hidden", "class"] });
+        }
       }
-      markDirty();
+      focus.focus();
+    }
+    host.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && event.repeat && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+    form.addEventListener("keydown", function (event) {
+      if (opened && event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        closePopup(true);
+      }
     });
-    [startInput, endInput].forEach(function (input) {
-      input.addEventListener("change", function () {
-        activate(periodGroup, periodGroup.querySelector('[data-value="custom"]'));
-        markDirty();
+    function doneButton() {
+      var done = button("적용", "mi-trend-apply");
+      done.addEventListener("click", function () { closePopup(true); });
+      return done;
+    }
+
+    // 다섯 쌍의 편집 필드를 유지해 색과 입력 순서가 바뀌지 않게 한다.
+    function createTopicRow(index) {
+      var wrap = el("div", "mi-trend-row");
+      var edit = button("", "mi-trend-edit");
+      var title = el("span", "mi-trend-name");
+      var count = el("span", "mi-trend-count");
+      edit.appendChild(dot(index));
+      edit.appendChild(title);
+      edit.appendChild(count);
+      var clear = button("", "mi-trend-clear");
+      clear.appendChild(icon("close"));
+      var panel = popup(edit, "topic-" + index, "주제어 편집");
+      panel.classList.add("mi-trend-editor");
+      var name = textInput("주제어 " + (index + 1) + " 이름", "주제어");
+      var keywords = textInput("주제어 " + (index + 1) + " 포함할 검색어", "쉼표로 나눠 입력 · 최대 20개");
+      var apply = button("적용", "mi-trend-apply");
+      var error = el("span", "mi-trend-error");
+      error.setAttribute("role", "alert");
+      panel.appendChild(field("주제어", name));
+      panel.appendChild(field("포함할 검색어", keywords));
+      panel.appendChild(error);
+      panel.appendChild(apply);
+      wrap.appendChild(edit);
+      wrap.appendChild(panel);
+      wrap.appendChild(clear);
+      topicsRoot.appendChild(wrap);
+      var row = { wrap: wrap, name: name, keywords: keywords, title: title, count: count, edit: edit, clear: clear, error: error, saved: null };
+      edit.addEventListener("click", function () {
+        if (row.saved) { closePopup(true); return; }
+        error.textContent = "";
+        row.saved = [name.value, keywords.value];
+        openPopup(edit, panel, name, function () {
+          if (row.saved) {
+            name.value = row.saved[0];
+            keywords.value = row.saved[1];
+            row.saved = null;
+          }
+        });
       });
+      function commit() {
+        var terms = splitKeywords(keywords.value);
+        if (!text(name.value) && !terms.length) {
+          error.textContent = "주제어를 입력해 주세요.";
+          name.focus();
+          return;
+        }
+        if (terms.length > 20) {
+          error.textContent = "포함할 검색어는 최대 20개입니다.";
+          keywords.focus();
+          return;
+        }
+        name.value = text(name.value);
+        keywords.value = terms.join(", ");
+        row.saved = null;
+        syncTopics();
+        closePopup(true);
+        markDirty();
+      }
+      apply.addEventListener("click", commit);
+      panel.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" && !event.isComposing && event.target.tagName === "INPUT") {
+          event.preventDefault();
+          commit();
+        }
+      });
+      panel.addEventListener("input", function () {
+        error.textContent = "";
+        if (!row.saved) { syncTopics(); markDirty(); }
+      });
+      clear.addEventListener("click", function () {
+        name.value = keywords.value = "";
+        syncTopics();
+        markDirty();
+        (entry.hidden ? addButton : quick).focus();
+      });
+      return row;
+    }
+    function syncTopics(continueInput) {
+      var used = 0;
+      topicRows.forEach(function (row) {
+        var terms = splitKeywords(row.keywords.value);
+        var label = text(row.name.value) || terms[0] || "";
+        var extras = terms.filter(function (term) { return term.toLowerCase() !== label.toLowerCase(); }).length;
+        row.wrap.hidden = !label;
+        if (label) used += 1;
+        row.title.textContent = label;
+        row.count.textContent = extras ? "외 " + extras + "개" : "";
+        row.edit.title = label + (terms.length ? " · " + terms.join(", ") : "");
+        row.clear.setAttribute("aria-label", label + " 지우기");
+      });
+      entry.classList.toggle("is-first", !used);
+      entry.hidden = used === MAX_TOPICS || Boolean(used && !continueInput && !quick.value);
+      addButton.hidden = used === MAX_TOPICS || !entry.hidden;
+      Array.prototype.forEach.call(empty.querySelectorAll(".mi-trend-examples button"), function (example) {
+        example.disabled = used === MAX_TOPICS || topicRows.some(function (row) { return row.title.textContent === example.textContent; });
+      });
+    }
+    function addTopics(value, keepTyping) {
+      var words = splitKeywords(value);
+      var available = topicRows.filter(function (row) { return row.wrap.hidden; });
+      if (!words.length) return false;
+      if (words.length > available.length) {
+        setStatus("주제어는 최대 5개입니다.", "error");
+        if (!entry.hidden) quick.focus();
+        return false;
+      }
+      words.forEach(function (word, index) { available[index].name.value = word; });
+      quick.value = "";
+      syncTopics(keepTyping);
+      markDirty();
+      if (keepTyping) (entry.hidden ? runButton : quick).focus();
+      return true;
+    }
+    addButton.addEventListener("click", function () { syncTopics(true); quick.focus(); });
+    quick.addEventListener("input", markDirty);
+    quick.addEventListener("keydown", function (event) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addTopics(quick.value, true);
+      } else if (event.key === "Escape") {
+        quick.value = "";
+        syncTopics();
+        markDirty();
+        if (!addButton.hidden) addButton.focus();
+      }
     });
-    [unitGroup, deviceGroup, genderGroup].forEach(function (group) {
+    quick.addEventListener("blur", function () {
+      if (!text(quick.value)) { quick.value = ""; syncTopics(); }
+    });
+
+    function filter(label, entries, active) {
+      var wrap = el("div", "mi-trend-filter");
+      var trigger = button("", "mi-trend-trigger");
+      var value = el("b");
+      trigger.appendChild(el("span", "", label));
+      trigger.appendChild(value);
+      trigger.appendChild(icon("down"));
+      var panel = popup(trigger, "filter-" + filters.length, label);
+      var group = segmentGroup(label, entries, active);
+      panel.appendChild(group);
+      wrap.appendChild(trigger);
+      wrap.appendChild(panel);
+      optionsRoot.appendChild(wrap);
+      filters.push({ group: group, trigger: trigger, value: value, initial: active });
+      trigger.addEventListener("click", function () {
+        if (group === periodGroup) refreshDateLimits();
+        openPopup(trigger, panel, group.querySelector(".is-active"));
+      });
       group.addEventListener("click", function (event) {
-        var button = event.target.closest("button");
-        if (!button) return;
-        activate(group, button);
+        var option = event.target.closest("button");
+        if (!option) return;
+        var key = option.getAttribute("data-value");
+        if (group === ageGroup && key) {
+          press(option, !option.classList.contains("is-active"));
+          press(group.firstChild, !ageValues().length);
+        } else activate(group, option);
+        if (group === unitGroup) manualUnit = true;
+        if (group === periodGroup && key !== "custom") {
+          endInput.value = refreshDateLimits();
+          startInput.value = presetStart(key, endInput.value);
+        }
+        updateFilters();
         markDirty();
+        if (group === periodGroup && key === "custom") startInput.focus();
+        else if (group !== ageGroup) closePopup(true);
       });
-    });
-    ageGroup.addEventListener("click", function (event) {
-      var button = event.target.closest("button");
-      if (!button) return;
-      var all = ageGroup.querySelector('[data-value=""]');
-      if (button === all) activate(ageGroup, all);
-      else {
-        button.classList.toggle("is-active");
-        all.classList.remove("is-active");
-        if (!ageValues().length) all.classList.add("is-active");
+      return group;
+    }
+    function ageValues() {
+      return Array.prototype.filter.call(ageGroup.children, function (child) {
+        return child.classList.contains("is-active") && child.getAttribute("data-value");
+      }).map(function (child) { return child.getAttribute("data-value"); });
+    }
+    function updateFilters() {
+      var period = selectedValue(periodGroup);
+      var autoUnit = defaultUnit(period, startInput.value, endInput.value);
+      if (!manualUnit) selectValue(unitGroup, autoUnit);
+      dates.hidden = period !== "custom";
+      periodGroup.parentNode.classList.toggle("is-custom", !dates.hidden);
+      filters.forEach(function (item) {
+        var group = item.group;
+        var labels = Array.prototype.map.call(group.querySelectorAll(".is-active"), function (option) { return option.textContent; });
+        var value = labels.join(", ");
+        item.value.textContent = labels.length > 1 ? labels[0] + " 외 " + (labels.length - 1) : value;
+        item.trigger.title = group === periodGroup && !dates.hidden ? dotted(startInput.value) + " ~ " + dotted(endInput.value) : value;
+        item.trigger.classList.toggle("is-set", selectedValue(group) !== (group === unitGroup ? autoUnit : item.initial));
+      });
+      placePopup();
+    }
+    [startInput, endInput].forEach(function (input) {
+      function changeDate() {
+        selectValue(periodGroup, "custom");
+        updateFilters();
+        markDirty();
       }
-      markDirty();
-    });
-    moreButton.addEventListener("click", function () {
-      var open = optionsRoot.classList.toggle("is-open");
-      moreButton.setAttribute("aria-expanded", open ? "true" : "false");
+      input.addEventListener("input", changeDate);
+      input.addEventListener("change", changeDate);
     });
     viewGroup.addEventListener("click", function (event) {
-      var button = event.target.closest("button");
-      if (!button) return;
-      activate(viewGroup, button);
-      state.view = button.getAttribute("data-value");
+      var choice = event.target.closest("button");
+      if (!choice) return;
+      activate(viewGroup, choice);
+      state.view = choice.getAttribute("data-value");
       showBody();
       if (state.view === "chart") draw(false);
     });
 
     function showBody() {
       var usable = state.model && state.model.periods.length;
+      resultHead.hidden = !state.model;
+      actions.hidden = !usable;
       chart.hidden = !usable || state.view !== "chart";
       table.hidden = !usable || state.view !== "table";
+      comparison.hidden = !usable;
       cards.hidden = !usable;
+      shape.hidden = !usable || !shape.firstChild;
       empty.hidden = Boolean(usable);
       source.hidden = !usable;
       saveButton.disabled = !usable;
-      viewGroup.hidden = !usable;
-      conditionsRoot.hidden = !state.model;
     }
     function showEmpty(message) { empty.textContent = message; showBody(); }
-
+    function showFailure(message, signature) {
+      if (state.model) {
+        setStatus(message + " 아래는 이전 조회 결과입니다.", "error");
+        return;
+      }
+      failedRequest = signature;
+      setStatus(message);
+      retryMessage.textContent = message;
+      if (!empty.contains(retryButton)) {
+        showEmpty("");
+        empty.appendChild(retryMessage);
+        empty.appendChild(retryButton);
+      }
+    }
     function clearResult() {
       state.model = null;
+      state.allPeriod = false;
       state.lastWidth = 0;
+      failedRequest = "";
+      cursor = focusSlot = selectedSlot = leadSlot = -1;
       state.hidden = Object.create(null);
-      conditionsRoot.textContent = "";
-      cards.textContent = "";
-      chart.textContent = "";
-      table.textContent = "";
-      source.textContent = "";
-      showEmpty("주제어를 입력하고 조회를 누르면 여기에 비교 그래프가 나옵니다.");
+      [conditionsRoot, comparisonLabel, cards, chart, table, shape, sourceFull, retryMessage].forEach(function (node) { node.textContent = ""; });
+      expandSource(false);
+      showEmpty("키워드를 넣어 비교해 보세요");
+      var list = el("div", "mi-trend-examples");
+      examples.forEach(function (word, index) {
+        var example = button(word);
+        example.insertBefore(dot(index), example.firstChild);
+        example.addEventListener("click", function (event) {
+          if (text(quick.value) && !addTopics(quick.value, false)) return;
+          if (!example.disabled) addTopics(word, false);
+          if (event.detail === 0 && example.disabled) {
+            var next = example.nextElementSibling;
+            while (next && next.disabled) next = next.nextElementSibling;
+            if (!next) next = list.querySelector("button:enabled");
+            (next || (addButton.hidden ? runButton : addButton)).focus();
+          }
+        });
+        list.appendChild(example);
+      });
+      empty.appendChild(list);
     }
-
+    function peakLabel(peak, unit) {
+      if (!peak) return "–";
+      var date = new Date(peak.time);
+      var month = (date.getUTCMonth() + 1) + "월";
+      var day = date.getUTCDate();
+      if (unit === "week") return month + " " + ["첫째", "둘째", "셋째", "넷째", "다섯째"][Math.floor((day - 1) / 7)] + " 주";
+      return unit === "month" ? date.getUTCFullYear() + "년 " + month : month + " " + day + "일";
+    }
+    function changeLabel(change, capped) {
+      if (change === null) return "–";
+      if (capped) return (change > 0 ? "+" : "-") + "300% 이상";
+      return (change > 0 ? "+" : "") + change + "%";
+    }
+    // 휴대폰에서는 선택한 선을 강조하고, 큰 화면에서는 선의 표시 여부를 바꾼다.
+    function syncCards() {
+      Array.prototype.forEach.call(cards.children, function (card, index) {
+        var item = state.model.series[index];
+        var visible = !card.disabled && (mobile || !state.hidden[item.slot]);
+        var selected = mobile ? selectedSlot === item.slot : visible;
+        var action = mobile ? "선 강조" : visible ? "선 숨기기" : "선 표시하기";
+        card.classList.toggle("is-off", !visible);
+        card.setAttribute("aria-pressed", String(selected));
+        var eye = card.querySelector(".mi-trend-eye");
+        eye.textContent = "";
+        if (!mobile && !card.disabled) eye.appendChild(icon(visible ? "eye" : "hidden"));
+        var meta = card.querySelector(".mi-trend-meta");
+        card.setAttribute("aria-label", [item.title, comparisonLabel.textContent, card.disabled ? "데이터 없음" : card.querySelector("strong").textContent,
+          meta.firstChild.textContent, meta.lastChild.textContent, card.disabled ? "" : action].join(" "));
+      });
+    }
     function renderCards() {
       cards.textContent = "";
+      focusSlot = selectedSlot = -1;
+      var conditions = state.model.conditions;
+      var unit = conditions.timeUnit;
+      var last = lastFullMonth(ms(conditions.endDate));
+      comparisonLabel.textContent = unit === "month" ? ((last - 1) % 12 + 1) + "월 대비 " + (last % 12 + 1) + "월" : "최근 4주, 그 전 4주 대비";
+      cards.style.setProperty("--count", state.model.series.length);
+      var five = state.model.series.length === MAX_TOPICS;
+      cards.classList.toggle("is-five", five);
       state.model.series.forEach(function (item) {
         var hasData = item.points.length > 0;
-        var hidden = Boolean(state.hidden[item.slot]);
-        var card = el("button", "mi-trend-card");
-        card.type = "button";
-        card.style.setProperty("--series", series(item.slot));
+        var card = button("", "mi-trend-card");
         card.disabled = !hasData;
-        card.setAttribute("aria-pressed", hidden || !hasData ? "false" : "true");
-        card.setAttribute("aria-label", item.title + " 선 " + (hidden ? "표시하기" : "숨기기"));
         card.setAttribute("data-slot", String(item.slot));
         card.title = item.keywords.join(", ");
         var name = el("span", "mi-trend-card-name");
-        name.appendChild(el("i"));
-        name.appendChild(el("b", "", item.title));
-        name.appendChild(el("i", "mi-trend-card-check", "✓"));
+        name.appendChild(dot(item.slot));
+        name.appendChild(el("b", "mi-trend-name", item.title));
+        name.appendChild(el("span", "mi-trend-eye"));
         card.appendChild(name);
+        var percent = changePercent(item.points, unit, conditions.endDate);
+        var change = roundChange(percent);
+        var capped = Math.abs(percent) > 300;
         var value = el("span", "mi-trend-card-value");
-        value.appendChild(el("strong", "", hasData ? item.average.toFixed(1) : "-"));
-        value.appendChild(el("span", "", hasData ? "기간 평균" : "데이터 없음"));
+        var number = el("strong", "", changeLabel(change, capped));
+        if (change) number.appendChild(icon(change > 0 ? "upRight" : "downRight"));
+        if (capped) number.classList.add("is-capped");
+        value.appendChild(number);
+        if (!hasData) value.appendChild(el("span", "", "데이터 없음"));
         card.appendChild(value);
+        var meta = el("span", "mi-trend-meta");
+        var peak = el("span");
+        peak.appendChild(el("span", "mi-trend-peak-label", five ? "최고 " : "가장 높은 때 "));
+        peak.appendChild(el("b", "", peakLabel(item.peak, unit)));
+        var avg = el("span", "mi-trend-average", "평균 ");
+        avg.appendChild(el("b", "", hasData ? item.average.toFixed(1) : "–"));
+        meta.appendChild(peak);
+        meta.appendChild(avg);
+        card.appendChild(meta);
         card.addEventListener("click", function () {
+          if (mobile) {
+            selectedSlot = selectedSlot === item.slot ? -1 : item.slot;
+            syncCards();
+            updateFocus();
+            return;
+          }
           state.hidden[item.slot] = !state.hidden[item.slot];
-          renderCards();
-          var again = cards.querySelector('[data-slot="' + item.slot + '"]');
-          if (again) again.focus({ preventScroll: true });
+          syncCards();
           draw(false);
         });
-        card.addEventListener("pointerenter", function () { setFocus(item.slot); });
-        card.addEventListener("pointerleave", function () { setFocus(-1); });
+        card.addEventListener("pointerenter", function () { if (hasData) setFocus(item.slot); });
+        card.addEventListener("pointerleave", function () {
+          var active = window.document.activeElement;
+          setFocus(cards.contains(active) ? Number(active.getAttribute("data-slot")) : -1);
+        });
+        card.addEventListener("focus", function () { setFocus(item.slot); });
+        card.addEventListener("blur", function () { setFocus(-1); });
         cards.appendChild(card);
       });
+      syncCards();
+    }
+
+    function renderShape() {
+      shape.textContent = "";
+      var model = state.model;
+      var conditions = model.conditions;
+      if (monthIndex(ms(conditions.endDate)) - monthIndex(ms(conditions.startDate)) < 11) return;
+      var heading = el("div", "mi-trend-heading");
+      heading.appendChild(el("h3", "", "월별 모양"));
+      heading.appendChild(el("span", "", "행마다 가장 높은 달이 100"));
+      shape.appendChild(heading);
+      var grid = el("div", "mi-trend-months");
+      grid.setAttribute("role", "table");
+      grid.setAttribute("aria-label", "월별 모양");
+      var head = el("div", "mi-trend-month-head");
+      head.setAttribute("role", "row");
+      for (var i = 0; i <= 12; i += 1) {
+        var column = el("span", "", i ? i + "월" : "");
+        column.setAttribute("role", "columnheader");
+        head.appendChild(column);
+      }
+      grid.appendChild(head);
+      model.series.forEach(function (item) {
+        var line = el("div", "mi-trend-month-row");
+        line.setAttribute("role", "row");
+        var label = el("div", "mi-trend-month-name");
+        label.setAttribute("role", "rowheader");
+        label.title = item.title;
+        label.appendChild(dot(item.slot));
+        label.appendChild(el("span", "mi-trend-name", item.title));
+        line.appendChild(label);
+        var buttons = [];
+        monthShape(item.points, conditions).forEach(function (v, index) {
+          var cell = el("div", "mi-trend-month");
+          var month = (index + 1) + "월";
+          var score = v === null ? "–" : String(v);
+          cell.setAttribute("role", "cell");
+          cell.setAttribute("aria-label", month + " " + score);
+          var block = el("b", "", score);
+          cell.appendChild(block);
+          if (v !== null) {
+            block.setAttribute("data-level", v === 100 ? 10 : Math.floor(v / 10));
+            var reveal = button("", "mi-trend-reveal");
+            reveal.setAttribute("aria-label", item.title + " " + month + " " + score);
+            reveal.tabIndex = buttons.length ? -1 : 0;
+            reveal.addEventListener("click", function () { reveal.focus({ preventScroll: true }); });
+            reveal.addEventListener("focus", function () {
+              buttons.forEach(function (node) { node.tabIndex = node === reveal ? 0 : -1; });
+            });
+            buttons.push(reveal);
+            cell.appendChild(reveal);
+          }
+          line.appendChild(cell);
+        });
+        // 휴대폰에서는 한 주제어에 한 번만 Tab으로 들어가고, 좌우 키로 달을 훑는다.
+        line.addEventListener("keydown", function (event) {
+          var index = buttons.indexOf(event.target);
+          if (index < 0 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          event.preventDefault();
+          var next = buttons[index + (event.key === "ArrowRight" ? 1 : -1)];
+          if (next) next.focus();
+        });
+        grid.appendChild(line);
+      });
+      shape.appendChild(grid);
     }
 
     function setFocus(slot) {
-      chart.classList.toggle("is-focus", slot >= 0 && !state.hidden[slot]);
+      if (mobile) return;
+      focusSlot = slot;
+      updateFocus();
+    }
+    function updateFocus() {
+      var slot = mobile ? selectedSlot : focusSlot;
+      if (!mobile && state.hidden[slot]) slot = -1;
+      chart.classList.toggle("is-focus", slot >= 0);
+      chart.classList.toggle("is-overview", slot < 0 && leadSlot >= 0);
+      if (slot < 0) slot = leadSlot;
       Array.prototype.forEach.call(chart.querySelectorAll("[data-series-slot]"), function (node) {
         node.classList.toggle("is-focus", Number(node.getAttribute("data-series-slot")) === slot);
       });
@@ -610,7 +1167,11 @@
       var head = el("thead");
       var headRow = el("tr");
       headRow.appendChild(el("th", "", "날짜"));
-      model.series.forEach(function (item) { headRow.appendChild(el("th", "", item.title)); });
+      model.series.forEach(function (item) {
+        var heading = el("th", "", item.title);
+        heading.insertBefore(dot(item.slot), heading.firstChild);
+        headRow.appendChild(heading);
+      });
       head.appendChild(headRow);
       grid.appendChild(head);
       var body = el("tbody");
@@ -619,7 +1180,7 @@
         row.appendChild(el("td", "", dotted(model.periods[index])));
         for (var column = 0; column < model.series.length; column += 1) {
           var value = model.series[column].byPeriod[model.periods[index]];
-          row.appendChild(el("td", "", value === undefined ? "-" : value.toFixed(1)));
+          row.appendChild(el("td", "", value === undefined ? "–" : value.toFixed(1)));
         }
         body.appendChild(row);
       }
@@ -627,22 +1188,40 @@
       table.appendChild(grid);
     }
 
-    function draw(animate) {
+    function draw(animate, resizing) {
       var model = state.model;
       if (!model || state.view !== "chart" || !model.periods.length) return;
       var width = chart.clientWidth;
       // 화면이 숨겨져 있으면 그리지 못한다. 다시 보일 때 새 결과로 그리도록 표시해 둔다.
       if (!width) { state.lastWidth = 0; return; }
       state.lastWidth = width;
-      var height = width < 560 ? 280 : 400;
-      var left = 30;
-      var right = 8;
-      var top = 38;
-      var bottom = 30;
+      var strip = mobile;
+      var shown = model.series.filter(function (item) { return (strip || !state.hidden[item.slot]) && item.points.length; });
+      // 최고점 글자 자리를 값 띠와 공유한다. 손을 댈 때 그래프가 밀리지 않게 한다.
+      var twoRows = strip && shown.length === MAX_TOPICS;
+      var height = width < 530 ? 274 : width < 820 ? 330 : 364;
+      var left = 34;
+      var top = twoRows ? 50 : 36;
+      var bottom = 32;
       var unit = model.conditions.timeUnit;
+      var refocus = resizing && chart.contains(window.document.activeElement);
+      var resume = resizing ? cursor : -1;
+      cursor = -1;
       chart.textContent = "";
-      chart.classList.remove("is-focus");
       var svg = svgEl(null, "svg", { viewBox: "0 0 " + width + " " + height, height: height, role: "img", tabindex: "0", "aria-label": "주제어별 검색어 트렌드 그래프. 표 보기에서 값을 확인할 수 있습니다." });
+      chart.appendChild(svg);
+      chart.classList.toggle("is-many", shown.length >= 4);
+      var labels = width >= 530 && shown.length;
+      var right = labels ? Math.min(148, Math.floor(width * 0.2)) : 10;
+      var defs = svgEl(svg, "defs");
+      function fitText(node, label, suffix, room) {
+        var short = label.slice(0, 32);
+        do {
+          node.textContent = short + (short.length < label.length ? "…" : "") + suffix;
+          if (!short || node.getComputedTextLength() <= room) break;
+          short = short.slice(0, -1);
+        } while (true);
+      }
       var firstTime = model.times[0];
       var lastTime = model.times[model.times.length - 1];
       function x(time) { return left + (lastTime > firstTime ? (time - firstTime) / (lastTime - firstTime) : 0.5) * (width - left - right); }
@@ -661,8 +1240,8 @@
         svgEl(svg, "text", { x: at, y: height - 9, "text-anchor": "middle", class: "mi-trend-axis" }, tick.label);
       });
 
-      var shown = model.series.filter(function (item) { return !state.hidden[item.slot] && item.points.length; });
       var ordered = shown.slice().sort(function (a, b) { return b.average - a.average; });
+      leadSlot = state.allPeriod && model.series.length >= 4 && ordered.length ? ordered[0].slot : -1;
       var totalPoints = shown.reduce(function (max, item) { return Math.max(max, item.points.length); }, 0);
       var target = Math.max(60, Math.round((width - left - right) / 2.6));
       var dense = totalPoints > target;
@@ -685,24 +1264,53 @@
           areaD += path + "L" + points[points.length - 1][0].toFixed(1) + "," + y(0).toFixed(1) + "L" + points[0][0].toFixed(1) + "," + y(0).toFixed(1) + "Z";
         });
         if (!lineD) return;
-        var area = svgEl(svg, "path", { d: areaD, class: "mi-trend-area", "data-series-slot": item.slot });
-        area.style.setProperty("--series", series(item.slot));
+        var gradientId = prefix + "fill-" + item.slot;
+        var gradient = svgEl(defs, "linearGradient", { id: gradientId, x1: 0, y1: 0, x2: 0, y2: 1 });
+        svgEl(gradient, "stop", { offset: "0%", "stop-color": series(item.slot), "stop-opacity": 0.16 });
+        svgEl(gradient, "stop", { offset: "100%", "stop-color": series(item.slot), "stop-opacity": 0.01 });
+        svgEl(svg, "path", { d: areaD, fill: "url(#" + gradientId + ")", class: "mi-trend-area" + (shown.length === 1 ? " is-single" : ""), "data-series-slot": item.slot });
         var attrs = { d: lineD, class: "mi-trend-line-path" + (dense ? " is-dense" : "") + (animate ? " is-drawing" : ""), "data-series-slot": item.slot };
         if (animate) attrs.pathLength = "1";
         var line = svgEl(svg, "path", attrs);
         line.style.setProperty("--series", series(item.slot));
       });
 
+      // 끝점을 값 순서로 놓고 위·아래로 한 번씩 밀어 같은 값에서도 이름이 겹치지 않게 한다.
+      if (labels) {
+        var ends = shown.map(function (item) {
+          var point = item.points[item.points.length - 1];
+          return { item: item, x: x(point.time), y: y(point.value) };
+        }).sort(function (a, b) { return a.y - b.y; });
+        var edge = width - right;
+        var gap = 22;
+        var floor = height - bottom;
+        ends.forEach(function (end, i) { end.at = Math.max(end.y, i ? ends[i - 1].at + gap : top); });
+        ends.slice().reverse().forEach(function (end) {
+          end.at = Math.min(end.at, floor);
+          floor = end.at - gap;
+          var group = svgEl(svg, "g", { class: "mi-trend-end", "data-series-slot": end.item.slot });
+          group.style.setProperty("--series", series(end.item.slot));
+          svgEl(group, "circle", { cx: end.x, cy: end.y, r: 3.5 });
+          if (end.x < edge - 1) {
+            svgEl(group, "path", { d: linePath([[end.x + 4, end.y], [edge + 4, end.y]]), "stroke-dasharray": "2 5", opacity: 0.55 });
+          }
+          svgEl(group, "path", { d: linePath([[edge + 4, end.y], [edge + 18, end.at], [edge + 24, end.at]]) });
+          var name = svgEl(group, "text", { x: edge + 29, y: end.at + 4 });
+          fitText(name, end.item.title, "", right - 31);
+          svgEl(group, "title", {}, end.item.title);
+        });
+      }
       var top1 = shown.reduce(function (best, item) { return !best || item.peak.value > best.peak.value ? item : best; }, null);
       if (top1) {
         var peakX = x(top1.peak.time);
         var peakY = y(top1.peak.value);
-        var peakGroup = svgEl(svg, "g", { class: "mi-trend-peak" });
+        var peakGroup = svgEl(svg, "g", { class: "mi-trend-peak", "data-series-slot": top1.slot });
         var peakDot = svgEl(peakGroup, "circle", { cx: peakX, cy: peakY, r: 4.5 });
         peakDot.style.setProperty("--series", series(top1.slot));
-        var nearRight = peakX > width - 100;
-        var nearLeft = peakX < left + 90;
-        svgEl(peakGroup, "text", { x: nearRight ? peakX + 4 : nearLeft ? peakX - 4 : peakX, y: peakY - 12, "text-anchor": nearRight ? "end" : nearLeft ? "start" : "middle" }, top1.title + " 최고 " + dotted(top1.peak.period));
+        var caption = svgEl(peakGroup, "text", { y: peakY - 13, "text-anchor": "middle" });
+        fitText(caption, top1.title, " 최고 " + dotted(top1.peak.period), width - left - right - 8);
+        var radius = caption.getComputedTextLength() / 2 + 2;
+        caption.setAttribute("x", Math.max(left + radius, Math.min(peakX, width - right - radius)));
       }
 
       var hover = svgEl(svg, "g", { visibility: "hidden" });
@@ -713,71 +1321,93 @@
         return dot;
       });
       svgEl(svg, "rect", { x: left, y: top, width: width - left - right, height: height - top - bottom, class: "mi-trend-hit" });
-      chart.appendChild(svg);
       if (width < 560 && model.periods.length > 400) chart.appendChild(el("p", "mi-trend-hint", "기간이 길면 주간이나 월간으로 볼 때 더 잘 보입니다."));
       var tip = el("div", "mi-trend-tip");
+      tip.setAttribute("role", "status");
       tip.hidden = true;
       chart.appendChild(tip);
+      var tipDate = el("b");
+      tip.appendChild(tipDate);
+      if (strip) {
+        tip.classList.add("is-strip");
+        tip.classList.toggle("is-four", shown.length === 4);
+        tip.classList.toggle("is-two-rows", twoRows);
+        tip.style.setProperty("--count", shown.length);
+      }
+      var readings = shown.map(function (item) {
+        var row = el("div");
+        var value = el("strong");
+        row.appendChild(dot(item.slot));
+        row.appendChild(el("span", "mi-trend-name", item.title));
+        row.appendChild(value);
+        tip.appendChild(row);
+        return { row: row, value: value, item: item };
+      });
 
-      var cursor = -1;
       function show(index) {
+        if (cursor === index) return;
         cursor = index;
         var period = model.periods[index];
         var at = x(model.times[index]);
+        tipDate.textContent = dotted(period);
         hover.setAttribute("visibility", "visible");
         guide.setAttribute("x1", at);
         guide.setAttribute("x2", at);
         shown.forEach(function (item, position) {
           var value = item.byPeriod[period];
+          readings[position].value.textContent = value === undefined ? "–" : value.toFixed(1);
           dots[position].setAttribute("visibility", value === undefined ? "hidden" : "inherit");
           dots[position].setAttribute("cx", at);
           if (value !== undefined) dots[position].setAttribute("cy", y(value));
         });
-        tip.textContent = "";
         tip.hidden = false;
-        tip.appendChild(el("b", "", dotted(period)));
-        shown.slice().sort(function (a, b) {
-          var left1 = a.byPeriod[period];
-          var right1 = b.byPeriod[period];
+        // 훑는 동안 휴대폰은 주제어 순서를 고정하고 큰 화면만 값 순으로 정렬한다.
+        if (strip) return;
+        readings.slice().sort(function (a, b) {
+          var left1 = a.item.byPeriod[period];
+          var right1 = b.item.byPeriod[period];
           return (right1 === undefined ? -1 : right1) - (left1 === undefined ? -1 : left1);
-        }).forEach(function (item) {
-          var row = el("div");
-          var key = el("i");
-          key.style.setProperty("--series", series(item.slot));
-          var value = item.byPeriod[period];
-          row.appendChild(key);
-          row.appendChild(el("span", "", item.title));
-          row.appendChild(el("strong", "", value === undefined ? "-" : value.toFixed(1)));
-          tip.appendChild(row);
-        });
+        }).forEach(function (reading) { tip.appendChild(reading.row); });
         var place = at + 14;
         if (place + tip.offsetWidth > width) place = at - tip.offsetWidth - 14;
         tip.style.left = Math.max(0, place) + "px";
         tip.style.top = top + 4 + "px";
       }
-      function hide() { hover.setAttribute("visibility", "hidden"); tip.hidden = true; }
-      svg.addEventListener("pointermove", function (event) {
+      function hide() { cursor = -1; hover.setAttribute("visibility", "hidden"); tip.hidden = true; }
+      function inspect(event) {
+        if (!shown.length) return;
         var box = svg.getBoundingClientRect();
         var ratio = (event.clientX - box.left - left) / Math.max(1, box.width - left - right);
         show(nearestIndex(model.times, firstTime + Math.max(0, Math.min(1, ratio)) * (lastTime - firstTime)));
+      }
+      svg.addEventListener("pointermove", inspect);
+      svg.addEventListener("pointerdown", function (event) {
+        if (event.pointerType === "touch") svg.focus({ preventScroll: true });
+        inspect(event);
       });
-      svg.addEventListener("pointerleave", hide);
+      svg.addEventListener("pointerleave", function (event) {
+        if (event.pointerType !== "touch" && window.document.activeElement !== svg) hide();
+      });
+      svg.addEventListener("pointercancel", hide);
       svg.addEventListener("blur", hide);
       svg.addEventListener("keydown", function (event) {
         if (event.key === "Escape") { hide(); return; }
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        if (!shown.length || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
         event.preventDefault();
         var next = cursor < 0 ? model.periods.length - 1 : cursor + (event.key === "ArrowLeft" ? -1 : 1);
         show(Math.max(0, Math.min(model.periods.length - 1, next)));
       });
+      updateFocus();
+      if (refocus) svg.focus({ preventScroll: true });
+      if (shown.length && resume >= 0 && resume < model.periods.length) show(resume);
     }
 
     function requestBody() {
       var topics = [];
       var slots = [];
       topicRows.forEach(function (row, index) {
-        var name = text(row.name.value);
-        var keywords = splitKeywords(row.keywords.value);
+        var name = text(row.saved ? row.saved[0] : row.name.value);
+        var keywords = splitKeywords(row.saved ? row.saved[1] : row.keywords.value);
         if (!name && !keywords.length) return;
         topics.push({ name: name, keywords: keywords });
         slots.push(index);
@@ -797,7 +1427,36 @@
     }
     function setBusy(busy) {
       runButton.disabled = busy;
-      runButton.textContent = busy ? "조회 중" : "조회";
+      // 재시도 중에도 초점을 유지하도록 disabled 대신 클릭 처리기에서 중복을 막는다.
+      retryButton.setAttribute("aria-disabled", String(busy));
+      runText.textContent = busy ? "조회 중" : "조회";
+      result.setAttribute("aria-busy", String(busy));
+      result.classList.toggle("is-busy", Boolean(busy && state.model));
+      updateDirty();
+    }
+
+    function renderResult(animate) {
+      renderCards();
+      renderTable();
+      renderShape();
+      showBody();
+      draw(animate);
+    }
+
+    // 같은 검색어를 다른 위치에 다시 넣은 경우, 요청 없이 기존 결과의 색만 맞춘다.
+    function syncResultSlots(slots, allPeriod) {
+      if (slots.join(",") === lastSlots && state.allPeriod === allPeriod) return;
+      state.allPeriod = allPeriod;
+      var hidden = Object.create(null);
+      state.model.series.forEach(function (item, index) {
+        var slot = slots[index] === undefined ? index : slots[index];
+        hidden[slot] = state.hidden[item.slot];
+        item.slot = slot;
+      });
+      lastSlots = slots.join(",");
+      state.hidden = hidden;
+      if (state.model.periods.length) renderResult(false);
+      updateDirty();
     }
 
     async function run() {
@@ -807,60 +1466,77 @@
       if (state.controller) state.controller.abort();
       state.controller = null;
       setBusy(false);
+      closePopup(false);
       refreshDateLimits();
+      if (text(quick.value) && !addTopics(quick.value, false)) return;
       var request = requestBody();
       if (!request.body.topics.length) { setStatus("주제어를 1개 이상 입력해 주세요.", "error"); return; }
+      if (request.body.topics.some(function (topic) { return topic.keywords.length > 20; })) { setStatus("포함할 검색어는 최대 20개입니다.", "error"); return; }
       if (!request.body.startDate || !request.body.endDate || request.body.startDate > request.body.endDate) { setStatus("기간을 다시 확인해 주세요. 시작일은 종료일보다 앞이어야 합니다.", "error"); return; }
+      if (request.body.startDate < MIN_DATE || request.body.endDate > endInput.max) { setStatus("2016년 1월 이후 조회할 수 있습니다. 종료일은 어제까지 선택합니다.", "error"); return; }
+      var signature = JSON.stringify(request.body);
+      var allPeriod = selectedValue(periodGroup) === "all";
+      var elapsed = nowMs() - lastSuccessAt;
+      if (state.model && signature === lastRequest && elapsed >= 0 && elapsed < 3000) {
+        syncResultSlots(request.slots, allPeriod);
+        return;
+      }
       var controller = typeof window.AbortController === "function" ? new window.AbortController() : null;
       state.controller = controller;
       setBusy(true);
       setStatus("네이버 데이터를 불러오는 중입니다.");
+      if (empty.contains(retryButton)) retryMessage.textContent = status.textContent;
       try {
         var response = await options.post(options.apiUrl, request.body, controller ? controller.signal : undefined);
         if (id !== state.requestId) return;
         if (!response.ok || !response.payload || response.payload.ok !== true) {
           var failure = response.payload && response.payload.message ? response.payload.message : "조회하지 못했습니다. 잠시 뒤 다시 조회해 주세요.";
-          setStatus(state.model ? failure + " 아래는 이전 조회 결과입니다." : failure, "error");
+          showFailure(failure, signature);
           return;
         }
         state.hidden = Object.create(null);
         state.lastWidth = 0;
         state.model = buildModel(response.payload, request.slots);
+        state.allPeriod = allPeriod;
+        cursor = -1;
+        failedRequest = "";
+        empty.textContent = "";
+        lastRequest = signature;
+        lastSlots = request.slots.join(",");
+        lastSuccessAt = nowMs();
         conditionsRoot.textContent = "";
-        conditionTexts(state.model.conditions).forEach(function (label) { conditionsRoot.appendChild(el("span", "mi-trend-chip", label)); });
+        conditionTexts(state.model.conditions).forEach(function (label, index) {
+          if (index < 2 || !/ 전체$/.test(label)) conditionsRoot.appendChild(el("span", "", label));
+        });
         var unit = state.model.conditions.timeUnit;
-        source.textContent = "가장 높은 지점을 100으로 놓은 상대 수치입니다. 기간이나 범위를 바꾸면 100의 기준도 달라지므로 다른 조회의 숫자와 직접 비교할 수 없습니다." + (unit === "date" ? "" : " 첫 구간과 마지막 구간은 일부 날짜만 포함될 수 있습니다.") + " 출처: 네이버 데이터랩.";
+        expandSource(false);
+        sourceFull.textContent = "가장 높은 지점을 100으로 놓은 상대 수치입니다. 기간이나 범위를 바꾸면 100의 기준도 달라지므로 다른 조회의 숫자와 직접 비교할 수 없습니다." + (unit === "date" ? "" : " 첫 구간과 마지막 구간은 일부 날짜만 포함될 수 있습니다.") + " 출처: 네이버 데이터랩.";
         if (!state.model.periods.length) {
           cards.textContent = "";
           chart.textContent = "";
           table.textContent = "";
+          shape.textContent = "";
           showEmpty("이 조건에 해당하는 데이터가 없습니다. 기간이나 검색어를 바꿔 다시 조회해 주세요.");
-          setStatus("이 조건에 해당하는 데이터가 없습니다.", "error");
+          setStatus("이 조건에 해당하는 데이터가 없습니다.");
           return;
         }
         var missing = state.model.series.filter(function (item) { return !item.points.length; }).map(function (item) { return item.title; });
         setStatus(missing.length ? "데이터가 없는 주제어가 있습니다: " + missing.join(", ") : "조회를 마쳤습니다.", missing.length ? "error" : "");
-        renderCards();
-        renderTable();
-        showBody();
-        draw(true);
-        var box = result.getBoundingClientRect();
-        if (box.top > window.innerHeight * 0.7 && typeof result.scrollIntoView === "function") {
-          var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          result.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-        }
+        renderResult(true);
       } catch (error) {
         if (id !== state.requestId || (error && error.name === "AbortError")) return;
         var expired = error && /session/.test(String(error.message));
         var message = expired ? "로그인 상태를 확인하지 못했습니다. 다시 로그인한 뒤 조회해 주세요." : "조회하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 조회해 주세요.";
-        setStatus(state.model ? message + " 아래는 이전 조회 결과입니다." : message, "error");
+        showFailure(message, signature);
       } finally {
         if (id === state.requestId) { setBusy(false); state.controller = null; }
       }
     }
     runButton.addEventListener("click", run);
-    topicsRoot.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && !event.isComposing && event.target && event.target.tagName === "INPUT") { event.preventDefault(); run(); }
+    retryButton.addEventListener("click", function () {
+      if (runButton.disabled) return;
+      retryButton.focus({ preventScroll: true });
+      run();
     });
 
     saveButton.addEventListener("click", function () {
@@ -885,34 +1561,37 @@
       state.requestId += 1;
       if (state.controller) state.controller.abort();
       state.controller = null;
-      setBusy(false);
+      closePopup(false);
+      manualUnit = false;
+      quick.value = "";
       topicRows.forEach(function (row) {
         row.name.value = "";
         row.keywords.value = "";
-        row.row.classList.add("is-empty");
+        row.error.textContent = "";
       });
       var end = refreshDateLimits();
       endInput.value = end;
       startInput.value = presetStart("1y", end);
-      activate(periodGroup, periodGroup.querySelector('[data-value="1y"]'));
-      activate(unitGroup, unitGroup.querySelector('[data-value="date"]'));
-      activate(deviceGroup, deviceGroup.querySelector('[data-value=""]'));
-      activate(genderGroup, genderGroup.querySelector('[data-value=""]'));
-      activate(ageGroup, ageGroup.querySelector('[data-value=""]'));
-      optionsRoot.classList.remove("is-open");
-      moreButton.setAttribute("aria-expanded", "false");
-      updateMoreSummary();
-      activate(viewGroup, viewGroup.querySelector('[data-value="chart"]'));
+      filters.forEach(function (item) { selectValue(item.group, item.initial); });
+      updateFilters();
+      selectValue(viewGroup, "chart");
       state.view = "chart";
       clearResult();
-      restStatus();
+      syncTopics();
+      lastRequest = JSON.stringify(requestBody().body);
+      lastSlots = "";
+      lastSuccessAt = 0;
+      setBusy(false);
+      setStatus("");
     }
 
     if (typeof window.ResizeObserver === "function") {
       new window.ResizeObserver(function () {
+        if (opened && !result.clientWidth) dismissPopup();
+        orderSummary();
         window.clearTimeout(state.resizeTimer);
         state.resizeTimer = window.setTimeout(function () {
-          if (chart.clientWidth && chart.clientWidth !== state.lastWidth) draw(false);
+          if (chart.clientWidth && chart.clientWidth !== state.lastWidth) draw(false, true);
         }, 120);
       }).observe(result);
     }
@@ -1011,6 +1690,9 @@
     presetStart: presetStart,
     latestDate: latestDate,
     splitKeywords: splitKeywords,
+    recentChange: recentChange,
+    monthShape: monthShape,
+    defaultUnit: defaultUnit,
     conditionTexts: conditionTexts,
     workbookRows: workbookRows,
     workbookBytes: workbookBytes

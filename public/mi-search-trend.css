@@ -1,141 +1,555 @@
-/* 검색어 트렌드 화면(2026-11-09). 카드·입력칸·버튼은 페이지의 기존 스타일을 쓰고, 이 화면에만 있는 것만 정의한다. */
-:is(#mi-admin, #mi-clean) [data-search-trend] {
-  --mi-chart-1: #2558d8;
-  --mi-chart-2: #e5603c;
-  --mi-chart-3: #14a37f;
-  --mi-chart-4: #d48f00;
-  --mi-chart-5: #7a55d6;
-  --mi-trend-grid: #eef1f6;
-  --mi-trend-guide: #cbd5e1;
-}
 #mi-clean.is-trial [data-mi-screen="search-trend"] { display: none !important; }
-#mi-search-trend h1,
-#mi-admin-search-trend h1 { word-break: keep-all; }
-#mi-search-trend .mi-badge,
-#mi-admin-search-trend .mi-badge { justify-self: start; width: fit-content; }
 
-/* 입력 */
-:is(#mi-admin, #mi-clean) .mi-trend-form { margin-bottom: 16px; padding: 22px; }
-:is(#mi-admin, #mi-clean) .mi-trend-grid-head,
-:is(#mi-admin, #mi-clean) .mi-trend-row { display: grid; grid-template-columns: 6px minmax(0, 1fr) minmax(0, 2.5fr); align-items: center; gap: 10px; }
-:is(#mi-admin, #mi-clean) .mi-trend-grid-head { margin-bottom: 8px; color: var(--mi-navy); font-size: 13px; font-weight: 900; }
-:is(#mi-admin, #mi-clean) .mi-trend-grid-head em { margin-left: 8px; color: var(--mi-muted); font-size: 12px; font-style: normal; font-weight: 600; }
-:is(#mi-admin, #mi-clean) .mi-trend-topics { display: grid; gap: 8px; }
-:is(#mi-admin, #mi-clean) .mi-trend-key { width: 6px; height: 28px; border-radius: 3px; background: var(--series); transition: background 0.14s ease; }
-:is(#mi-admin, #mi-clean) .mi-trend-row.is-empty .mi-trend-key { background: var(--mi-gold); }
-:is(#mi-admin, #mi-clean) .mi-trend-input { position: relative; }
-:is(#mi-admin, #mi-clean) .mi-trend-input-label { display: none; }
-:is(#mi-admin, #mi-clean) .mi-trend-input .mi-input { min-height: 42px; padding-right: 36px; font-size: 14px; }
-:is(#mi-admin, #mi-clean) .mi-trend-clear { position: absolute; top: 50%; right: 9px; display: grid; width: 22px; height: 22px; place-items: center; border: 0; border-radius: 999px; padding: 0; color: var(--mi-muted); background: transparent; cursor: pointer; font-size: 15px; line-height: 1; transform: translateY(-50%); }
-:is(#mi-admin, #mi-clean) .mi-trend-clear:hover { color: var(--mi-navy); background: var(--mi-gold); }
-:is(#mi-admin, #mi-clean) .mi-trend-clear:focus-visible { outline: 3px solid rgba(77, 115, 255, 0.18); outline-offset: 1px; }
-:is(#mi-admin, #mi-clean) .mi-trend-input input:placeholder-shown + .mi-trend-clear { visibility: hidden; }
-
-:is(#mi-admin, #mi-clean) .mi-trend-options { display: flex; flex-wrap: wrap; gap: 16px 32px; margin-top: 20px; border-top: 1px solid var(--mi-line); padding-top: 18px; }
-:is(#mi-admin, #mi-clean) .mi-trend-option { display: grid; flex: none; align-content: start; gap: 8px; min-width: 0; max-width: 100%; }
-:is(#mi-admin, #mi-clean) .mi-trend-option.is-grow { flex: 1 1 420px; }
-:is(#mi-admin, #mi-clean) .mi-trend-more { display: none; }
-:is(#mi-admin, #mi-clean) .mi-trend-label { color: var(--mi-navy); font-size: 13px; font-weight: 900; }
-:is(#mi-admin, #mi-clean) .mi-trend-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-:is(#mi-admin, #mi-clean) .mi-trend-dates { display: flex; align-items: center; gap: 8px; color: var(--mi-muted); font-size: 13px; }
-:is(#mi-admin, #mi-clean) .mi-trend-dates .mi-input { width: 148px; min-height: 34px; font-size: 13px; }
-:is(#mi-admin, #mi-clean) .mi-trend-form .mi-segment button { min-height: 34px; padding: 0 12px; font-size: 13px; }
-:is(#mi-admin, #mi-clean) .mi-trend-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 20px; }
-:is(#mi-admin, #mi-clean) .mi-trend-foot p { flex: 1; min-width: 0; margin: 0; color: var(--mi-muted); font-size: 13px; }
-:is(#mi-admin, #mi-clean) .mi-trend-foot p.is-error { color: var(--mi-orange); font-weight: 800; }
-:is(#mi-admin, #mi-clean) .mi-trend-foot .mi-button { flex: none; min-width: 148px; padding: 0 24px; }
-
-/* 결과 */
-:is(#mi-admin, #mi-clean) .mi-card.mi-trend-result { padding: 22px; background: var(--mi-panel); }
-:is(#mi-admin, #mi-clean) .mi-trend-result-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-:is(#mi-admin, #mi-clean) .mi-trend-result h2 { margin: 0 0 10px; color: var(--mi-navy); font-size: 19px; line-height: 1.25; }
-:is(#mi-admin, #mi-clean) .mi-trend-conditions { display: flex; flex-wrap: wrap; gap: 6px; }
-:is(#mi-admin, #mi-clean) .mi-trend-chip { display: inline-flex; max-width: 100%; min-height: 30px; align-items: center; border: 1px solid var(--mi-line); border-radius: 15px; padding: 5px 11px; color: var(--mi-navy); background: #fff; font-size: 12px; font-weight: 900; line-height: 1.35; }
-:is(#mi-admin, #mi-clean) .mi-trend-actions { display: flex; flex: none; align-items: center; gap: 8px; }
-:is(#mi-admin, #mi-clean) .mi-trend-actions .mi-segment button { min-height: 36px; padding: 0 12px; font-size: 13px; }
-:is(#mi-admin, #mi-clean) .mi-trend-actions .mi-button { min-height: 36px; font-size: 13px; }
-:is(#mi-admin, #mi-clean) .mi-trend-empty { margin-top: 14px; border: 1px dashed var(--mi-line); border-radius: 8px; padding: 56px 16px; color: var(--mi-muted); font-size: 14px; text-align: center; }
-:is(#mi-admin, #mi-clean) .mi-trend-result [hidden] { display: none !important; }
-
-:is(#mi-admin, #mi-clean) .mi-trend-series { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 18px; }
-:is(#mi-admin, #mi-clean) .mi-trend-card { display: grid; gap: 7px; min-width: 0; border: 1px solid var(--mi-line); border-radius: 8px; padding: 11px 12px; color: var(--mi-ink); background: #fff; cursor: pointer; font: inherit; text-align: left; transition: border-color 0.14s ease, box-shadow 0.14s ease; }
-:is(#mi-admin, #mi-clean) .mi-trend-card:hover:not(:disabled) { border-color: rgba(6, 26, 58, 0.28); box-shadow: 0 8px 18px rgba(6, 26, 58, 0.07); }
-:is(#mi-admin, #mi-clean) .mi-trend-card:focus-visible { outline: 3px solid rgba(77, 115, 255, 0.2); outline-offset: 2px; }
-:is(#mi-admin, #mi-clean) .mi-trend-card:disabled { cursor: default; }
-:is(#mi-admin, #mi-clean) .mi-trend-card[aria-pressed="false"] { background: var(--mi-grey-50); }
-:is(#mi-admin, #mi-clean) .mi-trend-card-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
-:is(#mi-admin, #mi-clean) .mi-trend-card-name > i:first-child { flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--series); }
-:is(#mi-admin, #mi-clean) .mi-trend-card[aria-pressed="false"] .mi-trend-card-name > i:first-child { background: var(--mi-line); }
-:is(#mi-admin, #mi-clean) .mi-trend-card-name b { overflow: hidden; color: var(--mi-navy); font-size: 13.5px; font-weight: 850; text-overflow: ellipsis; white-space: nowrap; }
-:is(#mi-admin, #mi-clean) .mi-trend-card[aria-pressed="false"] b,
-:is(#mi-admin, #mi-clean) .mi-trend-card[aria-pressed="false"] strong { color: var(--mi-muted); }
-:is(#mi-admin, #mi-clean) .mi-trend-card-check { display: grid; flex: none; width: 16px; height: 16px; margin-left: auto; place-items: center; border: 1px solid var(--mi-navy); border-radius: 4px; color: #fff; background: var(--mi-navy); font-size: 11px; font-style: normal; line-height: 1; }
-:is(#mi-admin, #mi-clean) .mi-trend-card[aria-pressed="false"] .mi-trend-card-check { border-color: var(--mi-line); color: transparent; background: #fff; }
-:is(#mi-admin, #mi-clean) .mi-trend-card-value { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-:is(#mi-admin, #mi-clean) .mi-trend-card-value strong { color: var(--mi-navy); font-size: 21px; font-weight: 850; line-height: 1; }
-:is(#mi-admin, #mi-clean) .mi-trend-card-value span { color: var(--mi-muted); font-size: 11.5px; white-space: nowrap; }
-
-:is(#mi-admin, #mi-clean) .mi-trend-chart { position: relative; margin-top: 14px; touch-action: pan-y; }
-:is(#mi-admin, #mi-clean) .mi-trend-chart svg { display: block; width: 100%; outline: none; }
-:is(#mi-admin, #mi-clean) .mi-trend-chart svg:focus-visible { outline: 3px solid rgba(77, 115, 255, 0.2); outline-offset: 2px; }
-:is(#mi-admin, #mi-clean) .mi-trend-gridline { stroke: var(--mi-trend-grid); }
-:is(#mi-admin, #mi-clean) .mi-trend-baseline { stroke: var(--mi-line); }
-:is(#mi-admin, #mi-clean) .mi-trend-guide { stroke: var(--mi-trend-guide); }
-:is(#mi-admin, #mi-clean) .mi-trend-hit { fill: transparent; }
-:is(#mi-admin, #mi-clean) .mi-trend-axis { fill: var(--mi-muted); font-size: 11.5px; }
-:is(#mi-admin, #mi-clean) .mi-trend-line-path { fill: none; stroke: var(--series); stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; transition: opacity 0.14s ease; }
-:is(#mi-admin, #mi-clean) .mi-trend-line-path.is-dense { stroke-width: 1.5px; }
-:is(#mi-admin, #mi-clean) .mi-trend-dot { fill: var(--series); }
-:is(#mi-admin, #mi-clean) .mi-trend-chart.is-focus .mi-trend-line-path:not(.is-focus),
-:is(#mi-admin, #mi-clean) .mi-trend-chart.is-focus .mi-trend-dot:not(.is-focus) { opacity: 0.16; }
-:is(#mi-admin, #mi-clean) .mi-trend-line-path.is-focus { stroke-width: 2.5px; }
-:is(#mi-admin, #mi-clean) .mi-trend-area { fill: var(--series); opacity: 0; transition: opacity 0.14s ease; }
-:is(#mi-admin, #mi-clean) .mi-trend-area.is-focus { opacity: 0.1; }
-:is(#mi-admin, #mi-clean) .mi-trend-line-path.is-drawing { stroke-dasharray: 1; stroke-dashoffset: 1; animation: mi-trend-draw 0.7s ease-out forwards; }
-@keyframes mi-trend-draw { to { stroke-dashoffset: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  :is(#mi-admin, #mi-clean) .mi-trend-line-path.is-drawing { animation: none; stroke-dashoffset: 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-root {
+  --mi-chart-1: #2856d8;
+  --mi-chart-2: #bd5108;
+  --mi-chart-3: #007977;
+  --mi-chart-4: #8840bd;
+  --mi-chart-5: #93620a;
+  --muted-trend: #59677d;
+  --trend-blue: #204fc6;
+  --trend-soft: #edf3ff;
+  --control: 36px;
+  --pad: 22px;
+  container: mi-trend / inline-size;
+  min-width: 0;
+  color: var(--mi-navy);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
-:is(#mi-admin, #mi-clean) .mi-trend-peak circle { fill: var(--series); stroke: #fff; stroke-width: 2px; }
-:is(#mi-admin, #mi-clean) .mi-trend-peak text { fill: var(--mi-navy); font-size: 12px; font-weight: 800; paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
-:is(#mi-admin, #mi-clean) .mi-trend-hover-dot { fill: var(--series); stroke: #fff; stroke-width: 2px; }
-:is(#mi-admin, #mi-clean) .mi-trend-hint { margin: 8px 0 0; color: var(--mi-orange); font-size: 12.5px; }
-:is(#mi-admin, #mi-clean) .mi-trend-tip { position: absolute; z-index: 2; min-width: 168px; border: 1px solid var(--mi-line); border-radius: 8px; padding: 10px 12px; background: #fff; box-shadow: var(--mi-shadow); font-size: 12.5px; pointer-events: none; }
-:is(#mi-admin, #mi-clean) .mi-trend-tip > b { display: block; margin-bottom: 6px; color: var(--mi-muted); font-size: 12px; font-weight: 700; }
-:is(#mi-admin, #mi-clean) .mi-trend-tip div { display: flex; align-items: center; gap: 7px; padding: 2px 0; }
-:is(#mi-admin, #mi-clean) .mi-trend-tip i { flex: none; width: 12px; height: 3px; border-radius: 2px; background: var(--series); }
-:is(#mi-admin, #mi-clean) .mi-trend-tip strong { margin-left: auto; padding-left: 14px; color: var(--mi-navy); font-weight: 850; font-variant-numeric: tabular-nums; }
-:is(#mi-admin, #mi-clean) .mi-trend-table { overflow: auto; max-height: 420px; margin-top: 14px; border: 1px solid var(--mi-line); border-radius: 8px; }
-:is(#mi-admin, #mi-clean) .mi-trend-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-:is(#mi-admin, #mi-clean) .mi-trend-table th,
-:is(#mi-admin, #mi-clean) .mi-trend-table td { border-bottom: 1px solid var(--mi-gold-soft); padding: 9px 12px; text-align: right; white-space: nowrap; }
-:is(#mi-admin, #mi-clean) .mi-trend-table th { position: sticky; top: 0; color: var(--mi-navy); background: var(--mi-grey-50); font-weight: 850; }
-:is(#mi-admin, #mi-clean) .mi-trend-table th:first-child,
-:is(#mi-admin, #mi-clean) .mi-trend-table td:first-child { text-align: left; }
-:is(#mi-admin, #mi-clean) .mi-trend-source { margin: 12px 0 0; color: var(--mi-muted); font-size: 12.5px; line-height: 1.55; }
+#mi-admin #mi-admin-search-trend .mi-head {
+  display: block;
+  margin-bottom: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#mi-admin #mi-admin-search-trend .mi-head :is(.mi-badge, .mi-kicker),
+#mi-admin #mi-admin-search-trend .mi-head p { display: none; }
+#mi-admin #mi-admin-search-trend .mi-head h1 { margin: 0; font-size: 21px; line-height: 1.35; letter-spacing: -0.035em; word-break: keep-all; }
+:is(#mi-admin, #mi-clean) .mi-trend-root [hidden] { display: none !important; }
+:is(#mi-admin, #mi-clean) .mi-trend-root :where(button, input) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--control);
+  margin: 0;
+  border: 1px solid var(--mi-line);
+  border-radius: var(--mi-radius);
+  padding: 0 12px;
+  background: var(--mi-panel);
+  color: inherit;
+  font: inherit;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-root :where(button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 650;
+  white-space: nowrap;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-root button:disabled { cursor: default; }
+:is(#mi-admin, #mi-clean) .mi-trend-root :is(button, input, svg, [tabindex]):focus-visible {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid var(--mi-blue);
+  outline-offset: 2px;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-icon {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-key {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--series);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#mi-admin, #mi-clean) .mi-trend-form { position: relative; margin: 0 0 16px; }
+:is(#mi-admin, #mi-clean) .mi-trend-topic-line,
+:is(#mi-admin, #mi-clean) .mi-trend-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+:is(#mi-admin, #mi-clean) .mi-trend-topics { display: contents; }
+:is(#mi-admin, #mi-clean) .mi-trend-row {
+  display: flex;
+  min-width: 0;
+  max-width: min(100%, 198px);
+  align-items: center;
+  border: 1px solid var(--mi-line);
+  border-radius: var(--mi-radius);
+  background: var(--mi-panel);
+  box-shadow: 0 1px 2px rgb(6 26 58 / 4%);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-row:is(:hover, :focus-within) { border-color: #a4b4d0; }
+:is(#mi-admin, #mi-clean) .mi-trend-edit,
+:is(#mi-admin, #mi-clean) .mi-trend-clear { border: 0; padding: 0 0 0 12px; background: transparent; }
+:is(#mi-admin, #mi-clean) .mi-trend-edit { gap: 8px; font-size: 14px; font-weight: 700; }
+:is(#mi-admin, #mi-clean) .mi-trend-count { flex: none; color: var(--muted-trend); font-size: 12px; font-weight: 500; }
+:is(#mi-admin, #mi-clean) .mi-trend-count:empty { display: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-clear { flex: none; width: var(--control); padding: 0; color: var(--muted-trend); }
+:is(#mi-admin, #mi-clean) .mi-trend-clear:hover { background: var(--mi-gold-soft); color: var(--mi-navy); }
+:is(#mi-admin, #mi-clean) .mi-trend-clear .mi-trend-icon { width: 15px; }
+:is(#mi-admin, #mi-clean) .mi-trend-add {
+  min-height: calc(var(--control) + 2px);
+  border: 1px dashed #a8b6cf;
+  background: transparent;
+  color: #3b506f;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-add:hover { background: var(--mi-panel); border-color: var(--trend-blue); color: var(--trend-blue); }
+:is(#mi-admin, #mi-clean) .mi-trend-entry { display: flex; position: relative; align-items: center; flex: 1 1 180px; min-width: 0; max-width: 270px; }
+:is(#mi-admin, #mi-clean) .mi-trend-entry.is-first { max-width: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-entry .mi-trend-icon { position: absolute; z-index: 3; left: 13px; width: 18px; height: 18px; color: var(--muted-trend); pointer-events: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-input { width: 100%; min-height: calc(var(--control) + 2px); font-weight: 500; font-size: 14px; }
+:is(#mi-admin, #mi-clean) .mi-trend-input::placeholder { color: var(--muted-trend); opacity: 1; }
+:is(#mi-admin, #mi-clean) .mi-trend-entry .mi-trend-input { padding-left: 40px; }
+:is(#mi-admin, #mi-clean) .mi-trend-entry.is-first input { min-height: 46px; font-size: 15px; }
 
+/* 필터와 편집창 */
+:is(#mi-admin, #mi-clean) .mi-trend-options { margin-top: 10px; }
+:is(#mi-admin, #mi-clean) .mi-trend-filter { min-width: 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-trigger {
+  width: 100%;
+  padding: 0 10px;
+  gap: 7px;
+  color: var(--muted-trend);
+  font-weight: 500;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-trigger b { color: #31435e; font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+:is(#mi-admin, #mi-clean) .mi-trend-trigger .mi-trend-icon { width: 13px; }
+:is(#mi-admin, #mi-clean) .mi-trend-trigger.is-set { border-color: #b2c6f9; background: var(--trend-soft); color: var(--trend-blue); }
+:is(#mi-admin, #mi-clean) .mi-trend-trigger.is-set b { color: var(--trend-blue); font-weight: 800; }
+:is(#mi-admin, #mi-clean) .mi-trend-trigger:hover,
+:is(#mi-admin, #mi-clean) .mi-trend-trigger[aria-expanded="true"] { border-color: #91a4c5; }
+:is(#mi-admin, #mi-clean) .mi-trend-trigger[aria-expanded="true"] .mi-trend-icon { transform: rotate(180deg); }
+:is(#mi-admin, #mi-clean) .mi-trend-run,
+:is(#mi-admin, #mi-clean) .mi-trend-retry,
+:is(#mi-admin, #mi-clean) .mi-trend-apply {
+  border-color: transparent;
+  background: var(--mi-navy);
+  color: white;
+  font-weight: 750;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-run { min-width: 98px; }
+:is(#mi-admin, #mi-clean) .mi-trend-retry { min-width: 98px; margin-top: 16px; }
+:is(#mi-admin, #mi-clean) .mi-trend-run.is-dirty {
+  background: var(--trend-blue);
+  box-shadow: 0 0 0 3px #dce6ff;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-run.is-dirty:not(:disabled)::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: white; }
+:is(#mi-admin, #mi-clean) .mi-trend-run:disabled { background: var(--muted-trend); box-shadow: none; cursor: progress; }
+:is(#mi-admin, #mi-clean) .mi-trend-run:hover:not(:disabled),
+:is(#mi-admin, #mi-clean) .mi-trend-retry:hover,
+:is(#mi-admin, #mi-clean) .mi-trend-apply:hover { background: #163f9c; }
+:is(#mi-admin, #mi-clean) .mi-trend-run.is-retry:not(:disabled) {
+  border-color: var(--mi-line);
+  background: var(--mi-panel);
+  color: var(--mi-navy);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-run.is-retry:hover { border-color: #91a4c5; }
+:is(#mi-admin, #mi-clean) .mi-trend-retry[aria-disabled="true"] { background: var(--muted-trend); cursor: progress; }
+:is(#mi-admin, #mi-clean) .mi-trend-status.is-silent { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:is(#mi-admin, #mi-clean) .mi-trend-status.is-error,
+:is(#mi-admin, #mi-clean) .mi-trend-error { margin: 8px 0 0; color: #8b4712; font-size: 13px; overflow-wrap: anywhere; }
+:is(#mi-admin, #mi-clean) .mi-trend-error:empty { display: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-pop {
+  position: absolute;
+  z-index: 10;
+  width: 166px;
+  max-width: 100%;
+  max-height: min(480px, 75vh);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--mi-line);
+  border-radius: var(--mi-radius);
+  background: var(--mi-panel);
+  box-shadow: 0 10px 36px rgb(6 26 58 / 14%), 0 2px 6px rgb(6 26 58 / 5%);
+  white-space: normal;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-pop .mi-trend-choices { display: grid; gap: 2px; }
+:is(#mi-admin, #mi-clean) .mi-trend-pop .mi-trend-choices button {
+  justify-content: space-between;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: #34445f;
+  font-weight: 550;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-pop .mi-trend-choices button:hover { background: var(--mi-bg); }
+:is(#mi-admin, #mi-clean) .mi-trend-pop .mi-trend-choices button.is-active { background: var(--trend-soft); color: var(--trend-blue); font-weight: 750; }
+:is(#mi-admin, #mi-clean) .mi-trend-pop .mi-trend-choices button.is-active::after { content: ""; width: 5px; height: 9px; margin-right: 3px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+:is(#mi-admin, #mi-clean) .mi-trend-pop.mi-trend-ages { width: 320px; }
+:is(#mi-admin, #mi-clean) .mi-trend-ages .mi-trend-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:is(#mi-admin, #mi-clean) .mi-trend-pop.is-custom { width: 364px; }
+:is(#mi-admin, #mi-clean) .mi-trend-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 6px 6px; }
+:is(#mi-admin, #mi-clean) .mi-trend-dates input { padding: 0 7px; font-size: 13px; }
+:is(#mi-admin, #mi-clean) .mi-trend-dates .mi-trend-apply { grid-column: 1 / -1; margin: 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-editor { width: 350px; padding: 16px; }
+:is(#mi-admin, #mi-clean) .mi-trend-field { display: grid; min-width: 0; gap: 5px; font-size: 13px; font-weight: 700; }
+:is(#mi-admin, #mi-clean) .mi-trend-editor .mi-trend-field + .mi-trend-field { margin-top: 12px; }
+:is(#mi-admin, #mi-clean) .mi-trend-apply { display: flex; width: 100%; margin-top: 12px; }
+
+/* 조회 시점의 조건과 숫자 줄 */
+:is(#mi-admin, #mi-clean) .mi-trend-result {
+  min-width: 0;
+  padding: 0 var(--pad);
+  border: 1px solid var(--mi-line);
+  border-radius: var(--mi-radius);
+  background: var(--mi-panel);
+  box-shadow: 0 3px 12px rgb(6 26 58 / 3%);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-result.is-busy { opacity: .58; }
+:is(#mi-admin, #mi-clean) .mi-trend-result-head,
+:is(#mi-admin, #mi-clean) .mi-trend-heading,
+:is(#mi-admin, #mi-clean) .mi-trend-actions,
+:is(#mi-admin, #mi-clean) .mi-trend-conditions { display: flex; align-items: center; gap: 10px; }
+:is(#mi-admin, #mi-clean) .mi-trend-result-head { justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--mi-line); }
+:is(#mi-admin, #mi-clean) .mi-trend-heading { flex-wrap: wrap; gap: 4px 12px; color: var(--muted-trend); font-size: 13px; }
+:is(#mi-admin, #mi-clean) .mi-trend-heading :is(h2, h3) { margin: 0; font-weight: 800; font-size: 17px; letter-spacing: -.025em; line-height: 1.4; }
+:is(#mi-admin, #mi-clean) .mi-trend-conditions { gap: 4px 9px; flex-wrap: wrap; }
+:is(#mi-admin, #mi-clean) .mi-trend-conditions span + span::before { content: "·"; margin-right: 9px; }
+:is(#mi-admin, #mi-clean) .mi-trend-actions { flex: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-actions .mi-trend-choices { display: flex; gap: 2px; padding: 2px; border-radius: var(--mi-radius); background: var(--mi-gold-soft); }
+:is(#mi-admin, #mi-clean) .mi-trend-actions .mi-trend-choices button {
+  flex: auto;
+  min-height: max(32px, var(--control) - 4px);
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  padding: 0 11px;
+  color: var(--muted-trend);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-actions .mi-trend-choices .is-active {
+  border-color: var(--mi-line);
+  background: var(--mi-panel);
+  color: var(--mi-navy);
+  box-shadow: 0 1px 2px rgb(6 26 58 / 7%);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-save { padding: 0 11px; }
+:is(#mi-admin, #mi-clean) .mi-trend-save:hover { border-color: #acb9cc; background: var(--mi-grey-50); }
+:is(#mi-admin, #mi-clean) .mi-trend-comparison { margin: 14px 0 6px; color: var(--muted-trend); font-size: 12px; font-weight: 550; }
+:is(#mi-admin, #mi-clean) .mi-trend-comparison span:last-child { display: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-series { display: grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); margin-bottom: 8px; }
+:is(#mi-admin, #mi-clean) .mi-trend-card {
+  container: mi-trend-stat / inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 4px 18px;
+  border: 0;
+  border-radius: 0;
+  white-space: normal;
+  text-align: left;
+  font-weight: 500;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-card:first-child { padding-left: 2px; }
+:is(#mi-admin, #mi-clean) .mi-trend-card:last-child { padding-right: 2px; }
+:is(#mi-admin, #mi-clean) .mi-trend-card + .mi-trend-card { border-left: 1px solid var(--mi-line); }
+@media (min-width: 761px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-card:hover:not(:disabled) { background: var(--mi-grey-50); }
+}
+:is(#mi-admin, #mi-clean) .mi-trend-card-name { display: flex; align-items: center; gap: 8px; }
+:is(#mi-admin, #mi-clean) .mi-trend-card-name b { font-size: 14px; font-weight: 750; }
+:is(#mi-admin, #mi-clean) .mi-trend-eye { margin-left: auto; color: var(--muted-trend); }
+:is(#mi-admin, #mi-clean) .mi-trend-card:hover .mi-trend-eye { color: var(--trend-blue); }
+:is(#mi-admin, #mi-clean) .mi-trend-card-value,
+:is(#mi-admin, #mi-clean) .mi-trend-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--muted-trend); font-size: 12px; }
+:is(#mi-admin, #mi-clean) .mi-trend-card-value strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 29px;
+  font-weight: 780;
+  letter-spacing: -.04em;
+  line-height: 1.14;
+  color: var(--mi-navy);
+}
+:is(#mi-admin, #mi-clean) .mi-trend-card-value .mi-trend-icon { width: 18px; height: 18px; stroke-width: 2.25; }
+:is(#mi-admin, #mi-clean) .mi-trend-card-value strong.is-capped { font-size: 20px; }
+:is(#mi-admin, #mi-clean) .mi-trend-meta { gap: 2px 8px; }
+:is(#mi-admin, #mi-clean) .mi-trend-meta b { font-weight: 650; color: #34445f; white-space: nowrap; }
+:is(#mi-admin, #mi-clean) .mi-trend-average::before { content: "·"; margin-right: 8px; }
+:is(#mi-admin, #mi-clean) .mi-trend-series.is-five .mi-trend-meta { flex-direction: column; }
+:is(#mi-admin, #mi-clean) .mi-trend-series.is-five .mi-trend-average::before { display: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-card.is-off :is(b, strong) { color: var(--muted-trend); }
+:is(#mi-admin, #mi-clean) .mi-trend-card.is-off .mi-trend-key { box-shadow: inset 0 0 0 2px var(--series); background: transparent; }
+:is(#mi-admin, #mi-clean) .mi-trend-card.is-off:not(:disabled) .mi-trend-name { text-decoration: line-through; }
+/* 항목 수와 메뉴 폭이 달라도 좁은 칸에서만 평균과 비교 기준을 아래로 내린다. */
+@container mi-trend-stat (max-width: 215px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-meta { flex-direction: column; }
+  :is(#mi-admin, #mi-clean) .mi-trend-average::before { display: none; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value { column-gap: 6px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value strong { font-size: 25px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value strong.is-capped { font-size: 16px; }
+}
+@container mi-trend-stat (max-width: 173px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value { flex-direction: column; }
+}
+@container mi-trend-stat (max-width: 146px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-series:not(.is-five) .mi-trend-meta > span:first-child b { display: block; }
+}
+:is(#mi-admin, #mi-clean) .mi-trend-empty { padding: 72px 0; font-size: 14px; color: var(--muted-trend); text-align: center; word-break: keep-all; }
+:is(#mi-admin, #mi-clean) .mi-trend-examples { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+:is(#mi-admin, #mi-clean) .mi-trend-examples button { color: var(--mi-navy); font-size: 13px; }
+:is(#mi-admin, #mi-clean) .mi-trend-examples button:hover:not(:disabled) { border-color: #a4b4d0; }
+:is(#mi-admin, #mi-clean) .mi-trend-examples button:disabled { background: var(--mi-bg); color: var(--muted-trend); }
+
+/* 추이선 */
+:is(#mi-admin, #mi-clean) .mi-trend-chart { position: relative; touch-action: pan-y; }
+:is(#mi-admin, #mi-clean) .mi-trend-chart > svg { display: block; width: 100%; }
+:is(#mi-admin, #mi-clean) .mi-trend-gridline { stroke: #e9edf4; }
+:is(#mi-admin, #mi-clean) .mi-trend-baseline { stroke: #d3dbe8; }
+:is(#mi-admin, #mi-clean) .mi-trend-guide { stroke: #92a2bf; stroke-dasharray: 4 3; }
+:is(#mi-admin, #mi-clean) .mi-trend-hit { fill: transparent; }
+:is(#mi-admin, #mi-clean) .mi-trend-axis { fill: var(--muted-trend); font-size: 12px; }
+:is(#mi-admin, #mi-clean) .mi-trend-line-path { fill: none; stroke: var(--series); stroke-width: 2.35px; stroke-linecap: round; stroke-linejoin: round; }
+:is(#mi-admin, #mi-clean) .mi-trend-line-path.is-dense { stroke-width: 1.6px; }
+:is(#mi-admin, #mi-clean) .mi-trend-chart.is-many .mi-trend-line-path { stroke-width: 1.5px; }
+:is(#mi-admin, #mi-clean) .mi-trend-dot { fill: var(--series); }
+:is(#mi-admin, #mi-clean) .mi-trend-chart.is-overview :is(.mi-trend-line-path, .mi-trend-dot):not(.is-focus) { opacity: .6; }
+:is(#mi-admin, #mi-clean) .mi-trend-chart.is-focus :is(.mi-trend-line-path, .mi-trend-dot, .mi-trend-end, .mi-trend-peak):not(.is-focus) { opacity: .17; }
+:is(#mi-admin, #mi-clean) .mi-trend-chart .mi-trend-line-path.is-focus { stroke-width: 2.5px; }
+:is(#mi-admin, #mi-clean) .mi-trend-area { opacity: 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-chart.is-focus .mi-trend-area.is-focus,
+:is(#mi-admin, #mi-clean) .mi-trend-area.is-single { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(#mi-admin, #mi-clean) .mi-trend-chart [data-series-slot] { transition: opacity .14s ease; }
+  :is(#mi-admin, #mi-clean) .mi-trend-line-path.is-drawing { stroke-dasharray: 1; animation: mi-trend-draw .45s ease-out; }
+  @keyframes mi-trend-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+}
+:is(#mi-admin, #mi-clean) .mi-trend-end path { fill: none; stroke: var(--series); stroke-width: 1.25; }
+:is(#mi-admin, #mi-clean) .mi-trend-end text { fill: var(--series); font-size: 13px; font-weight: 700; }
+:is(#mi-admin, #mi-clean) .mi-trend-end circle,
+:is(#mi-admin, #mi-clean) .mi-trend-peak circle,
+:is(#mi-admin, #mi-clean) .mi-trend-hover-dot { fill: var(--series); stroke: white; stroke-width: 1.75px; }
+:is(#mi-admin, #mi-clean) .mi-trend-peak text { fill: var(--mi-navy); font-size: 12px; font-weight: 750; paint-order: stroke; stroke: white; stroke-width: 4px; stroke-linejoin: round; }
+:is(#mi-admin, #mi-clean) .mi-trend-hint { margin: 8px 0 0; color: var(--muted-trend); font-size: 12px; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip {
+  position: absolute;
+  z-index: 3;
+  width: max-content;
+  min-width: min(174px, 100%);
+  max-width: min(280px, 100%);
+  padding: 12px 14px;
+  border: 1px solid var(--mi-line);
+  border-radius: var(--mi-radius);
+  background: var(--mi-panel);
+  box-shadow: var(--mi-shadow);
+  pointer-events: none;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-tip > b { display: block; margin-bottom: 6px; color: var(--muted-trend); font-size: 12px; font-weight: 650; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip div { display: flex; align-items: center; gap: 7px; padding: 2px 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip strong { margin-left: auto; padding-left: 14px; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip.is-strip {
+  box-sizing: border-box;
+  top: 2px;
+  left: 0;
+  display: grid;
+  grid-template-columns: max-content repeat(var(--count), minmax(0, 1fr));
+  align-items: center;
+  align-content: center;
+  gap: 2px 5px;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--mi-grey-50);
+  box-shadow: none;
+  font-size: 12px;
+  letter-spacing: -.03em;
+  white-space: nowrap;
+}
+:is(#mi-admin, #mi-clean) .mi-trend-tip.is-two-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); height: 42px; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip.is-strip > b { margin: 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip.is-strip div { min-width: 0; gap: 3px; padding: 0; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip.is-strip .mi-trend-key { width: 6px; height: 6px; }
+:is(#mi-admin, #mi-clean) .mi-trend-tip.is-strip strong { flex: none; margin: 0; padding: 0; }
+
+/* 월별 모양과 원자료 */
+:is(#mi-admin, #mi-clean) .mi-trend-shape { margin-top: 18px; padding: 18px 0 0; border-top: 1px solid var(--mi-line); }
+:is(#mi-admin, #mi-clean) .mi-trend-months { display: grid; gap: 5px; margin-top: 12px; }
+:is(#mi-admin, #mi-clean) .mi-trend-month-head,
+:is(#mi-admin, #mi-clean) .mi-trend-month-row { display: grid; grid-template-columns: minmax(120px, 2.4fr) repeat(12, minmax(0, 1fr)); gap: 5px; align-items: end; }
+:is(#mi-admin, #mi-clean) .mi-trend-month-head { color: var(--muted-trend); font-size: 12px; text-align: center; white-space: nowrap; }
+:is(#mi-admin, #mi-clean) .mi-trend-month-name { display: flex; align-items: center; gap: 8px; min-width: 0; height: 33px; font-weight: 700; }
+:is(#mi-admin, #mi-clean) .mi-trend-month { min-width: 0; text-align: center; font-size: 13px; }
+:is(#mi-admin, #mi-clean) .mi-trend-reveal { display: none; }
+:is(#mi-admin, #mi-clean) .mi-trend-month b { display: block; border-radius: 5px; background: var(--mi-grey-50); color: var(--muted-trend); font-weight: 650; line-height: 33px; }
+:is(#mi-admin, #mi-clean) .mi-trend-month b[data-level] { color: var(--mi-navy); }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="0"] { background: #f2f6fe; }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="1"] { background: #e8effe; }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="2"] { background: #dce8ff; }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="3"] { background: #ccdeff; }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="4"] { background: #b7d0fe; }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="5"] { background: #9ebffb; }
+:is(#mi-admin, #mi-clean) .mi-trend-month [data-level="6"] { background: #80aaf6; }
+:is(#mi-admin, #mi-clean) .mi-trend-month b[data-level="7"] { background: #436ad1; color: white; }
+:is(#mi-admin, #mi-clean) .mi-trend-month b[data-level="8"] { background: #2c55bf; color: white; }
+:is(#mi-admin, #mi-clean) .mi-trend-month b[data-level="9"] { background: #1e429c; color: white; }
+:is(#mi-admin, #mi-clean) .mi-trend-month b[data-level="10"] { background: #102e74; color: white; font-weight: 800; }
+:is(#mi-admin, #mi-clean) .mi-trend-table { max-width: 100%; max-height: 420px; margin-top: 18px; overflow: auto; border: 1px solid var(--mi-line); border-radius: var(--mi-radius); }
+:is(#mi-admin, #mi-clean) .mi-trend-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+:is(#mi-admin, #mi-clean) .mi-trend-table :is(th, td) { padding: 10px 14px; border-bottom: 1px solid var(--mi-gold-soft); text-align: right; white-space: nowrap; }
+:is(#mi-admin, #mi-clean) .mi-trend-table th { position: sticky; z-index: 2; top: 0; background: var(--mi-grey-50); font-weight: 750; }
+:is(#mi-admin, #mi-clean) .mi-trend-table .mi-trend-key { margin-right: 7px; }
+:is(#mi-admin, #mi-clean) .mi-trend-table td { background: var(--mi-panel); }
+:is(#mi-admin, #mi-clean) .mi-trend-table tr:hover td { background: var(--mi-grey-50); }
+:is(#mi-admin, #mi-clean) .mi-trend-table :is(td, th):first-child { position: sticky; left: 0; z-index: 1; text-align: left; border-right: 1px solid var(--mi-gold-soft); }
+:is(#mi-admin, #mi-clean) .mi-trend-table th:first-child { z-index: 3; }
+:is(#mi-admin, #mi-clean) .mi-trend-source { margin: 0; padding: 18px 0; color: var(--muted-trend); font-size: 12px; line-height: 1.65; word-break: keep-all; }
+:is(#mi-admin, #mi-clean) .mi-trend-source-short,
+:is(#mi-admin, #mi-clean) .mi-trend-source-toggle { display: none; }
+
+@container mi-trend (max-width: 850px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-result { --pad: 16px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card { padding-inline: 10px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value strong { font-size: 25px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-name { gap: 5px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-name b { font-size: 13px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-meta { flex-direction: column; }
+  :is(#mi-admin, #mi-clean) .mi-trend-average::before { display: none; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month-head,
+  :is(#mi-admin, #mi-clean) .mi-trend-month-row { gap: 4px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-trigger { padding: 0 8px; gap: 5px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-options { gap: 6px; }
+}
+@container mi-trend (max-width: 680px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-options { display: grid; grid-template-columns: 1.2fr 1fr 1fr; }
+  :is(#mi-admin, #mi-clean) .mi-trend-run { width: 100%; min-width: 0; }
+  :is(#mi-admin, #mi-clean) .mi-trend-result-head { align-items: stretch; flex-direction: column; }
+  :is(#mi-admin, #mi-clean) .mi-trend-actions { justify-content: space-between; }
+  :is(#mi-admin, #mi-clean) .mi-trend-series { grid-template-columns: repeat(min(var(--count), 3), minmax(0, 1fr)); row-gap: 12px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-series .mi-trend-card:nth-child(3n+1) { border-left: 0; padding-left: 0; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card:nth-child(3n) { padding-right: 0; }
+}
+@media (max-width: 900px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-root :is(button, input, [tabindex]) { scroll-margin-top: 260px; }
+}
+@media (max-width: 760px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-root { --control: 40px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-result { display: flex; flex-direction: column; --peak-width: 96px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-result-head,
+  :is(#mi-admin, #mi-clean) .mi-trend-chart,
+  :is(#mi-admin, #mi-clean) .mi-trend-table { order: -1; }
+  :is(#mi-admin, #mi-clean) .mi-trend-actions .mi-trend-choices button { min-height: 40px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-comparison {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 0 4px;
+    margin: 12px 0 0;
+    border-top: 1px solid var(--mi-line);
+    text-align: right;
+  }
+  :is(#mi-admin, #mi-clean) .mi-trend-comparison span:last-child { display: block; width: var(--peak-width); }
+  :is(#mi-admin, #mi-clean) .mi-trend-series { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+  :is(#mi-admin, #mi-clean) .mi-trend-series .mi-trend-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto var(--peak-width);
+    align-items: center;
+    gap: 6px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+    text-align: right;
+  }
+  :is(#mi-admin, #mi-clean) .mi-trend-series .mi-trend-card + .mi-trend-card { border-top: 1px solid var(--mi-gold-soft); }
+  :is(#mi-admin, #mi-clean) .mi-trend-series .mi-trend-card[aria-pressed="true"] { background: var(--trend-soft); }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-name { text-align: left; }
+  :is(#mi-admin, #mi-clean) .mi-trend-eye,
+  :is(#mi-admin, #mi-clean) .mi-trend-peak-label,
+  :is(#mi-admin, #mi-clean) .mi-trend-average,
+  :is(#mi-admin, #mi-clean) .mi-trend-card:disabled strong { display: none; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value strong { font-size: 17px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value strong.is-capped { font-size: 14px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-card-value .mi-trend-icon { width: 14px; height: 14px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-meta { align-items: flex-end; }
+  :is(#mi-admin, #mi-clean) .mi-trend-shape { margin-top: 6px; padding-top: 14px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-months { gap: 6px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month-head,
+  :is(#mi-admin, #mi-clean) .mi-trend-month-row { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 2px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month-head { letter-spacing: -.05em; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month-head span:first-child { display: none; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month-name { grid-column: 1 / -1; height: auto; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month { display: grid; grid-template-columns: minmax(0, 1fr); height: 40px; align-items: center; font-size: 12px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month b { grid-area: 1 / 1; line-height: 30px; border-radius: 4px; letter-spacing: -.04em; }
+  :is(#mi-admin, #mi-clean) .mi-trend-month:not(:focus-within) b[data-level]:not([data-level="10"]) { color: transparent; }
+  :is(#mi-admin, #mi-clean) .mi-trend-reveal {
+    display: block;
+    grid-area: 1 / 1;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  :is(#mi-admin, #mi-clean) .mi-trend-source {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 8px 0;
+  }
+  :is(#mi-admin, #mi-clean) .mi-trend-source-short { display: block; letter-spacing: -.025em; }
+  :is(#mi-admin, #mi-clean) .mi-trend-source-toggle {
+    display: inline-flex;
+    flex: none;
+    min-width: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--trend-blue);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  :is(#mi-admin, #mi-clean) .mi-trend-source.is-expanded { display: block; padding-top: 16px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-source.is-expanded .mi-trend-source-toggle { display: flex; margin-left: auto; }
+  :is(#mi-admin, #mi-clean) .mi-trend-source:not(.is-expanded) .mi-trend-source-full,
+  :is(#mi-admin, #mi-clean) .mi-trend-source.is-expanded .mi-trend-source-short { display: none; }
+}
 @media (max-width: 640px) {
-  :is(#mi-admin, #mi-clean) .mi-trend-form,
-  :is(#mi-admin, #mi-clean) .mi-card.mi-trend-result { padding: 16px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-grid-head { display: none; }
-  :is(#mi-admin, #mi-clean) .mi-trend-row { grid-template-columns: 6px minmax(0, 1fr); gap: 8px 10px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-key { grid-row: span 2; height: 100%; min-height: 72px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-input-label { display: block; margin-bottom: 4px; color: var(--mi-navy); font-size: 12px; font-weight: 850; }
-  :is(#mi-admin, #mi-clean) .mi-trend-input .mi-input { min-height: 44px; font-size: 16px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-clear { top: auto; bottom: 11px; transform: none; }
-  :is(#mi-admin, #mi-clean) .mi-trend-options { gap: 14px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-option,
-  :is(#mi-admin, #mi-clean) .mi-trend-option.is-grow { flex: 1 1 100%; grid-template-columns: minmax(0, 1fr); }
-  :is(#mi-admin, #mi-clean) .mi-trend-more { display: flex; flex: 1 1 100%; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; border: 1px solid var(--mi-line); border-radius: 8px; padding: 0 12px; color: var(--mi-navy); background: #fff; cursor: pointer; font: inherit; font-size: 13px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-more b { flex: none; font-weight: 900; }
-  :is(#mi-admin, #mi-clean) .mi-trend-more span { overflow: hidden; color: var(--mi-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-  :is(#mi-admin, #mi-clean) .mi-trend-options:not(.is-open) .is-advanced { display: none; }
-  :is(#mi-admin, #mi-clean) .mi-trend-dates { width: 100%; }
-  :is(#mi-admin, #mi-clean) .mi-trend-dates .mi-input { flex: 1 1 0; width: 0; min-width: 0; padding: 0 8px; font-size: 16px; }
-  :is(#mi-admin, #mi-clean) .mi-trend-foot { flex-direction: column; align-items: stretch; }
-  :is(#mi-admin, #mi-clean) .mi-trend-result-head { flex-direction: column; }
-  :is(#mi-admin, #mi-clean) .mi-trend-actions { width: 100%; }
-  :is(#mi-admin, #mi-clean) .mi-trend-actions .mi-button { margin-left: auto; }
-  :is(#mi-admin, #mi-clean) .mi-trend-series { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  :is(#mi-admin, #mi-clean) .mi-trend-card:nth-child(5):last-child { grid-column: 1 / -1; }
+  #mi-admin #mi-admin-search-trend .mi-head { margin-bottom: 14px; }
+  #mi-admin #mi-admin-search-trend .mi-head h1 { font-size: 18px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-root input { font-size: 16px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-dates { grid-template-columns: minmax(0, 1fr); }
+}
+@container mi-trend (max-width: 470px) {
+  :is(#mi-admin, #mi-clean) .mi-trend-result { --pad: 12px; }
+  /* 네 항목을 한 줄에 담을 때는 말줄임표 대신 첫 줄에 들어가는 글자까지 보인다. */
+  :is(#mi-admin, #mi-clean) .mi-trend-tip.is-four { padding-inline: 0; column-gap: 3px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-tip.is-four div { gap: 2px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-tip.is-four .mi-trend-name {
+    max-height: 1.5em;
+    white-space: normal;
+    word-break: break-all;
+    text-overflow: clip;
+  }
+  :is(#mi-admin, #mi-clean) .mi-trend-topic-line { gap: 6px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-row { max-width: calc((100% - 6px) / 2); }
+  :is(#mi-admin, #mi-clean) .mi-trend-edit { padding-left: 9px; gap: 5px; font-size: 13px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-trigger { padding-inline: 4px; gap: 4px; font-size: 12px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-result-head { padding: 12px 0; }
+  :is(#mi-admin, #mi-clean) .mi-trend-heading { gap: 4px 8px; font-size: 12px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-heading :is(h2, h3) { font-size: 15px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-conditions { gap: 4px 6px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-conditions span + span::before { margin-right: 6px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-empty { padding: 36px 4px; font-size: 13px; }
+  :is(#mi-admin, #mi-clean) .mi-trend-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

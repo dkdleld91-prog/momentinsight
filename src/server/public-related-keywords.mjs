@@ -5,7 +5,8 @@ import { createRelatedKeywordSource } from "./related-keyword-source.mjs";
 
 const RATE_TIMEOUT_MS = 1500;
 const NAMESPACE = "public-related:v1";
-export const PUBLIC_RELATED_LIMITS = Object.freeze({ ipMinute: 5, ipHour: 30, globalHour: 100, sourceMinute: 6 });
+export const PUBLIC_RELATED_LIMITS = Object.freeze({ ipMinute: 5, ipHour: 30, ipDay: 15, globalHour: 100, sourceMinute: 6 });
+export const PUBLIC_DAILY_LIMIT_MESSAGE = "하루 조회 횟수를 모두 사용했습니다. 첫 조회부터 24시간이 지나면 다시 조회할 수 있습니다.";
 const serverSecret = env => String(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
 export class PublicRelatedLimitError extends Error {
@@ -71,6 +72,16 @@ export function createPublicRateConsumer({ env = process.env, fetchImpl = global
   };
 }
 
+// 로그인 없는 키워드 조회(/related-keywords · /keyword-lookup)가 함께 쓰는 하루 한도. 같은 열쇠라 두 곳을 합쳐 센다.
+export async function consumePublicDailyLimit(consume, clientIp) {
+  try {
+    await consume("ip-day", clientIp, 86_400, PUBLIC_RELATED_LIMITS.ipDay);
+  } catch (error) {
+    if (error instanceof PublicRelatedLimitError && error.code === "rate_limited") throw new PublicRelatedLimitError("daily_limit", error.retryAfter);
+    throw error;
+  }
+}
+
 export function createPublicRelatedKeywordsHandler({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now,
   consume = createPublicRateConsumer({ env, fetchImpl }), loadRows,
 } = {}) {
@@ -90,6 +101,7 @@ export function createPublicRelatedKeywordsHandler({ env = process.env, fetchImp
       // Separate durable keys: exhausting public usage cannot lock a login or a rank operation.
       await consume("ip-minute", clientIp, 60, PUBLIC_RELATED_LIMITS.ipMinute);
       await consume("ip-hour", clientIp, 3600, PUBLIC_RELATED_LIMITS.ipHour);
+      await consumePublicDailyLimit(consume, clientIp);
       await consume("all-hour", "", 3600, PUBLIC_RELATED_LIMITS.globalHour);
       const startedAt = now();
       const rows = await source(keyword);
@@ -99,11 +111,12 @@ export function createPublicRelatedKeywordsHandler({ env = process.env, fetchImp
         related: rows.slice(0, 50).map(row => Object.fromEntries(fields.map(field => [field, row[field]]))),
       });
     } catch (error) {
-      const limited = error instanceof PublicRelatedLimitError && error.code === "rate_limited"
+      const daily = error instanceof PublicRelatedLimitError && error.code === "daily_limit";
+      const limited = daily || error instanceof PublicRelatedLimitError && error.code === "rate_limited"
         || ["rate_limited", "source_cooldown"].includes(error?.message);
       const retryAfter = error instanceof PublicRelatedLimitError ? error.retryAfter : 60;
-      return response({ ok: false, keyword, reason: limited ? "rate_limited" : "source_unavailable", related: [],
-        message: limited ? "조회 한도에 도달했습니다. 잠시 후 다시 조회해주세요." : "현재 조회를 처리하지 못했습니다. 잠시 후 다시 조회해주세요.",
+      return response({ ok: false, keyword, reason: daily ? "daily_limit" : limited ? "rate_limited" : "source_unavailable", related: [],
+        message: daily ? PUBLIC_DAILY_LIMIT_MESSAGE : limited ? "조회 한도에 도달했습니다. 잠시 후 다시 조회해주세요." : "현재 조회를 처리하지 못했습니다. 잠시 후 다시 조회해주세요.",
       }, limited ? 429 : 503, retryAfter);
     }
   };

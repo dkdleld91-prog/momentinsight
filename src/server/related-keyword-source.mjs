@@ -47,6 +47,20 @@ function weightedCtr(pcClicks, pcCtr, mobileClicks, mobileCtr) {
   return impressions > 0 ? Math.round(((pcClicks + mobileClicks) / impressions) * 10000) / 100 : null;
 }
 
+function rowFromSearchAd(item, keyword) {
+  const pc = searchCount(item.monthlyPcQcCnt);
+  const mobile = searchCount(item.monthlyMobileQcCnt);
+  const pcClicks = finiteNumber(item.monthlyAvePcClkCnt);
+  const mobileClicks = finiteNumber(item.monthlyAveMobileClkCnt);
+  return {
+    keyword, ...combinedVolume(pc, mobile),
+    pcVolume: pc.value, mobileVolume: mobile.value, pcVolumeLabel: pc.label, mobileVolumeLabel: mobile.label,
+    clicks: pcClicks !== null && mobileClicks !== null ? Math.round((pcClicks + mobileClicks) * 10) / 10 : null,
+    ctr: weightedCtr(pcClicks, finiteNumber(item.monthlyAvePcCtr), mobileClicks, finiteNumber(item.monthlyAveMobileCtr)),
+    competition: typeof item.compIdx === "string" ? item.compIdx.trim().slice(0, 20) : "",
+  };
+}
+
 export function relatedRowsFromSearchAd(payload, seed) {
   if (!payload || !Array.isArray(payload.keywordList)) throw new Error("invalid_response");
   const seen = new Set([relatedKeywordKey(seed)]);
@@ -57,25 +71,24 @@ export function relatedRowsFromSearchAd(payload, seed) {
     const key = relatedKeywordKey(keyword);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    const pc = searchCount(item.monthlyPcQcCnt);
-    const mobile = searchCount(item.monthlyMobileQcCnt);
-    const pcClicks = finiteNumber(item.monthlyAvePcClkCnt);
-    const mobileClicks = finiteNumber(item.monthlyAveMobileClkCnt);
-    rows.push({
-      keyword, ...combinedVolume(pc, mobile),
-      pcVolume: pc.value, mobileVolume: mobile.value, pcVolumeLabel: pc.label, mobileVolumeLabel: mobile.label,
-      clicks: pcClicks !== null && mobileClicks !== null ? Math.round((pcClicks + mobileClicks) * 10) / 10 : null,
-      ctr: weightedCtr(pcClicks, finiteNumber(item.monthlyAvePcCtr), mobileClicks, finiteNumber(item.monthlyAveMobileCtr)),
-      competition: typeof item.compIdx === "string" ? item.compIdx.trim().slice(0, 20) : "",
-    });
+    rows.push(rowFromSearchAd(item, keyword));
     if (rows.length === MAX_KEYWORDS) break;
   }
   return rows;
 }
 
+// 조회어 자신의 줄. 원자료에 없으면 null(다른 낱말로 대신 채우지 않는다). adDepth 는 원자료의 월평균 노출 광고 수(plAvgDepth).
+export function exactRowFromSearchAd(payload, seed) {
+  if (!payload || !Array.isArray(payload.keywordList)) throw new Error("invalid_response");
+  const seedKey = relatedKeywordKey(seed);
+  const item = payload.keywordList.find((entry) => seedKey && relatedKeywordKey(exactKeyword(entry?.relKeyword)) === seedKey);
+  return item ? { ...rowFromSearchAd(item, exactKeyword(item.relKeyword)), adDepth: finiteNumber(item.plAvgDepth) } : null;
+}
+
 // Each factory owns its source cache and local budget. Public/private callers do
 // not share state; the optional hook may enforce an additional external budget.
-export function createRelatedKeywordSource({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now, beforeSourceFetch = async () => {} } = {}) {
+// includeExact: 조회어 자신의 줄도 필요할 때만 true. 그때는 배열 대신 { exact, related } 를 돌려준다(기본 동작은 그대로 배열).
+export function createRelatedKeywordSource({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now, beforeSourceFetch = async () => {}, includeExact = false } = {}) {
   const cache = new Map();
   const pending = new Map();
   const attempts = [];
@@ -123,7 +136,9 @@ export function createRelatedKeywordSource({ env = process.env, fetchImpl = glob
             await response.body?.cancel().catch(() => {});
             throw new Error(response.status === 429 ? "rate_limited" : [401, 403].includes(response.status) ? "source_permission" : "source_unavailable");
           }
-          return relatedRowsFromSearchAd(await readBoundedJson(response, 2 * 1024 * 1024), keyword);
+          const payload = await readBoundedJson(response, 2 * 1024 * 1024);
+          const related = relatedRowsFromSearchAd(payload, keyword);
+          return includeExact ? { exact: exactRowFromSearchAd(payload, keyword), related } : related;
         })();
         const rows = await Promise.race([request, timeout]);
         for (const [entryKey, entry] of cache) if (entry.expiresAt <= now()) cache.delete(entryKey);

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { createPublicRelatedKeywordsHandler, createPublicRateConsumer, publicRelatedRateKey } from "./public-related-keywords.mjs";
+import { createPublicRelatedKeywordsHandler, createPublicRateConsumer, publicRelatedRateKey, PUBLIC_DAILY_LIMIT_MESSAGE } from "./public-related-keywords.mjs";
 import { publicRelatedNodeResponse, trustedPublicClientIp } from "./public-related-keyword-adapter.mjs";
 
 const env = { SUPABASE_URL: "https://project.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "server-test-secret", NAVER_SEARCHAD_API_KEY: "search-test-key", NAVER_SEARCHAD_SECRET_KEY: "search-test-secret", NAVER_SEARCHAD_CUSTOMER_ID: "123" };
 const request = (keyword = "기준어", headers = {}, method = "GET") => new Request(`https://insight.momentlabs.co.kr/api/public/related-keywords?keyword=${encodeURIComponent(keyword)}`, { method, headers });
 const ip = "203.0.113.7";
 const item = keyword => ({ relKeyword: keyword, monthlyPcQcCnt: 0, monthlyMobileQcCnt: 100, monthlyAvePcClkCnt: 0, monthlyAveMobileClkCnt: 1, monthlyAvePcCtr: 0, monthlyAveMobileCtr: 1, compIdx: "중간" });
-function fixture({ count = 51, ratePayload, rateStatus = 200, providerStatus = 200 } = {}) {
+function fixture({ count = 51, ratePayload, rateStatus = 200, providerStatus = 200, dayOpen = false } = {}) {
   const state = { now: 1_790_000_000_000, rpc: [], search: [], buckets: new Map() };
   state.fetchImpl = async (url, options) => {
     const target = new URL(url);
@@ -19,6 +19,7 @@ function fixture({ count = 51, ratePayload, rateStatus = 200, providerStatus = 2
       assert.equal(options.headers.authorization, `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`);
       assert.equal(options.redirect, "error");
       if (ratePayload !== undefined) return Response.json(ratePayload, { status: rateStatus });
+      if (dayOpen && params.p_window_seconds === 86_400) return Response.json([{ allowed: true, retry_after: 0 }]);
       let b = state.buckets.get(params.p_key_hash);
       if (!b || b.startedAt + params.p_window_seconds * 1000 <= state.now) { b = { startedAt: state.now, count: 0 }; state.buckets.set(params.p_key_hash, b); }
       const allowed = b.count < params.p_attempt_limit;
@@ -47,7 +48,7 @@ test("anonymous fifty are real, bounded, public fields only and isolated from ca
   assert.deepEqual(Object.keys(p.related[0]).sort(), ["keyword", "volume", "volumeLabel", "pcVolume", "mobileVolume", "pcVolumeLabel", "mobileVolumeLabel", "clicks", "ctr", "competition"].sort());
   assert.doesNotMatch(JSON.stringify(p), /category|tenant|agency|secret|token|snapshot|tracker/iu);
   assert.equal(f.search.length, 1);
-  assert.equal(f.rpc.length, 4);
+  assert.deepEqual(f.rpc.map(r => [r.p_window_seconds, r.p_attempt_limit]), [[60, 5], [3600, 30], [86_400, 15], [3600, 100], [60, 6]]);
   assert.equal(r.headers.get("cache-control"), "no-store");
 });
 
@@ -80,7 +81,7 @@ test("IP minute boundary survives fresh handler instances; cached traffic still 
 });
 
 test("IP hour boundary is independent of minute resets and resets after its own window", async () => {
-  const f = fixture(), handler = f.make();
+  const f = fixture({ dayOpen: true }), handler = f.make();
   for (let n = 0; n < 30; n++) {
     if (n && n % 5 === 0) f.now += 60_000;
     assert.equal((await handler(request(), { clientIp: ip })).status, 200);
@@ -90,6 +91,33 @@ test("IP hour boundary is independent of minute resets and resets after its own 
   assert.equal(f.search.length, 1);
   f.now += 3600_000;
   assert.equal((await handler(request(), { clientIp: ip })).status, 200);
+});
+
+test("하루 한도: 16번째는 daily_limit, 분이 바뀌어도 풀리지 않고 24시간 뒤에 풀린다", async () => {
+  const f = fixture(), handler = f.make();
+  for (let n = 0; n < 15; n++) {
+    if (n && n % 5 === 0) f.now += 60_000;
+    assert.equal((await handler(request(), { clientIp: ip })).status, 200);
+  }
+  f.now += 60_000;
+  const denied = await f.make()(request(), { clientIp: ip });
+  assert.equal(denied.status, 429);
+  assert.equal(denied.headers.get("retry-after"), String(86_400 - 180));
+  const body = await denied.json();
+  assert.equal(body.reason, "daily_limit");
+  assert.equal(body.message, PUBLIC_DAILY_LIMIT_MESSAGE);
+  assert.equal(f.search.length, 1);
+  assert.equal((await handler(request(), { clientIp: "203.0.113.8" })).status, 200, "다른 접속 주소는 따로 센다");
+  f.now += 86_400_000 - 180_000;
+  assert.equal((await handler(request(), { clientIp: ip })).status, 200);
+});
+
+test("분 한도에 걸린 요청은 하루 횟수를 쓰지 않고, 분 한도는 계속 rate_limited 로 답한다", async () => {
+  const f = fixture(), handler = f.make();
+  for (let n = 0; n < 5; n++) await handler(request(), { clientIp: ip });
+  const denied = await handler(request(), { clientIp: ip });
+  assert.equal((await denied.json()).reason, "rate_limited");
+  assert.equal(f.buckets.get(publicRelatedRateKey("ip-day", ip, env)).count, 5);
 });
 
 test("global source minute key is shared across IPs and fresh instances, never per keyword", async () => {
@@ -162,7 +190,7 @@ test("source 429 is bounded, returned as 429 and does not create retry loops", a
 });
 
 test("public namespaced hashes separate login, scope/window, IP and global budgets", () => {
-  const scopes = ["ip-minute", "ip-hour", "all-hour", "source-minute"];
+  const scopes = ["ip-minute", "ip-hour", "all-hour", "source-minute", "ip-day"];
   const keys = scopes.map(s => publicRelatedRateKey(s, ip, env));
   assert.equal(new Set(keys).size, scopes.length);
   assert.ok(keys.every(k => /^[a-f0-9]{64}$/u.test(k)));

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { createRelatedKeywordSource, relatedRowsFromSearchAd } from "./related-keyword-source.mjs";
+import { createRelatedKeywordSource, exactRowFromSearchAd, relatedRowsFromSearchAd } from "./related-keyword-source.mjs";
 import { relatedRowsFromSearchAd as handlerRows } from "./handlers/related-keywords.mjs";
 
 const NOW = Date.parse("2026-10-20T01:00:00Z");
@@ -241,4 +241,31 @@ test("pure source imports no category provider, stored evidence, owner/tenant or
   const handler = await readFile(new URL("./handlers/related-keywords.mjs", import.meta.url), "utf8");
   assert.match(handler, /createRelatedKeywordSource\(\{ env, fetchImpl, now \}\)/u);
   assert.match(handler, /TOTAL_TIMEOUT_MS = 16_000/u);
+});
+
+test("includeExact 를 켠 곳만 조회어 줄을 함께 받고, 기본은 예전 그대로 배열이다", async () => {
+  const payload = { keywordList: [item("앞선연관"), item("기준어", { plAvgDepth: 12 }), item("연관어")] };
+  let fetches = 0;
+  const fetchImpl = async () => { fetches++; return response(payload); };
+  const plain = await createRelatedKeywordSource({ env: env(), now: () => NOW, fetchImpl })("기준어");
+  assert.ok(Array.isArray(plain));
+  assert.deepEqual(plain, relatedRowsFromSearchAd(payload, "기준어"));
+  assert.ok(plain.every((row) => !Object.hasOwn(row, "adDepth")));
+  const load = createRelatedKeywordSource({ env: env(), now: () => NOW, fetchImpl, includeExact: true });
+  const value = await load("기 준어");
+  assert.deepEqual(value.related, plain);
+  assert.equal(value.exact.keyword, "기준어");
+  assert.equal(value.exact.adDepth, 12);
+  assert.equal(value.exact.volume, 300);
+  assert.equal(await load("기준어"), value, "저장된 결과를 그대로 쓴다");
+  assert.equal(fetches, 2);
+});
+
+test("조회어 줄: 대소문자·띄어쓰기만 다르면 같은 말, 없으면 null, 노출 광고 수를 모르면 null", () => {
+  assert.equal(exactRowFromSearchAd({ keywordList: [item("ROAS", { plAvgDepth: "3" })] }, "roas").adDepth, 3);
+  assert.equal(exactRowFromSearchAd({ keywordList: [item("기준어", { plAvgDepth: 0 })] }, "기준어").adDepth, 0);
+  assert.equal(exactRowFromSearchAd({ keywordList: [item("기준어")] }, "기준어").adDepth, null);
+  assert.equal(exactRowFromSearchAd({ keywordList: [item("기준어 추천"), null, {}] }, "기준어"), null);
+  assert.equal(exactRowFromSearchAd({ keywordList: [] }, "기준어"), null);
+  assert.throws(() => exactRowFromSearchAd({}, "기준어"), /invalid_response/u);
 });

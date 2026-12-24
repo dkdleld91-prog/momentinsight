@@ -757,6 +757,14 @@ test("구글 설정: 서치콘솔에 사용자로 더할 주소(account)만 싣�
     const linked = await harness(sampleSeed(), { searchConsole: undefined }).call("GET");
     assert.deepEqual([linked.status, linked.body.google], [200, { configured: true, account: "agency.sample@example.com" }]);
     for (const secret of [userSecret, userRefresh, clientId, "client_secret", "refresh_token"]) assert.equal(linked.text.includes(secret), false, secret.slice(0, 12));
+    // 다시 연결해 값을 바꾸면(다른 계정) 새 값이 쓰인다. 앞 값의 계정 주소는 남지 않는다.
+    process.env.MI_GSC_SERVICE_ACCOUNT = JSON.stringify({ type: "authorized_user", client_id: clientId, client_secret: userSecret, refresh_token: `${userRefresh}-second`, account: "second.sample@example.com" });
+    const relinked = await harness(sampleSeed(), { searchConsole: undefined }).call("GET");
+    assert.deepEqual(relinked.body.google, { configured: true, account: "second.sample@example.com" });
+    assert.equal(relinked.text.includes("agency.sample@example.com"), false);
+    // 서비스 계정 열쇠로 되돌려도 마찬가지다.
+    process.env.MI_GSC_SERVICE_ACCOUNT = key;
+    assert.deepEqual((await harness(sampleSeed(), { searchConsole: undefined }).call("GET")).body.google, { configured: true, account: "example@example-project.iam.gserviceaccount.com" });
     delete process.env.MI_GSC_SERVICE_ACCOUNT;
     assert.deepEqual((await harness(sampleSeed(), { searchConsole: undefined }).call("GET")).body.google, { configured: false, account: "" });
   } finally {

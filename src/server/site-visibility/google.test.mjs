@@ -450,6 +450,7 @@ test("구글 계정 연결: 저장해 둔 연결 값으로 토큰을 받는다. 
 test("구글 계정 연결: 토큰을 다시 쓰는 규칙과 숫자 읽기는 서비스 계정과 같다", async () => {
   const { google, state, queries } = fakeGoogle({ credentials: USER_KEY });
   await Promise.all([google.listSites(), google.listSites(), google.listSites()]); assert.equal(state.tokens, 1);
+  state.now = NOW + 55 * 60000 - 1; await google.listSites(); await google.listSites(); assert.equal(state.tokens, 1); // 만료 5분 전까지는 차례로 불러도 다시 받지 않는다
   state.now = NOW + 55 * 60000; await google.listSites(); assert.equal(state.tokens, 2);
   const daily = await google.queryDaily({ ...week, scope: "all" });
   assert.deepEqual([daily.finalThrough, daily.unsure, daily.rows.length, daily.rows.at(-1).day], [FINAL, false, 7, FINAL]);
@@ -476,4 +477,16 @@ test("구글 계정 연결: 구글이 연결을 거절하면(끊김·만료) aut
   const thrown = createSearchConsole({ credentials: USER_KEY, fetchImpl: async () => { throw new TypeError(`redirect mode is set to error ${USER_REFRESH}`); } });
   const error = await caught(thrown.listSites());
   assert.equal(error.code, "network"); assert.equal(inspect(error, { depth: 9 }).includes(USER_REFRESH), false);
+});
+
+test("구글 계정 연결: 토큰 답에 토큰이 없으면 bad_response 이고 조회 요청은 보내지 않는다", async () => {
+  for (const body of [{}, { access_token: "" }, { access_token: 7 }, { expires_in: 3600, scope: "https://www.googleapis.com/auth/webmasters.readonly" }]) {
+    const { google, calls, fail } = fakeGoogle({ credentials: USER_KEY });
+    fail({ on: "token", give: () => reply(200, body) });
+    const error = await caught(google.listSites());
+    assert.equal(error.code, "bad_response");
+    assert.deepEqual(calls.map((call) => call.url), [TOKEN_URL], "토큰 주소 한 번뿐이다");
+    await google.listSites(); // 다음에는 다시 받아 정상으로 돈다
+    assert.equal(calls.at(-1).url, `${API}/sites`);
+  }
 });

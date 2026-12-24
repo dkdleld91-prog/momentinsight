@@ -164,3 +164,60 @@ test("구글 계정 연결(두 번째 방식)로도 매일 수집이 끝까지 �
   assert.deepEqual({ imp: site.sum.cur.imp, clk: site.sum.cur.clk, ai: site.sum.cur.ai }, { imp: 1400, clk: 56, ai: 224 });
   for (const hidden of [secret, refresh, "refresh_token", "client_secret", "apps.googleusercontent.com"]) assert.equal(text.includes(hidden), false, hidden.slice(0, 12));
 });
+
+test("구글 계정 연결: 그 계정이 볼 수 있는 사이트가 여럿이어도 등록한 홈페이지의 속성만 읽고 저장한다. 다른 사이트는 응답·저장 어디에도 없다", async () => {
+  const linked = JSON.stringify({
+    type: "authorized_user", client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com",
+    client_secret: "GOCSPX-sample_client-secret_0123456789", refresh_token: `1//0g-sample_refresh-token_${"r".repeat(60)}`, account: "agency.sample@example.com",
+  });
+  const OTHERS = ["other-client.example", "private-blog.example.net", "shop.unrelated-example.co.kr"];
+  const google = fakeGoogleFetch();
+  const asked = [];
+  const fetchImpl = async (url, init) => {
+    const address = String(url);
+    if (address === `${API}/sites`) {
+      asked.push(address);
+      return reply({ siteEntry: [
+        { siteUrl: `sc-domain:${OTHERS[0]}`, permissionLevel: "siteOwner" },
+        { siteUrl: GOOGLE_SITE, permissionLevel: "siteOwner" },
+        { siteUrl: `https://${OTHERS[1]}/`, permissionLevel: "siteFullUser" },
+        { siteUrl: `https://${OTHERS[2]}/`, permissionLevel: "siteRestrictedUser" },
+      ] });
+    }
+    if (address !== TOKEN_URL) asked.push(address);
+    return google.fetchImpl(url, init);
+  };
+  const searchConsole = createSearchConsole({ credentials: linked, fetchImpl, now: () => NOW_MS, sleep: async () => {} });
+  // 아직 연결 전인 홈페이지 한 곳
+  const store = createMemoryStore({ properties: [{
+    id: PROPERTY, client_id: null, label: "우리 홈페이지", site_host: "example-a.co.kr",
+    google_site: null, google_kind: null, state: "perm", paused: false, created_at: "2026-12-01T00:00:00.000Z",
+  }] });
+  const checkHomepage = async () => ({ pages: [], findings: CHECK_KEYS.map((key) => ({ key, status: "ok", code: "", where: "", count: null })) });
+  const headers = { "x-mi-session-role": "owner", "x-mi-owner-agency-code": "mml93-a01" };
+  const deps = { store, searchConsole, checkHomepage, nowMs: NOW_MS };
+
+  const connect = await handleSiteVisibilityRequest(
+    new Request("https://insight.momentlabs.co.kr/api/site-visibility", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ action: "connect", id: PROPERTY }) }),
+    { supabaseAdmin: null }, deps,
+  );
+  const connectText = await connect.text();
+  assert.equal(connect.status, 200, connectText);
+  const saved = await store.getProperty(PROPERTY);
+  assert.deepEqual({ site: saved.google_site, kind: saved.google_kind, state: saved.state, final: saved.final_through }, { site: GOOGLE_SITE, kind: "domain", state: "ok", final: FINAL });
+
+  // 숫자를 물은 곳은 등록한 홈페이지의 속성 하나뿐이다
+  const queried = asked.filter((address) => address !== `${API}/sites`);
+  assert.ok(queried.length > 0);
+  assert.equal(queried.every((address) => address === `${API}/sites/${encodeURIComponent(GOOGLE_SITE)}/searchAnalytics/query`), true);
+
+  const summary = await runSiteVisibilityCron({ ...deps, nowMs: NOW_MS + 86_400_000 });
+  assert.deepEqual({ sites: summary.sites, failed: summary.failed, codes: summary.codes }, { sites: 1, failed: 0, codes: {} });
+  const list = await handleSiteVisibilityRequest(new Request("https://insight.momentlabs.co.kr/api/site-visibility", { headers }), { supabaseAdmin: null }, { ...deps, nowMs: NOW_MS + 86_400_000 });
+  const listText = await list.text();
+  const stored = JSON.stringify([await store.getProperty(PROPERTY), (await store.loadSiteRows([PROPERTY]))[PROPERTY], summary]);
+  for (const other of OTHERS) {
+    for (const [where, text] of [["연결 응답", connectText], ["목록 응답", listText], ["저장·실행 요약", stored]]) assert.equal(text.includes(other), false, `${where}: ${other}`);
+    assert.equal(asked.some((address) => address.includes(encodeURIComponent(other)) || address.includes(other)), false, `요청 주소: ${other}`);
+  }
+});

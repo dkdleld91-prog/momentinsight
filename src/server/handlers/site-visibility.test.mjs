@@ -121,7 +121,7 @@ test("GET: 목업의 clients 와 같은 모양으로 6곳을 돌려준다(점검
   assert.equal(status, 200);
   assert.deepEqual(Object.keys(body), ["ok", "today", "ais", "google", "stage", "advertisers", "sites"]);
   assert.deepEqual([body.ok, body.today, body.google, body.stage], [true, SAMPLE_TODAY, { configured: true, account: "" }, { publicEnabled: false }]);
-  assert.deepEqual(body.ais, ["챗GPT", "퍼플렉시티", "제미나이", "네이버 AI 브리핑"]);
+  assert.deepEqual(body.ais, ["챗GPT", "제미나이", "퍼플렉시티", "네이버 AI 브리핑"]);
   assert.deepEqual(body.advertisers, [{ id: "00000002-0000-4000-8000-000000000091", name: "예시 광고주 가" }, { id: "00000002-0000-4000-8000-000000000093", name: "예시 광고주 하" }],
     "홈페이지가 이미 있는 6곳과 멈춤·보관 상태는 빠진다");
   const expected = sampleExpected().clients;

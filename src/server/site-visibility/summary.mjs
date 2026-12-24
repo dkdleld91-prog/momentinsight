@@ -12,10 +12,11 @@ const ASK_WINDOW_DAYS = 28; // 직접 물어본 기록의 '최근 4주'
 // 구글이 2026-11-09~11 AI 노출을 적게 셌다. 그 앞 28일이 그 날들을 벗어나는 첫 끝 날.
 export const AI_COMPARE_FROM = "2027-01-06";
 
+// 화면에 나오는 순서 그대로다(기록 창의 탭 · 직접 확인 기록의 줄 · 저장 알림).
 export const AI_LABELS = Object.freeze({
   chatgpt: "챗GPT",
-  perplexity: "퍼플렉시티",
   gemini: "제미나이",
+  perplexity: "퍼플렉시티",
   naver: "네이버 AI 브리핑",
 });
 export const AIS = Object.freeze(Object.values(AI_LABELS));

@@ -7,6 +7,9 @@
  * - 화면 글은 createElement + textContent 로만 넣는다.
  * - 목록 ↔ 상세 ↔ 광고주 화면 미리보기는 history.state 에만 둔다. 주소의 # 부분은 바꾸지 않는다.
  * - stage.publicEnabled 가 false 면 '광고주에게 보이기/숨기기'에 딸린 줄·표시·체크를 감춘다(2단계에 켠다).
+ * - 화면 모양과 글은 승인된 10판 목업을 옮긴 것이다. 숫자마다 '어느 지면 → 어떤 서비스 → 무슨 값'이 읽히게
+ *   묶음 이름(구글 검색 / 구글 AI 개요·AI 모드)과 출처 꼬리표(서치콘솔)를 단다.
+ *   'AI 에서 온 방문'은 애널리틱스 연결이 생기기 전까지 '준비 중' 한 줄만 둔다.
  */
 (function () {
   'use strict';
@@ -19,6 +22,13 @@
   const DAY_MS = 86400000;
   const LOAD_FAILED = '불러오지 못했습니다';
   const SAVE_FAILED = '저장하지 못했습니다. 다시 눌러 주세요.';
+  // 숫자의 지면과 이름. 구글 AI 개요·AI 모드 숫자는 구글 검색 숫자 안에 들어 있다(ai ⊂ imp, aic ⊂ clk).
+  const searchName = '구글 검색', overviewName = '구글 AI 개요·AI 모드', recordsName = '직접 확인 기록';
+  const partName = '그중 AI 개요·AI 모드', queriesName = '사람들이 구글에 검색한 말', visitsName = 'AI 에서 온 방문';
+  const metricNames = { imp: '노출', clk: '클릭', ai: '노출', aic: '클릭', ctr: '클릭률', pos: '평균 순위' };
+  const searchKeys = { ai: 'imp', aic: 'clk' };
+  const surfaceName = key => searchKeys[key] ? overviewName : searchName;
+  const metricLabel = key => surfaceName(key) + ' ' + metricNames[key];
   const STATES = { ok: '연결됨', low: '자료 적음', perm: '권한 필요', mismatch: '주소 다름', error: '오류', pause: '수집 중지', new: '새로 연결' };
   // 작은 도형은 같은 굵기의 선으로 맞춘다.
   const PATHS = {
@@ -56,6 +66,7 @@
   const box = (cls, ...items) => group('div', cls, ...items);
   const span = (text, cls) => el('span', cls, text);
   const title = text => el('h2', 'sa-title', text);
+  const sourceTag = name => span(name, 'sa-source');
   const note = text => el('p', 'sa-note', text);
   const panel = (...children) => group('section', 'mi-card mi-card-pad sa-panel', ...children);
   const row = (...nodes) => box('sa-row', ...nodes);
@@ -283,13 +294,18 @@
     // ───────── 목록
 
     function waiting() {
-      const intro = box('', el('h1', '', '검색·AI 노출'), el('p', '', '홈페이지가 구글과 AI 답변에 나온 기록'));
+      const intro = box('sa-heading', el('h1', '', '검색·AI 노출'));
       page.append(group('header', 'mi-head sa-list-head', intro));
       if (phase === 'failed') {
         page.append(panel(attr(box('sa-wait', icon('error'), title(failText), button('다시 불러오기', load, secondary, 'refresh')), { role: 'alert' })));
       } else {
         page.append(panel(attr(box('sa-wait', icon('clock'), title('가져오는 중')), { role: 'status' })));
       }
+    }
+    // 좁은 열에서는 가운데점 앞에서만 줄을 바꾼다.
+    function overviewColumn() {
+      const [first, second] = partName.split('·');
+      return group('span', 'sa-overview-name', span(first), el('wbr'), span('·' + second));
     }
     // 수집에 문제가 있거나 이번 주 기록이 필요하면 시각 대신 해당 신호만 보인다.
     function siteRow(c) {
@@ -313,8 +329,8 @@
           name.append(group('span', 'sa-danger', icon('error'), span('노출 급감')));
         }
         tr.append(
-          group('td', 'sa-volume', span('구글 노출', 'sa-mobile'), box('sa-volume-line', el('strong', '', number(cur.imp)), delta)),
-          group('td', 'sa-part', span('그중 AI', 'sa-mobile'), c.sum.aiNone ? attr(span('–', 'sa-muted'), { title: c.sum.aiWhy }) : el('strong', '', number(cur.ai))),
+          group('td', 'sa-volume', span(metricLabel('imp'), 'sa-mobile'), box('sa-volume-line', el('strong', '', number(cur.imp)), delta)),
+          group('td', 'sa-part', group('span', 'sa-mobile', overviewColumn()), c.sum.aiNone ? span('자료 없음', 'sa-muted') : el('strong', '', number(cur.ai))),
           fixes, run);
       } else {
         // 연결은 됐는데 받은 숫자가 없는 곳은 서버가 준 이유(구글 자료 없음 등)를 그대로 보인다.
@@ -334,17 +350,17 @@
     function list() {
       const rows = [...sites].sort((a, b) => priority(b) - priority(a) || activeIssues(b).length - activeIssues(a).length);
       const add = button('홈페이지 추가', () => openDialog('add'), primary, 'plus');
-      const intro = box('', el('h1', '', '검색·AI 노출'), el('p', '', '홈페이지가 구글과 AI 답변에 나온 기록'));
+      const intro = box('sa-heading', el('h1', '', '검색·AI 노출'));
       page.append(group('header', 'mi-head sa-list-head', intro, rows.length && add));
       if (!rows.length) {
         page.append(panel(box('sa-empty', icon('site'), title('등록한 홈페이지가 없습니다'), add)));
         return;
       }
       const pending = rows.filter(need);
-      const table = attr(el('table', 'mi-table sa-sites'), { 'aria-label': '홈페이지별 검색·AI 노출' });
-      const cols = ['광고주', '상태', '구글 노출', '그중 AI', '고칠 것', '수집', ''];
+      const table = attr(el('table', 'mi-table sa-sites'), { 'aria-label': '홈페이지별 구글 검색 노출' });
+      const cols = ['광고주', '상태', metricLabel('imp'), overviewColumn(), '고칠 것', '수집', ''];
       const body = el('tbody');
-      table.append(group('thead', '', group('tr', '', ...cols.map(text => attr(el('th', '', text), { scope: 'col' })))), body);
+      table.append(group('thead', '', group('tr', '', ...cols.map(label => attr(group('th', '', label), { scope: 'col' })))), body);
       const tabs = box('sa-tabs');
       function show(which) {
         filter = which;
@@ -360,8 +376,9 @@
       show(filter);
       const sample = rows.find(c => c.cur.length) || rows[0];
       const period = short(windowStart(sample)) + ' – ' + short(windowEnd(sample));
-      const range = group('span', 'sa-range', icon('calendar'), span('28일간'));
-      attr(range, { title: period, 'aria-label': '최근 28일 ' + period });
+      const periodDays = Math.round((Date.parse(windowEnd(sample)) - Date.parse(windowStart(sample))) / DAY_MS) + 1;
+      const range = group('span', 'sa-range', icon('calendar'), span(periodDays + '일'));
+      attr(range, { title: period, 'aria-label': '최근 ' + periodDays + '일 ' + period });
       page.append(group('section', 'mi-card sa-list', box('sa-list-tools', tabs, range), table));
     }
 
@@ -391,20 +408,24 @@
       const workDays = c.works.filter(w => w.done && (!publicView || w.pub));
       const tasks = c.cur.map(r => workDays.filter(w => w.d === r.d).map(w => w.t));
       const hasFlags = tasks.some(list => list.length);
-      const labels = publicView ? { imp: '구글에 보인 횟수', clk: '눌러서 들어온 횟수' } :
-        { imp: '구글 노출', clk: '구글 클릭', ai: '구글 AI 노출' };
-      const toggle = publicView && switcher([['imp', '보인 횟수'], ['clk', '들어온 횟수']], metric, key => { metric = key; draw(); });
+      const seriesLabel = key => searchKeys[key] ? partName : searchName;
+      const publicMetrics = { imp: '보인 횟수', clk: '들어온 횟수' };
+      const chartLabel = key => publicView ? searchName + ' ' + publicMetrics[key] : metricLabel(key);
+      const toggle = publicView && switcher(Object.entries(publicMetrics), metric, key => { metric = key; draw(); });
       if (toggle) {
-        for (const [i, key] of ['imp', 'clk'].entries()) attr(toggle.children[i], { title: labels[key], 'aria-label': labels[key] });
+        for (const [i, key] of Object.keys(publicMetrics).entries()) attr(toggle.children[i], { title: chartLabel(key), 'aria-label': chartLabel(key) });
       }
-      const aiDetail = metric === 'ai' && box('sa-ai-extra', span('AI 클릭 ' + count(c.sum.cur.aic)),
-        span('클릭률 ' + c.sum.cur.aictr + '%'), c.sum.aiWhy && span(c.sum.aiWhy, 'sa-muted'));
-      frame.append(box('sa-chart-bar', toggle, box('sa-readout', legend, tip), aiDetail), mode);
+      frame.append(box('sa-chart-bar', toggle, box('sa-readout', legend, tip)), mode);
       function draw() {
         const rows = c.cur, len = rows.length;
-        const includeAI = metric === 'imp' && !c.sum.aiNone;
-        const label = labels[metric];
-        const max = Math.max(...rows.map(item => item[metric] || 0));
+        // 두 지면의 같은 지표를 같은 축에 놓고, 고른 지면의 선과 날짜 점을 강조한다.
+        const totalKey = searchKeys[metric] || metric;
+        const series = [totalKey];
+        if (!c.sum.aiNone && (!publicView || metric === 'imp')) series.push(totalKey === 'imp' ? 'ai' : 'aic');
+        const label = chartLabel(metric);
+        const dayLabel = r => date(r.d) + ' · ' + (publicView ? publicMetrics : metricNames)[metric];
+        const seriesKey = key => 'sa-series-key ' + (key === totalKey ? 'sa-total-key' : 'sa-area-key') + (key === metric ? ' sa-focus-key' : '');
+        const max = Math.max(...rows.map(item => item[totalKey] || 0));
         const interval = Math.max(1, max / (max > 20 ? 3 : 4));
         const unit = 10 ** Math.floor(Math.log10(interval));
         const step = unit * [1, 2, 4, 5, 10].find(n => n * unit >= interval);
@@ -412,9 +433,9 @@
         const x = i => (i + .5) * 100 / len, y = v => 100 - (v / top * 100);
         const plot = box('sa-plot'), axis = box('sa-axis');
         tip.hidden = true;
-        legend.replaceChildren();
-        if (includeAI) legend.append(span('그중 AI', 'sa-area-key'));
+        legend.replaceChildren(...series.map(key => span(seriesLabel(key), seriesKey(key))));
         if (hasFlags) legend.append(group('span', 'sa-flag-key', icon('flag'), span(publicView ? '작업한 날' : '작업일')));
+        if (searchKeys[metric] && c.sum.aiWhy && !(c.sum.why || '').includes(c.sum.aiWhy)) legend.append(span(c.sum.aiWhy, 'sa-ai-why'));
         for (let i = 0; i <= top; i += step) {
           const line = box('sa-gridline', span(number(i)));
           line.style.top = y(i) + '%';
@@ -425,7 +446,6 @@
         for (const [offset, opacity] of [[0, .105], [1, .008]]) wash.append(svg('stop', { offset, 'stop-color': 'var(--sa-blue)', 'stop-opacity': opacity }));
         defs.append(wash);
         art.append(defs);
-        const whole = includeAI ? [metric, 'ai'] : [metric];
         let i = 0;
         while (i < len) {
           const start = i, segment = rows[i].pre ? 'pre' : rows[i].miss ? 'miss' : 'data';
@@ -443,13 +463,13 @@
             plot.append(gap);
             continue;
           }
-          for (const key of whole) {
+          for (const key of series) {
             let d = '';
             for (let k = start; k < i; k++) d += (k === start ? 'M' : ' L') + (x(k) * 10) + ' ' + (y(rows[k][key] || 0) * 3);
             const area = d + ' L' + (x(i - 1) * 10) + ' 300 L' + (x(start) * 10) + ' 300Z';
-            const total = key === metric;
+            const total = key === totalKey, active = key === metric;
             art.append(svg('path', { d: area, fill: total ? 'url(#sa-wash)' : 'var(--sa-blue)', 'fill-opacity': total ? 1 : .16 }),
-              svg('path', { d, stroke: 'var(--sa-blue)', 'stroke-width': total ? 2 : 1, 'stroke-opacity': total ? 1 : .48,
+              svg('path', { d, stroke: 'var(--sa-blue)', 'stroke-width': active ? 2 : 1, 'stroke-opacity': active ? 1 : .48,
                 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round', fill: 'none' }));
           }
         }
@@ -459,8 +479,7 @@
         const missingLabel = publicView ? '아직 받지 못한 날' : '수집 못 함';
         const readings = rows.map(r => {
           if (r.pre || r.miss) return [span(r.pre ? '등록 전' : missingLabel)];
-          const total = group('span', '', span(label + ' '), span(count(r[metric] || 0)));
-          return includeAI ? [total, span('그중 AI ' + count(r.ai || 0))] : [total];
+          return series.map(key => group('span', seriesKey(key), span(seriesLabel(key) + ' '), el('b', '', count(r[key] || 0))));
         });
         const caution = attr(note('작업한 날입니다. 오르내린 이유가 아닐 수 있습니다.'), { role: 'status' });
         const names = box('sa-tip-names');
@@ -473,7 +492,7 @@
         }
         function reveal(index) {
           const r = rows[index], titles = tasks[index];
-          tip.replaceChildren(el('strong', '', date(r.d)), ...readings[index]);
+          tip.replaceChildren(el('strong', '', dayLabel(r)), ...readings[index]);
           if (r.none || titles.length) tip.append(box('sa-tip-extra',
             r.none && span('구글 자료 없음'), titles.length && span('작업 · ' + titles.join(' / '), 'sa-tip-task')));
           caution.hidden = !(publicView && pinned === index && titles.length);
@@ -486,7 +505,7 @@
         }
         for (const [idx, r] of rows.entries()) {
           const titles = tasks[idx];
-          const lines = [date(r.d), ...readings[idx].map(value => value.textContent)];
+          const lines = [dayLabel(r), ...readings[idx].map(value => value.textContent)];
           if (r.none) lines[1] += ' · 구글 자료 없음';
           titles.forEach(t => lines.push('작업 · ' + t));
           const day = attr(button('', () => {
@@ -520,7 +539,8 @@
           days.push(day);
           plot.append(day);
         }
-        for (const tick of (publicView ? [0, 14, 27] : [0, 7, 14, 21, 27])) {
+        const ticks = publicView ? [0, Math.floor(len / 2), len - 1] : [0, 1, 2, 3].map(i => Math.floor(i * len / 4)).concat(len - 1);
+        for (const tick of new Set(ticks)) {
           if (!rows[tick]) continue;
           const mark = span(short(rows[tick].d));
           mark.style.left = x(tick) + '%';
@@ -541,8 +561,9 @@
 
     // ───────── 상세: 숫자 띠와 표
 
+    // AI 클릭은 서버가 그 전 기간과 견준 값을 주지 않는다.
     function change(sum, key) {
-      if (key === 'ai' ? !sum.aiCompare : !sum.compare) return null;
+      if (key === 'aic' || (key === 'ai' ? !sum.aiCompare : !sum.compare)) return null;
       if (key === 'pos') return sum.prev.pos == null ? null : span('그 전 ' + sum.prev.pos + '위', 'sa-prev');
       const delta = key === 'ai' ? sum.aiDiff : sum.diff[key];
       const pct = key === 'ai' ? sum.aiPct : key === 'ctr' ? 0 : sum.pct[key];
@@ -551,50 +572,61 @@
       const direction = delta > 0 ? '+' : '−';
       const amount = key === 'ctr' ? Math.abs(delta) + '%p' : Math.abs(pct) + '%';
       const label = span(direction + amount, delta > 0 ? 'sa-rise' : 'sa-fall');
-      label.title = '그 전 28일 대비 ' + direction + number(Math.abs(delta)) + (key === 'ctr' ? '%p' : '번');
+      label.title = direction + number(Math.abs(delta)) + (key === 'ctr' ? '%p' : '번');
       return label;
     }
     function performance(c, table) {
       const s = c.sum, n = numbers(c);
+      const searchHead = reason => box('sa-group-head', title(searchName), sourceTag('서치콘솔'), reason && span(reason, 'sa-reason'));
       if (!n) {
         // 연결은 됐는데 받은 숫자가 없는 곳: 칸은 – 로 두고 서버가 준 이유 한 줄만 보인다.
-        const blank = box('sa-figures sa-no-compare', ...['노출', '클릭', '그중 AI 노출', '클릭률', '평균 순위'].map(label =>
-          box('sa-figure', span(label, 'sa-label'), group('span', 'sa-number', el('strong', 'sa-value', '–')))));
-        const empty = panel(blank, s.why && span(s.why, 'sa-reason'));
+        const blank = key => box('sa-figure', group('span', 'sa-figure-label', span(metricNames[key], 'sa-label')),
+          group('span', 'sa-number', el('strong', 'sa-value', '–')));
+        const empty = panel(box('sa-figures',
+          group('section', 'sa-search', searchHead(s.why), box('sa-metrics', ...['imp', 'clk', 'ctr', 'pos'].map(blank))),
+          group('section', 'sa-overview', box('sa-group-head', title(overviewName), span(' · 자료 없음', 'sa-missing')))));
         empty.classList.add('sa-performance');
         return empty;
       }
-      const why = !s.compare && !s.miss && s.why && span(s.why.split(' · ').at(-1), 'sa-reason');
-      const figures = box(s.compare ? 'sa-figures' : 'sa-figures sa-no-compare'), graph = box('sa-trend');
+      const comparison = s.compare ? '그 전 ' + s.days + '일 대비' : s.miss || !s.why ? '' : s.why.split(' · ').at(-1);
+      const figures = box('sa-figures'), graph = box('sa-trend');
       const buttons = new Map();
       function selectMetric(key) {
         metric = key;
         for (const [k, b] of buttons) b.setAttribute('aria-pressed', k === key);
-        if (why) why.hidden = key === 'ai' && why.textContent === s.aiWhy;
         graph.replaceChildren(chart(c, false));
         table.showMetric(key);
       }
-      // 클릭률·평균 순위는 기간 요약이다. 원자료에 일별 횟수가 있는 세 항목만 전환한다.
-      for (const [key, label, value] of [
-        ['imp', '노출', count(n.imp)], ['clk', '클릭', count(n.clk)], ['ai', '그중 AI 노출', s.aiNone ? '–' : count(n.ai)],
-        ['ctr', '클릭률', n.ctr == null ? '–' : n.ctr + '%'], ['pos', '평균 순위', n.pos == null ? '–' : n.pos + '위']
-      ]) {
-        const missing = key === 'ai' && s.aiNone;
-        const selectable = !missing && ['imp', 'clk', 'ai'].includes(key);
+      // 클릭률·평균 순위는 기간 요약이다. 원자료에 일별 횟수가 있는 항목만 그래프로 바꿔 본다.
+      function figure(key) {
+        const value = key === 'ctr' ? (n.ctr == null ? '–' : n.ctr + '%') : key === 'pos' ? (n.pos == null ? '–' : n.pos + '위') : count(n[key] || 0);
+        const of = searchKeys[key] && count(n[searchKeys[key]]) + ' 중';
+        const selectable = key !== 'ctr' && key !== 'pos';
         const cell = selectable ? button('', () => selectMetric(key), 'sa-figure') : box('sa-figure');
+        const delta = change(s, key);
+        cell.append(group('span', 'sa-figure-label', span(metricNames[key], 'sa-label'), of && span(of, 'sa-of')),
+          group('span', 'sa-number', el('strong', 'sa-value', value), delta));
         if (selectable) {
-          cell.title = label + ' 그래프';
-          cell.setAttribute('aria-controls', 'sa-trend');
+          attr(cell, { 'aria-controls': 'sa-trend', 'aria-label': [metricLabel(key), of, value, delta?.textContent].filter(Boolean).join(' '),
+            title: metricLabel(key) + ' 그래프' });
           buttons.set(key, cell);
         }
-        cell.append(span(label, 'sa-label'), group('span', 'sa-number', el('strong', 'sa-value', value),
-          missing ? span(s.aiWhy, 'sa-prev') : change(s, key)));
-        figures.append(cell);
+        return cell;
       }
+      const search = group('section', 'sa-search', searchHead(comparison), box('sa-metrics', ...['imp', 'clk', 'ctr', 'pos'].map(figure)));
+      const overview = group('section', 'sa-overview', box('sa-group-head', title(overviewName),
+        s.aiNone && span(' · 자료 없음', 'sa-missing')), !s.aiNone && box('sa-metrics', figure('ai'), figure('aic')));
+      figures.append(search, overview);
       graph.id = 'sa-trend';
       selectMetric(buttons.has(metric) ? metric : 'imp');
-      const card = panel(figures, why, graph);
+      const card = panel(figures, graph);
       card.classList.add('sa-performance');
+      return card;
+    }
+    // 애널리틱스 연결이 생기기 전까지는 자리만 둔다(눌러도 끝이 없는 단추를 두지 않는다).
+    function visits() {
+      const card = panel(box('sa-connect-visits', title(visitsName), span('준비 중')));
+      card.classList.add('sa-visits');
       return card;
     }
     function rankings(items, label, total, { key = 'imp', publicView = false, withPos = !publicView, expanded = false } = {}) {
@@ -656,13 +688,15 @@
         ranking = key;
         area.replaceChildren(rankings(c[key], key === 'queries' ? '검색어' : '쪽', total, { key: metric, expanded }));
       }
-      const tabs = switcher([['queries', '많이 나온 검색어'], ['pages', '많이 나온 쪽']], ranking, fill, 'sa-tabs');
+      const tabs = switcher([['queries', queriesName], ['pages', '많이 나온 쪽']], ranking, fill, 'sa-tabs');
       const card = panel(tabs, area);
       card.classList.add('sa-popular');
       function showMetric(key) {
-        if (key === 'ai') {
+        if (searchKeys[key]) {
           const aiTotal = { imp: total.ai, clk: total.aic };
-          card.replaceChildren(head(title('AI에 많이 나온 쪽')), rankings(c.aipages, '쪽', aiTotal, { withPos: false }));
+          const pages = rankings(c.aipages, '쪽', aiTotal, { key: searchKeys[key], withPos: false });
+          pages.append(note('질문 내용은 구글이 제공하지 않습니다'));
+          card.replaceChildren(head(title(overviewName + '에 많이 나온 쪽')), pages);
         } else {
           if (tabs.parentElement !== card) card.replaceChildren(tabs, area);
           fill(ranking);
@@ -734,7 +768,7 @@
       return card;
     }
 
-    // ───────── 상세: AI에게 직접 물어본 기록
+    // ───────── 상세: 직접 확인 기록(사람이 AI 에 물어보고 적은 것)
 
     function answerMark(c, log) {
       const label = [log.name ? '이름 나옴' : '이름 없음', log.cite ? '출처로 쓰임' : '출처 아님'].join(' · ');
@@ -778,7 +812,7 @@
     }
     // Only administrators get the individual questions. Both views use the supplied totals.
     function answers(c, publicView = false) {
-      if (!c.logs.length) return note('아직 직접 물어본 기록이 없습니다.');
+      if (publicView && !c.logs.length) return note('아직 직접 물어본 기록이 없습니다.');
       const area = box('sa-answers');
       function score(text, value, total) {
         const bar = span('', 'sa-mini-bar');
@@ -793,20 +827,27 @@
               span(count(result.cite) + ' 홈페이지를 근거로 씀'))));
           continue;
         }
-        if (!c.logs.some(l => l.ai === ai)) {
-          area.append(box('sa-unasked', el('strong', '', ai), span('아직 안 물어봄', 'sa-muted')));
-          continue;
+        const line = box('sa-answer-item');
+        if (c.logs.some(l => l.ai === ai)) {
+          const tally = result?.total ? box('sa-answer-counts', span(count(result.total) + ' 중'),
+            score('이름', result.name, result.total), score('출처', result.cite, result.total)) : span('기록 없음', 'sa-muted');
+          const summary = group('summary', 'sa-answer-line', el('strong', '', ai), tally, icon('down'));
+          line.append(group('details', 'sa-fold sa-answer', summary, questionHistory(c, ai)));
+        } else {
+          line.append(box('sa-unasked', el('strong', '', ai), span('아직 안 물어봄', 'sa-muted')));
         }
-        const tally = result?.total ? box('sa-answer-counts', span(count(result.total) + ' 중'),
-          score('이름', result.name, result.total), score('출처', result.cite, result.total)) : span('기록 없음', 'sa-muted');
-        const summary = group('summary', 'sa-answer-line', el('strong', '', ai), tally, icon('down'));
-        area.append(group('details', 'sa-fold sa-answer', summary, questionHistory(c, ai)));
+        area.append(line);
       }
       return area.children.length ? area : note(c.logs.length ? '최근 4주 기록이 없습니다.' : '아직 직접 물어본 기록이 없습니다.');
     }
     function recordPanel(c) {
       const record = button('기록하기', () => openDialog(c.questions.length ? 'log' : 'questions', c), secondary, 'plus');
-      const card = panel(head(box('sa-heading', title('AI에게 직접 물어본 기록'), span('최근 4주', 'sa-muted'), askDue(c) && span('이번 주 기록 전', 'sa-due')), record), answers(c));
+      // 기본은 접어 둔다. 접힌 줄에는 이름과 마지막으로 기록한 날만 보인다.
+      const latest = isDay(c.sum.lastAsk) ? c.sum.lastAsk : '';
+      const stamp = latest ? attr(el('time', 'sa-muted', '마지막 ' + date(latest)), { datetime: latest }) : span('기록 없음', 'sa-muted');
+      const summary = group('summary', '', title(recordsName), stamp, icon('down'));
+      const tools = head(box('sa-heading', span('최근 4주', 'sa-muted'), askDue(c) && span('이번 주 기록 전', 'sa-due')), record);
+      const card = panel(group('details', 'sa-fold sa-record', summary, tools, answers(c)));
       card.id = 'sa-logs';
       return card;
     }
@@ -838,17 +879,17 @@
         return '';
       }
     }
-    function publicWorkName(c, w) {
-      const href = workHref(c, w.url);
-      return href ? attr(el('a', 'sa-work-text', w.t), { href, target: '_blank', rel: 'noopener noreferrer' }) :
-        span(w.t, 'sa-work-text');
+    function pageLink(c, label, url) {
+      const href = workHref(c, url);
+      return href ? attr(el('a', 'sa-work-text', label), { href, target: '_blank', rel: 'noopener noreferrer' }) :
+        span(label, 'sa-work-text');
     }
     function workList(c, items, publicView) {
       const list_ = el('ul', 'sa-work-list');
       for (const w of items) {
         const time = attr(el('time', '', short(w.d)), { datetime: w.d });
         if (publicView) {
-          list_.append(group('li', w.done ? '' : 'sa-future', time, publicWorkName(c, w)));
+          list_.append(group('li', w.done ? '' : 'sa-future', time, pageLink(c, w.t, w.url)));
           continue;
         }
         const address = w.url && attr(button('', () => toast(w.url), 'sa-icon-button sa-work-link', 'link'),
@@ -993,7 +1034,7 @@
       if (table) {
         // 양쪽 표를 따로 펼쳐도 반대쪽에 빈 행이 생기지 않도록 독립된 두 열을 쓴다.
         if (state === 'mismatch') page.append(panel(mismatch(c)));
-        page.append(performance(c, table), box('sa-columns', box('sa-stack', table.card, log), box('sa-stack', checks, work)));
+        page.append(performance(c, table), box('sa-columns', box('sa-stack', table.card, visits(), log), box('sa-stack', checks, work)));
       } else {
         page.append(c.paused || state === 'perm' || state === 'mismatch' ? noAccess(c) : performance(c), checks, box('sa-columns', log, work));
       }
@@ -1004,27 +1045,27 @@
     function publicHeader(c) {
       const { cur, compare, why, diff, miss, days, pct } = c.sum;
       const start = firstOf(c), end = lastOf(c), opening = windowStart(c);
-      const range = miss ? date(start) + '~' + date(end) + ',' : start !== opening ? date(start) + '부터 ' + days + '일 동안' : '최근 ' + days + '일 동안';
-      const h = group('h1', '', span(range + ' 구글에서 '),
+      const range = miss ? date(start) + '~' + date(end) + ',' : '최근 ' + days + '일';
+      const h = group('h1', '', span(range + ' 구글 검색에서 '),
         group('span', 'sa-phrase', el('strong', '', count(cur.imp)), ' 보였고 '),
         group('span', 'sa-phrase', el('strong', '', count(cur.clk)), ' 눌렸습니다.'));
       let summary = why;
       if (miss) summary = date(c.cur.find(r => r.miss).d) + '부터는 구글 숫자를 아직 받지 못했습니다.';
       else if (start !== opening) summary = why.split(' · ').at(-1) + ' 보여드립니다.';
       else if (compare) {
-        summary = diff.imp === 0 ? '그 전 28일과 같은 횟수로 보였습니다.' :
-          (diff.imp > 0 ? '▲' : '▼') + ' 그 전 28일보다 ' + count(Math.abs(diff.imp)) + (pct.imp == null ? ' ' : '(약 ' + Math.abs(pct.imp) + '%) ') +
+        summary = diff.imp === 0 ? '그 전 ' + days + '일과 같은 횟수로 보였습니다.' :
+          (diff.imp > 0 ? '▲' : '▼') + ' 그 전 ' + days + '일보다 ' + count(Math.abs(diff.imp)) + (pct.imp == null ? ' ' : '(약 ' + Math.abs(pct.imp) + '%) ') +
           (diff.imp > 0 ? '더' : '덜') + ' 보였습니다';
       }
       const comparison = span(summary, 'sa-sentence' + (compare && diff.imp ? (diff.imp > 0 ? ' sa-rise' : ' sa-fall') : ''));
-      const brand = attr(el('strong', '', c.name), { title: c.site, 'aria-label': c.name + ' ' + c.site });
+      const brand = attr(el('strong', '', c.site), { title: c.name, 'aria-label': c.name + ' ' + c.site });
       const meta = box('sa-brand-line', brand, !miss && span(date(end) + '까지', 'sa-range'));
       if (c.paused) meta.append(span('연결 일시 중지', 'sa-muted'));
       const intro = group('header', 'sa-public-head', meta, h, comparison);
       if (!c.sum.aiNone) {
         const track = attr(box('sa-meter', span('')), { 'aria-hidden': true });
         track.firstElementChild.style.width = (cur.imp ? 100 * cur.ai / cur.imp : 0) + '%';
-        intro.append(box('sa-included', group('span', '', count(cur.imp) + ' 중 구글 AI 답변에 ', el('strong', '', count(cur.ai))), track));
+        intro.append(box('sa-included', group('span', '', count(cur.imp) + ' 중 AI 개요·AI 모드에 ', el('strong', '', count(cur.ai))), track));
       }
       return intro;
     }
@@ -1038,9 +1079,9 @@
       const report = panel(chart(c, true));
       report.classList.add('sa-report');
       page.append(group('section', 'mi-card sa-summary', publicHeader(c), publicWorks(c)), report);
-      const queries = disclosure('많이 나온 검색어', rankings(c.queries, '검색어', c.sum.cur, { publicView: true }));
-      const ai = disclosure('저희가 AI에 물어본 결과', box('sa-public-ai', answers(c, true)));
-      ai.firstElementChild.firstElementChild.append(span('최근 4주', 'sa-range'));
+      const queries = disclosure(queriesName, rankings(c.queries, '검색어', c.sum.cur, { publicView: true }));
+      const ai = disclosure('저희가 AI에 직접 물어본 결과', box('sa-public-ai', answers(c, true)));
+      ai.firstElementChild.firstElementChild.append(c.logs.length ? span('최근 4주', 'sa-range') : span('기록 없음', 'sa-range sa-empty-stamp'));
       page.append(group('section', 'mi-card sa-extras', queries, ai, disclosure('홈페이지 점검', audit(c, true))));
     }
 
@@ -1577,19 +1618,33 @@
     }
     function instructions(c) {
       const why = c.sum.aiWhy || '';
-      const aiInfo = c.sum.aiNone ? why + '.' : why ? (c.cur.some(d => d.pre) ? '' : '구글이 11월 9~11일 AI 숫자를 적게 세어 ') + why + ' 보여줍니다.' : '';
+      const aiInfo = c.sum.aiNone ? why + '.' : why ? (c.cur.some(d => d.pre) ? '' : '11월 9~11일 과소 집계로 ') + why + ' 보여줍니다.' : '';
+      // 묶음 이름 아래에 한 줄씩. 직접 확인 기록에는 왜 손으로 적는지를 서비스별로 덧붙인다.
       const steps = [
-        ['구글에서', '최근 28일과 그 전 28일을 비교합니다. 구글 숫자는 2~3일 늦게 확정됩니다. 평균 순위는 작을수록 좋습니다. 노출이 30% 이상 줄면 ‘확인할 곳’에 올라옵니다.'],
-        ['구글 AI 답변에서', ('구글 AI 숫자는 웹 검색 기준이며 전체 노출에 포함됩니다. 질문 내용은 구글이 제공하지 않습니다. ' + aiInfo).trim()],
-        ['그래프 읽기', '노출·클릭·그중 AI 노출을 골라 볼 수 있습니다. 날짜를 누르면 값이 고정됩니다. 좌우 방향키로 날짜를 옮깁니다. 깃발은 작업한 날, 빗금은 수집하지 못한 날입니다. 구글 날짜는 미국 시간이라 작업한 날과 하루 다를 수 있습니다.'],
-        ['AI에게 직접 물어본 기록', '새 대화에서 문장 그대로 묻습니다. 공개된 정보로만 질문하세요. 이름과 출처는 따로 기록하며 안 물은 질문은 횟수에서 뺍니다.'],
+        [searchName, '구글 숫자는 2~3일 늦게 확정됩니다. 평균 순위는 작을수록 좋습니다. 노출이 30% 이상 줄면 ‘확인할 곳’에 올라옵니다.'],
+        [overviewName, ('두 서비스의 합계는 구글 검색에 포함됩니다. 질문 내용은 구글이 제공하지 않습니다. ' + aiInfo).trim()],
+        ['그래프 읽기', '노출과 클릭을 골라 볼 수 있습니다. 날짜를 누르면 값이 고정됩니다. 좌우 방향키로 날짜를 옮깁니다. 깃발은 작업한 날, 빗금은 수집하지 못한 날입니다. 구글 날짜는 미국 시간이라 작업한 날과 하루 다를 수 있습니다.'],
+        [visitsName, 'AI 서비스의 답변에서 링크를 눌러 홈페이지로 들어온 횟수 · 준비 중'],
+        [recordsName, '새 대화에서 문장 그대로 묻습니다. 공개된 정보로만 질문하세요. 이름과 출처는 따로 기록하며 안 물은 질문은 횟수에서 뺍니다.',
+          '챗GPT·퍼플렉시티 · 자동으로 묻는 것은 유료라 하지 않음',
+          '제미나이 · 구글 약관의 분석 제한',
+          '네이버 AI 브리핑 · 공식 연결 못 찾음'],
         ['작업 기록', (publicOn() ? '광고주에게 보이기를 체크한 작업만 공유합니다. ' : '') + '끝낸 일로 저장하거나 완료하기를 누르면 한 일에 표시됩니다.']
       ];
-      dialog.append(box('sa-help', ...steps.map(([t, s]) => box('', el('strong', '', t), el('p', '', s)))),
+      dialog.append(box('sa-help', ...steps.map(([t, ...lines]) => box('', el('strong', '', t), ...lines.map(note)))),
         box('sa-footer', button('닫기', closeDialog, primary)));
     }
     function connection(c) {
-      dialog.append(box('sa-dialog-site', el('strong', '', c.name), span(c.site, 'sa-address'), badge(c)));
+      const state = connectionState(c);
+      // 서치콘솔 줄 바로 아래에 어디까지 받았는지와 오류를 둔다.
+      const search = box('sa-dialog-site', span('서치콘솔'), badge(c));
+      if (!c.paused && (numbers(c) || !unlinked(c))) {
+        const until = numbers(c) && date(lastOf(c)) + '까지 수집';
+        const line = [c.kind, until || c.sum.why].filter(Boolean).join(' · ');
+        if (line) search.append(note(line));
+        if (c.err) search.append(note(c.err));
+      }
+      dialog.append(box('sa-dialog-site', el('strong', '', c.name), span(c.site, 'sa-address')), search);
       if (c.paused) {
         const save = form('다시 연결', [note('남아 있는 기록에서 수집을 다시 시작합니다.')], async fail => {
           const result = await submitTo('resume', { id: c.id }, save, fail);
@@ -1598,7 +1653,6 @@
         });
         return;
       }
-      const state = connectionState(c);
       const actions = box('sa-footer', button('닫기', closeDialog, secondary));
       if (state === 'perm') {
         const mail = agencyAccount();
@@ -1607,10 +1661,6 @@
         if (mail) dialog.append(box('sa-invitation', row(el('strong', '', '광고주 안내'), copyButton('안내 글 복사', message)), note(message)));
         actions.append(button('연결 확인', e => refresh(c, e.currentTarget), primary));
       } else if (state === 'mismatch') dialog.append(mismatch(c));
-      else {
-        const until = numbers(c) && date(lastOf(c)) + '까지 수집';
-        dialog.append(note([c.kind, until || c.sum.why].filter(Boolean).join(' · ')), note(c.err || '구글 권한이 연결되어 있습니다.'));
-      }
       if (!client && !unlinked(c)) actions.append(link('상세 보기', () => { closeDialog(); go('client', c.id); }, primary + ' sa-button'));
       dialog.append(actions);
     }
@@ -1665,7 +1715,7 @@
       }
     }
     function openDialog(kind, c = client, context) {
-      const names = { more: '더보기', log: 'AI 답변 기록하기', questions: '질문 고치기', 'edit-log': 'AI 답변 고치기',
+      const names = { more: '더보기', log: recordsName, questions: '질문 고치기', 'edit-log': '직접 확인 기록 고치기',
         work: context ? '작업 고치기' : '작업 추가', add: '홈페이지 추가', help: '사용 방법', publish: '광고주에게 보이기',
         connect: '연결 상태', match: '구글 주소로 바꾸기', address: '주소 고치기', stop: '연결 끊기', erase: '기록 지우기', 'delete-work': '작업 지우기' };
       if (phase !== 'ready' || !Object.hasOwn(names, kind) || (!c && kind !== 'add')) return;
@@ -1724,7 +1774,11 @@
     // 창을 그대로 둔 채 뒤 화면만 새 자료로 다시 그린다.
     function behind() {
       const top = window.scrollY;
+      // 펼쳐 둔 기록은 그대로 둔다. 기록·질문 창 뒤에서는 방금 적은 것이 보이게 펼친다.
+      const unfolded = page.querySelector('.sa-record')?.open || ['sa-log', 'sa-questions'].some(name => dialog.classList.contains(name));
       paint();
+      const record = unfolded && page.querySelector('.sa-record');
+      if (record) record.open = true;
       window.scrollTo(0, top);
       if (!lastFocus?.isConnected) lastFocus = byId('sa-logs')?.querySelector('button') || page.querySelector('button,a');
     }
@@ -1734,6 +1788,8 @@
       render(true);
       window.scrollTo(0, top);
       const part = anchor && byId(anchor);
+      const record = anchor === 'sa-logs' && part && part.querySelector('.sa-record');
+      if (record) record.open = true;
       const mark = log && answerButtons.get(logKey(log));
       if (mark) {
         mark.closest('details').open = true;

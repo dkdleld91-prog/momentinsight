@@ -5,7 +5,7 @@
 import { isIP } from "node:net";
 import { normalizeRelatedKeyword } from "./category-source-utils.mjs";
 import {
-  PUBLIC_DAILY_LIMIT_MESSAGE, PUBLIC_RELATED_LIMITS, PublicRelatedLimitError, consumePublicDailyLimit, createPublicRateConsumer,
+  PUBLIC_DAILY_LIMIT_MESSAGE, PUBLIC_RELATED_LIMITS, PublicRelatedLimitError, consumePublicDailyLimit, createPublicRateConsumer, publicKeywordClosed,
 } from "./public-related-keywords.mjs";
 import { createRelatedKeywordSource } from "./related-keyword-source.mjs";
 
@@ -34,11 +34,6 @@ export function keywordLookupFailure(reason, retryAfter) {
     ...(status === 405 ? { allow: "GET" } : {}),
     ...(retryAfter ? { "retry-after": String(retryAfter) } : {}),
   });
-}
-
-// 끄기: 환경 값 MI_PUBLIC_KEYWORD_ENABLED 가 false 일 때만 닫는다(없거나 다른 값이면 열림).
-export function publicKeywordClosed(env = process.env) {
-  return String(env.MI_PUBLIC_KEYWORD_ENABLED ?? "").trim().toLowerCase() === "false";
 }
 
 // 입력 규칙은 /api/public/related-keywords 와 같다: 하나만, 60자 이내, 제어문자 거절, 앞뒤·연속 공백 정리.

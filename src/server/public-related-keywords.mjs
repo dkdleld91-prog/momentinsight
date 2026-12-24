@@ -7,6 +7,10 @@ const RATE_TIMEOUT_MS = 1500;
 const NAMESPACE = "public-related:v1";
 export const PUBLIC_RELATED_LIMITS = Object.freeze({ ipMinute: 5, ipHour: 30, ipDay: 15, globalHour: 100, sourceMinute: 6 });
 export const PUBLIC_DAILY_LIMIT_MESSAGE = "하루 조회 횟수를 모두 사용했습니다. 첫 조회부터 24시간이 지나면 다시 조회할 수 있습니다.";
+// 끄기: 환경 값 MI_PUBLIC_KEYWORD_ENABLED 가 false 일 때만 닫는다(없거나 다른 값이면 열림). 로그인 없는 두 조회 주소가 함께 닫힌다.
+export function publicKeywordClosed(env = process.env) {
+  return String(env.MI_PUBLIC_KEYWORD_ENABLED ?? "").trim().toLowerCase() === "false";
+}
 const serverSecret = env => String(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
 export class PublicRelatedLimitError extends Error {
@@ -91,6 +95,7 @@ export function createPublicRelatedKeywordsHandler({ env = process.env, fetchImp
   });
   return async function handle(request, { clientIp = "" } = {}) {
     if (request.method !== "GET") return response({ ok: false, reason: "method_not_allowed", message: "GET 요청만 가능합니다." }, 405);
+    if (publicKeywordClosed(env)) return response({ ok: false, reason: "closed", message: "키워드 조회를 잠시 닫아 두었습니다." }, 503);
     const url = new URL(request.url);
     const raw = url.searchParams.getAll("keyword");
     if (raw.length !== 1 || raw[0].length > 360 || raw[0].normalize("NFC").replace(/\s+/gu, " ").trim().length > 60

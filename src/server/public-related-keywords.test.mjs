@@ -240,3 +240,12 @@ test("private session gates remain present and public adapter exposes only expli
   const adapter = fs.readFileSync("api/public/[resource].mjs", "utf8");
   assert.match(adapter, /resource === "related-keywords"/u);
 });
+
+test("끄는 스위치(MI_PUBLIC_KEYWORD_ENABLED=false)는 옛 조회 주소도 닫는다: 한도도 네이버도 부르지 않는다", async () => {
+  let calls = 0;
+  const handler = createPublicRelatedKeywordsHandler({ env: { ...env, MI_PUBLIC_KEYWORD_ENABLED: " FALSE " }, fetchImpl: async () => { calls += 1; return Response.json([]); } });
+  const r = await handler(request(), { clientIp: ip });
+  assert.equal(r.status, 503);
+  assert.equal((await r.json()).reason, "closed");
+  assert.equal(calls, 0);
+});

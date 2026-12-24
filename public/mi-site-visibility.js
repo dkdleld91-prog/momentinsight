@@ -600,7 +600,7 @@
       // 클릭률·평균 순위는 기간 요약이다. 원자료에 일별 횟수가 있는 항목만 그래프로 바꿔 본다.
       function figure(key) {
         const value = key === 'ctr' ? (n.ctr == null ? '–' : n.ctr + '%') : key === 'pos' ? (n.pos == null ? '–' : n.pos + '위') : count(n[key] || 0);
-        const of = searchKeys[key] && count(n[searchKeys[key]]) + ' 중';
+        const of = searchKeys[key] && count(n[searchKeys[key]] || 0) + ' 중';
         const selectable = key !== 'ctr' && key !== 'pos';
         const cell = selectable ? button('', () => selectMetric(key), 'sa-figure') : box('sa-figure');
         const delta = change(s, key);
@@ -1638,7 +1638,8 @@
       const state = connectionState(c);
       // 서치콘솔 줄 바로 아래에 어디까지 받았는지와 오류를 둔다.
       const search = box('sa-dialog-site', span('서치콘솔'), badge(c));
-      if (!c.paused && (numbers(c) || !unlinked(c))) {
+      // 주소가 사라져 멈춘 곳(받은 숫자 없음)도 오류 내용은 보인다. 권한 대기·주소 다름은 아래 안내가 대신 말한다.
+      if (!c.paused && (numbers(c) || !unlinked(c) || state === 'error')) {
         const until = numbers(c) && date(lastOf(c)) + '까지 수집';
         const line = [c.kind, until || c.sum.why].filter(Boolean).join(' · ');
         if (line) search.append(note(line));
@@ -1785,10 +1786,12 @@
     function finish(message, anchor, log) {
       closeDialog();
       const top = window.scrollY;
+      // 같은 홈페이지를 다시 그릴 때는 펼쳐 둔 기록을 접지 않는다(작업 완료·점검 제외 뒤에도 그대로).
+      const shown = client && client.id, unfolded = Boolean(page.querySelector('.sa-record')?.open);
       render(true);
       window.scrollTo(0, top);
       const part = anchor && byId(anchor);
-      const record = anchor === 'sa-logs' && part && part.querySelector('.sa-record');
+      const record = (anchor === 'sa-logs' || unfolded && client && client.id === shown) && page.querySelector('.sa-record');
       if (record) record.open = true;
       const mark = log && answerButtons.get(logKey(log));
       if (mark) {

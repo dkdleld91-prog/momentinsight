@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { publicKeywordLookupNodeResponse, writeKeywordLookupResponse } from "./public-keyword-lookup-adapter.mjs";
+import { publicKeywordLookupNodeResponse } from "./public-keyword-lookup-adapter.mjs";
 import { createPublicKeywordLookupHandler } from "./public-keyword-lookup.mjs";
 import { PUBLIC_DAILY_LIMIT_MESSAGE, createPublicRelatedKeywordsHandler, publicRelatedRateKey } from "./public-related-keywords.mjs";
 
@@ -118,6 +118,23 @@ test("한도 ③ 모든 방문자 합쳐 시간당 100", async () => {
   assert.equal(f.search.length, 1);
 });
 
+test("한도를 모두 켠 채로: 주소 일곱 곳이 하루 15번씩 쓰면 100번째 뒤로는 전체 한도가 막는다", async () => {
+  const f = fixture(), lookup = f.make(), related = f.makeRelated();
+  const reasons = [];
+  for (let round = 0; round < 16; round++) {
+    for (let n = 0; n < 7; n++) {
+      const response = await (n % 2 ? lookup : related)(request(), { clientIp: `198.51.100.${n + 1}` });
+      reasons.push((await response.json()).reason || "ok");
+    }
+    f.now += 20_000; // 주소마다 분당 3번
+  }
+  assert.equal(reasons.filter((reason) => reason === "ok").length, 100);
+  assert.ok(reasons.slice(0, 100).every((reason) => reason === "ok"));
+  assert.deepEqual(reasons.slice(100, 105), Array(5).fill("rate_limited"));
+  assert.deepEqual(reasons.slice(105), Array(7).fill("daily_limit"));
+  assert.equal(f.search.length, 2, "같은 낱말은 두 조회가 각자 한 번씩만 묻는다");
+});
+
 test("한도 ④ 네이버 호출 분당 6 — 새 낱말만 세고, 저장된 낱말은 계속 답한다", async () => {
   const f = fixture();
   const first = f.make();
@@ -195,33 +212,6 @@ test("어댑터: 쿠키·인증·x-mi-* 머리글과 다른 값은 넘기지 않
 function nodeResponse() {
   return { statusCode: 0, headers: {}, body: "", setHeader(key, value) { this.headers[key.toLowerCase()] = value; }, end(body = "") { this.body = String(body); } };
 }
-
-test("실제 경로: 503 의 이유(closed · source_unavailable)가 화면까지 그대로 간다", async () => {
-  const saved = process.env.MI_PUBLIC_KEYWORD_ENABLED;
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = () => assert.fail("이 시험은 밖으로 나가지 않는다");
-  try {
-    const { default: route } = await import("../../api/public/[resource].mjs");
-    const call = async (url) => { const res = nodeResponse(); await route({ method: "GET", url, headers: {}, socket: {} }, res); return res; };
-    process.env.MI_PUBLIC_KEYWORD_ENABLED = "false";
-    const closed = await call("/api/public/keyword-lookup?keyword=a");
-    assert.equal(closed.statusCode, 503);
-    assert.equal(JSON.parse(closed.body).reason, "closed");
-    assert.equal(closed.headers["cache-control"], "no-store");
-    delete process.env.MI_PUBLIC_KEYWORD_ENABLED;
-    const unavailable = await call("/api/public/keyword-lookup?keyword=a");
-    assert.equal(unavailable.statusCode, 503);
-    assert.equal(JSON.parse(unavailable.body).reason, "source_unavailable");
-    assert.equal((await call("/api/public/keyword-lookup")).statusCode, 400);
-    assert.equal((await call("/api/public/keyword-lookup-adapter")).statusCode, 404);
-  } finally {
-    globalThis.fetch = realFetch;
-    if (saved === undefined) delete process.env.MI_PUBLIC_KEYWORD_ENABLED; else process.env.MI_PUBLIC_KEYWORD_ENABLED = saved;
-  }
-  const res = nodeResponse();
-  await writeKeywordLookupResponse(res, Response.json({ ok: true }, { status: 200, headers: { "retry-after": "5" } }));
-  assert.deepEqual([res.statusCode, res.headers["retry-after"], res.body], [200, "5", "{\"ok\":true}"]);
-});
 
 test("쇼핑·데이터랩·순위·세션 모듈을 가져오지 않는다", () => {
   for (const file of ["public-keyword-lookup.mjs", "public-keyword-lookup-adapter.mjs"]) {

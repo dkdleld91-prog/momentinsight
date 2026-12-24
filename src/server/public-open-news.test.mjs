@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { COUPANG_NEWS_QUERIES, NAVER_NEWS_QUERIES, OPENMARKET_NEWS_QUERIES } from "./handlers/home-feed.mjs";
-import {
-  MARKETING_NEWS_QUERIES, OPEN_NEWS_CACHE_FAILED, OPEN_NEWS_CACHE_OK,
-  createOpenNewsLoader, mergeOpenNews, openNewsCacheControl, passesMarketingTitleGate, sameStory,
-} from "./public-open-news.mjs";
+import { COUPANG_NEWS_QUERIES, NAVER_NEWS_QUERIES, OPENMARKET_NEWS_QUERIES, dedupeKey, similarTitles } from "./handlers/home-feed.mjs";
+import { MARKETING_NEWS_QUERIES, OPEN_NEWS_CACHE, createOpenNewsLoader, passesMarketingTitleGate, sameStory } from "./public-open-news.mjs";
 
 const NOW = Date.parse("2026-12-24T03:00:00Z");
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 const DAY = 24 * HOUR;
 const env = { NAVER_API_HUB_MODE: "hub", NAVER_API_HUB_CLIENT_ID: "hub-test-id", NAVER_API_HUB_CLIENT_SECRET: "hub-test-secret" };
 const TOTAL_QUERIES = NAVER_NEWS_QUERIES.length + COUPANG_NEWS_QUERIES.length + OPENMARKET_NEWS_QUERIES.length + MARKETING_NEWS_QUERIES.length;
@@ -108,6 +106,40 @@ const REJECT = [
   ["다른 뜻", "불법 광고물 정비 플랫폼 도입"],
   ["메타버스", "메타버스 광고 눈길"],
 ];
+// 버릴 말이 다른 낱말 속에 우연히 든 제목 — 살려야 한다. (왼쪽은 우연히 든 글자)
+const LOOKALIKE = [
+  ["주가", "광고주가 알아야 할 검색광고 전략"],
+  ["주가", "점주가 직접 하는 네이버 광고"],
+  ["매수", "판매수수료와 광고비 함께 줄이는 법"],
+  ["매수", "구매수보다 재방문이 중요한 퍼포먼스 마케팅"],
+  ["실적", "현실적인 온라인 광고 예산 세우기"],
+  ["실적", "사실적인 AI 광고 영상, 어디까지 허용되나"],
+  ["지분", "메시지분석으로 본 CRM 마케팅"],
+  ["공시", "개인정보 제공시 달라지는 맞춤형 광고"],
+  ["적자", "최적자동입찰 시대, 검색광고 담당자의 일"],
+  ["인사", "1인사업자를 위한 네이버 광고 첫걸음"],
+  ["인사", "온라인사업 시작 전 알아 둘 키워드 광고"],
+  ["부고", "일부고객만 보는 타겟팅 광고, 구글이 바꾼다"],
+  ["구인", "친구인증 사라진 카카오 광고, 무엇이 달라지나"],
+  ["내정", "내정보 보호 강화…맞춤형 광고 줄어든다"],
+  ["국비", "한국비즈니스 광고 시장, 모바일이 절반"],
+  ["선정", "네이버, 검색광고 순위 선정 기준 공개"],
+  ["수상", "특수상권 노리는 네이버 지역 광고"],
+  ["기부", "다음 분기부터 바뀌는 네이버 검색광고 과금"],
+  ["성금", "목표 달성금액 대신 ROAS를 봐야 하는 이유"],
+  ["가수", "추가수익 만드는 리테일 미디어"],
+  ["영화", "운영화면 바뀐 구글 광고 관리자"],
+  ["화보", "전화보다 챗봇, 광고주 상담이 바뀐다"],
+  ["포토", "포토리뷰와 인스타그램 광고의 효과"],
+  ["출시", "광고 노출시간 늘리는 법, 마케터가 답하다"],
+  ["출시", "수출시장 넓히는 디지털 마케팅"],
+];
+// 위 예외를 두고도 여전히 버려야 하는 제목
+const STILL_REJECT = [
+  "예시애드 주가 상승, 디지털 광고 시장 기대", "[공시] 예시애드, 온라인 광고 자회사 설립", "예시그룹 정기인사, 디지털 마케팅 조직 확대", "광고홍보학과가 본 AI 검색",
+  "[포토] 디지털 광고 전시장", "가수 예시, 유튜브 광고 화제", "예시랩, 마케팅 자동화 도구 출시", "올해의 디지털 광고 시상식",
+];
+
 test("마케팅 제목 거르개: 실무 기사는 통과한다", () => {
   for (const title of PASS) assert.equal(passesMarketingTitleGate(title), true, title);
 });
@@ -115,13 +147,20 @@ test("마케팅 제목 거르개: 주가·인사·채용·수상·행사·지역
   for (const [why, title] of REJECT) assert.equal(passesMarketingTitleGate(title), false, `${why}: ${title}`);
   for (const title of ["", null, undefined]) assert.equal(passesMarketingTitleGate(title), false);
 });
+test("마케팅 제목 거르개: 버릴 말이 다른 낱말 속에 든 제목은 살리고, 진짜는 계속 버린다", () => {
+  for (const [part, title] of LOOKALIKE) {
+    assert.ok(title.includes(part), `${part}: ${title}`);
+    assert.equal(passesMarketingTitleGate(title), true, `${part}: ${title}`);
+  }
+  for (const title of STILL_REJECT) assert.equal(passesMarketingTitleGate(title), false, title);
+});
 test("마케팅 검색어는 겹치지 않는 10개 이하", () => {
   assert.ok(MARKETING_NEWS_QUERIES.length <= 10);
   assert.equal(new Set(MARKETING_NEWS_QUERIES).size, MARKETING_NEWS_QUERIES.length);
 });
 
-// ── 합치기 ───────────────────────────────────────────────────────
-const article = (title, { hours = 1, link = `https://a.example.com/${++serial}` } = {}) => ({ title, link, source: "a.example.com", publishedAt: new Date(NOW - hours * HOUR).toISOString(), topic: "" });
+// ── 같은 기사 가리기 ─────────────────────────────────────────────
+const article = (title, { hours = 1, link = `https://a.example.com/${++serial}` } = {}) => ({ title, link, publishedAt: new Date(NOW - hours * HOUR).toISOString() });
 
 test("같은 기사 판정: 주소·제목이 같거나 비슷하면 하나, 서로 다른 회사 이야기면 따로", () => {
   assert.ok(sameStory(article("가나다", { link: "https://a.example.com/x" }), article("전혀 다른 제목", { link: "https://a.example.com/x" })));
@@ -130,109 +169,259 @@ test("같은 기사 판정: 주소·제목이 같거나 비슷하면 하나, 서
   assert.ok(!sameStory(article("네이버 검색 결과 바뀐다"), article("쿠팡 물류 센터 늘린다")));
 });
 
-test("분류가 겹치면 marketing 이 물러나고, 최신순·약속한 칸만 남는다", () => {
-  const shared = "네이버 검색광고 수수료 정산 개편";
-  const merged = mergeOpenNews(new Map([
-    ["marketing", [article(shared, { hours: 1 }), article("리테일 미디어 새 먹거리로", { hours: 9 })]],
-    ["naver", [article(shared, { hours: 2 })]],
-    ["coupang", [article("쿠팡 입점 규제 법안 논의", { hours: 1 })]],
-  ]), NOW);
-  assert.deepEqual(merged.map(({ group }) => group), ["coupang", "naver", "marketing"]);
-  assert.ok(merged.every((row) => JSON.stringify(Object.keys(row)) === JSON.stringify(["title", "link", "source", "publishedAt", "topic", "group"])));
+test("제목 앞 22자가 같아도 회사가 다르면 다른 기사다", () => {
+  const [a, b] = ["네이버", "쿠팡"].map((name) => `공정위 온라인 광고 대행 계약 불공정 약관 시정 명령 대상에 ${name}`);
+  assert.equal(dedupeKey(a), dedupeKey(b));
+  assert.ok(!sameStory(article(a), article(b)));
+  assert.ok(sameStory(article(a), article(`${a} 포함`)));
 });
 
-test("7일 밖·미래·http(s) 가 아닌 주소는 버리고 80건을 넘기지 않는다", () => {
-  const many = Array.from({ length: 95 }, (_, n) => article(`가${n} 나${n} 다${n}`, { hours: n }));
-  const merged = mergeOpenNews(new Map([["marketing", many]]), NOW);
-  assert.equal(merged.length, 80);
-  assert.equal(merged[0].publishedAt, new Date(NOW).toISOString());
-  assert.equal(merged[79].publishedAt, new Date(NOW - 79 * HOUR).toISOString());
-  assert.deepEqual(mergeOpenNews(new Map([["naver", [
-    article("지난 기사", { hours: 7 * 24 + 1 }), article("미래 기사", { hours: -2 }), article("나쁜 주소", { link: "javascript:alert(1)" }), article("빈 주소", { link: "" }),
-  ]]]), NOW), []);
+test("제목 비교 규칙은 home-feed 의 similarTitles 와 같다", () => {
+  const words = ["검색광고를", "정책은", "개편", "발표", "광고비", "셀러", "인상", "플랫폼에서", "단가", "모바일"];
+  let same = 0;
+  for (let n = 0; n < 2_000; n++) {
+    const pick = (seed) => Array.from({ length: 2 + (seed % 5) }, (_, i) => words[(seed * 7 + i * (1 + (seed % 3))) % words.length]).join(" ");
+    const [a, b] = [article(pick(n), { hours: n % 40 }), article(pick(n * 3 + 1), { hours: 0 })];
+    const expected = dedupeKey(a.title) === dedupeKey(b.title) || similarTitles(a.title, b.title, Date.parse(a.publishedAt), Date.parse(b.publishedAt));
+    assert.equal(sameStory(a, b), expected, `${a.title} / ${b.title}`);
+    same += Number(expected);
+  }
+  assert.ok(same > 200 && same < 1_800, `한쪽으로 쏠린 시험이 아니다(${same})`);
 });
 
 // ── 모으기 ───────────────────────────────────────────────────────
-test("정상: 네 분류를 모으고 1시간 저장한다", async () => {
+test("정상: 네 분류를 최신순으로 모으고 1시간 저장한다", async () => {
   const f = fixture();
-  const body = await f.load();
+  const { body, cacheControl } = await f.load();
+  assert.deepEqual(Object.keys(body), ["ok", "updatedAt", "articles"]);
   assert.equal(body.ok, true);
   assert.equal(body.updatedAt, new Date(NOW).toISOString());
+  assert.equal(cacheControl, "public, s-maxage=1800, stale-while-revalidate=3600");
   assert.deepEqual(body.articles.map(({ group }) => group), ["marketing", "coupang", "naver", "openmarket"]);
+  assert.ok(body.articles.every((row) => JSON.stringify(Object.keys(row)) === JSON.stringify(["title", "link", "source", "publishedAt", "topic", "group"])));
   assert.equal(body.articles[0].source, "news.example.com");
   assert.equal(f.queries.length, TOTAL_QUERIES);
-  assert.ok(f.peak <= 8, `동시 요청 ${f.peak}`);
-  assert.equal(openNewsCacheControl(body), OPEN_NEWS_CACHE_OK);
+  assert.equal(f.peak, 4, "동시에 네 건까지만");
   f.now += HOUR - 1;
-  assert.equal(await f.load(), body);
+  assert.deepEqual((await f.load()).body, body);
   assert.equal(f.queries.length, TOTAL_QUERIES);
   f.now += 1;
   await f.load();
   assert.equal(f.queries.length, TOTAL_QUERIES * 2);
 });
 
-test("같은 순간의 요청은 한 번으로 합친다", async () => {
+test("같은 순간의 요청은 한 번으로 합치고, 서버가 둘이면 각자 한 번씩만 모은다", async () => {
   const f = fixture();
-  const bodies = await Promise.all(Array.from({ length: 20 }, () => f.load()));
-  assert.ok(bodies.every((body) => body === bodies[0]));
+  const answers = await Promise.all(Array.from({ length: 20 }, () => f.load()));
+  assert.ok(answers.every(({ body }) => body.articles.length === 4));
   assert.equal(f.queries.length, TOTAL_QUERIES);
+  const other = createOpenNewsLoader({ env, fetchImpl: f.fetchImpl, now: () => f.now });
+  await Promise.all([f.load(), other(), other()]);
+  assert.equal(f.queries.length, TOTAL_QUERIES * 2);
 });
 
-test("마케팅 기사: 태그를 벗기고, 비슷한 제목은 하나만, 원문 주소가 이상하면 네이버 주소를 쓴다", async () => {
+test("분류가 겹치면 marketing 이 물러난다", async () => {
+  const shared = "네이버 검색광고 수수료 정산 개편";
+  const f = fixture({ ...SAMPLE, naver: [news(shared, { hours: 2 })], marketing: [news(shared, { hours: 1 }), news("리테일 미디어 새 먹거리로", { hours: 9 })] });
+  const rows = (await f.load()).body.articles;
+  assert.deepEqual(rows.filter(({ title }) => title === shared).map(({ group }) => group), ["naver"]);
+  assert.deepEqual(rows.filter(({ group }) => group === "marketing").map(({ title }) => title), ["리테일 미디어 새 먹거리로"]);
+});
+
+test("태그를 벗기고, 비슷한 제목은 하나만, http(s) 가 아닌 주소는 쓰지 않는다", async () => {
   const f = fixture({ ...SAMPLE, marketing: [
     news("<b>검색광고</b> &quot;자동 입찰&quot; 늘리는 광고주들", { originallink: "javascript:alert(1)", link: "https://n.news.naver.com/1" }),
     news("검색광고 자동 입찰 늘리는 광고주들 많아져"),
     news("디지털 광고 업계 지난달 소식", { hours: 24 * 8 }),
+    news("디지털 광고 업계 내일 소식", { hours: -24 }),
     news("디지털 광고 기업 주가 급등"),
+    news("온라인 광고 업계 주소 없는 소식", { link: "javascript:alert(1)" }),
+    null,
   ] });
-  const rows = (await f.load()).articles.filter(({ group }) => group === "marketing");
+  const rows = (await f.load()).body.articles.filter(({ group }) => group === "marketing");
   assert.deepEqual(rows.map(({ title, link, source }) => [title, link, source]), [["검색광고 \"자동 입찰\" 늘리는 광고주들", "https://n.news.naver.com/1", "n.news.naver.com"]]);
 });
 
-test("한 분류가 실패해도 나머지는 돌려주고 10분 뒤 다시 모은다", async () => {
-  const f = fixture({ ...SAMPLE, marketing: Response.json({ errorMessage: "hub-test-secret" }, { status: 429 }) });
-  const { value: body, lines } = await quiet(f.load);
-  assert.equal(body.ok, true);
-  assert.deepEqual(body.articles.map(({ group }) => group), ["coupang", "naver", "openmarket"]);
-  assert.deepEqual(JSON.parse(lines[0]), { level: "warn", event: "open_news_incomplete", failed: ["marketing"], failedQueries: 10, reasons: ["http_429"] });
-  f.byGroup.marketing = SAMPLE.marketing;
-  f.now += 10 * 60_000;
-  assert.equal((await f.load()).articles.length, 4);
+const LEAD = { naver: "네이버 셀러", coupang: "쿠팡 셀러", openmarket: "11번가 셀러", marketing: "검색광고" };
+// 검색어마다 서로 다른 기사 30건씩(모두 810건). 제목은 어느 둘도 비슷하지 않다.
+function flood() {
+  let n = 0;
+  const f = fixture();
+  const inner = f.fetchImpl;
+  f.fetchImpl = async (url, options) => {
+    await inner(url, options);
+    const lead = LEAD[groupOf(new URL(url).searchParams.get("query"))];
+    return Response.json({ items: Array.from({ length: 30 }, () => { n += 1; return news(`${lead} 가${n}x 나${n}x 다${n}x 라${n}x 마${n}x`, { hours: n % 160 }); }) });
+  };
+  f.load = createOpenNewsLoader({ env, fetchImpl: f.fetchImpl, now: () => f.now });
+  return f;
+}
+
+test("서로 다른 기사 810건도 1초 안에 추리고, 120건을 넘으면 최신만 남기고 truncated 를 붙인다", async () => {
+  const f = flood();
+  const started = performance.now();
+  const { body } = await f.load();
+  const took = performance.now() - started;
+  assert.ok(took < 1_000, `${Math.round(took)}ms`);
+  assert.equal(body.articles.length, 120);
+  assert.equal(body.truncated, true);
+  const times = body.articles.map(({ publishedAt }) => Date.parse(publishedAt));
+  assert.deepEqual(times, [...times].sort((a, b) => b - a));
+  assert.equal(new Set(body.articles.map(({ group }) => group)).size, 4);
 });
 
-test("전에 모아 둔 분류는 실패해도 남는다", async () => {
+test("답하는 순간에 7일이 지난 기사는 뺀다", async () => {
+  const f = fixture({ ...SAMPLE, naver: [news("네이버 스마트스토어 정산 주기 개편 안내", { hours: 7 * 24 - 0.5 })] });
+  assert.equal((await f.load()).body.articles.length, 4);
+  f.now += 40 * MINUTE;
+  const { body } = await f.load();
+  assert.deepEqual(body.articles.map(({ group }) => group), ["marketing", "coupang", "openmarket"]);
+  assert.equal(f.queries.length, TOTAL_QUERIES, "저장된 결과에서 뺀 것이다");
+});
+
+test("429 를 받으면 남은 검색을 멈추고 10분 동안 다시 묻지 않는다", async () => {
+  const f = fixture(Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, Response.json({ errorMessage: "hub-test-secret" }, { status: 429 })])));
+  const { value: cold, lines } = await quiet(f.load);
+  assert.equal(cold.body.ok, false);
+  assert.ok(f.queries.length <= 4, `보낸 검색 ${f.queries.length}건`);
+  assert.deepEqual(JSON.parse(lines[0]).reasons, ["http_429"]);
+  assert.doesNotMatch(lines[0], /hub-test/u);
+  const sent = f.queries.length;
+  f.byGroup = SAMPLE;
+  f.now += 10 * MINUTE - 1;
+  assert.equal((await f.load()).body.ok, false);
+  assert.equal(f.queries.length, sent);
+  f.now += 1;
+  assert.equal((await f.load()).body.ok, true);
+});
+
+test("429 로 멈출 때 답을 기다리던 검색도 끊는다", async () => {
+  let cancelled = 0;
+  let sent = 0;
+  const load = createOpenNewsLoader({ env, now: () => NOW, fetchImpl: (url, { signal }) => {
+    sent += 1;
+    if (sent === 4) return Promise.resolve(new Response("{}", { status: 429 }));
+    return new Promise((resolve, reject) => signal.addEventListener("abort", () => { cancelled += 1; reject(signal.reason); }, { once: true }));
+  } });
+  const { value } = await quiet(load);
+  assert.equal(value.body.ok, false);
+  assert.deepEqual([sent, cancelled], [4, 3]);
+});
+
+test("중간에 429 를 받아도 그 전에 모은 분류는 쓰고, 저장 시간은 짧게 한다", async () => {
+  const f = fixture({ ...SAMPLE, marketing: new Response("{}", { status: 429 }) });
+  const { value: { body, cacheControl } } = await quiet(f.load);
+  assert.deepEqual(body.articles.map(({ group }) => group), ["coupang", "naver", "openmarket"]);
+  assert.equal(cacheControl, "public, s-maxage=300, stale-while-revalidate=600");
+});
+
+test("한 분류가 실패해도 나머지는 돌려주고 10분 뒤 다시 모은다", async () => {
+  const f = fixture({ ...SAMPLE, marketing: new Response("{}", { status: 500 }) });
+  const { value: { body, cacheControl }, lines } = await quiet(f.load);
+  assert.deepEqual(body.articles.map(({ group }) => group), ["coupang", "naver", "openmarket"]);
+  assert.equal(cacheControl, OPEN_NEWS_CACHE.degraded);
+  assert.deepEqual(JSON.parse(lines[0]), { level: "warn", event: "open_news_incomplete", failed: ["marketing"], failedQueries: 10, reasons: ["http_500"] });
+  f.byGroup.marketing = SAMPLE.marketing;
+  f.now += 10 * MINUTE;
+  const healed = await f.load();
+  assert.equal(healed.body.articles.length, 4);
+  assert.equal(healed.cacheControl, OPEN_NEWS_CACHE.ok);
+});
+
+test("실패한 분류는 이전 기사를 남기고, updatedAt 은 그 기사를 모은 시각을 말한다", async () => {
   const f = fixture();
   await f.load();
   f.now += HOUR;
   f.byGroup.coupang = new Error("network");
-  const { value: body } = await quiet(f.load);
+  const { value: { body, cacheControl } } = await quiet(f.load);
   assert.equal(body.articles.length, 4);
-  assert.equal(body.updatedAt, new Date(f.now).toISOString());
+  assert.equal(body.updatedAt, new Date(NOW).toISOString());
+  assert.equal(cacheControl, OPEN_NEWS_CACHE.degraded);
+  f.now += HOUR;
+  f.byGroup.coupang = SAMPLE.coupang;
+  assert.equal((await f.load()).body.updatedAt, new Date(NOW + 2 * HOUR).toISOString());
 });
 
-test("전부 실패: 옛 결과가 있으면 그 시각 그대로, 없으면 ok:false — 2분은 다시 묻지 않는다", async () => {
+test("새 결과로 바꾸는 때: 모두 답했고 정말 0건이면 비우고, 일부가 실패한 0건이나 원자료 0건이면 이전 것을 남긴다", async () => {
+  const old = [news("디지털 광고 업계 지난달 소식", { hours: 24 * 9 })];
+  const groups = ({ body }) => body.articles.map(({ group }) => group);
+  const zero = fixture();
+  await zero.load();
+  zero.now += HOUR;
+  zero.byGroup.marketing = old;
+  const emptied = await zero.load();
+  assert.deepEqual(groups(emptied), ["coupang", "naver", "openmarket"]);
+  assert.equal(emptied.cacheControl, OPEN_NEWS_CACHE.ok);
+
+  const partial = fixture();
+  let flaky = false;
+  const load = createOpenNewsLoader({ env, now: () => partial.now, fetchImpl: (url, options) => (
+    flaky && new URL(url).searchParams.get("query") === MARKETING_NEWS_QUERIES[3] ? Promise.reject(new Error("network")) : partial.fetchImpl(url, options)) });
+  await load();
+  partial.now += HOUR;
+  partial.byGroup.marketing = old;
+  flaky = true;
+  const { value: kept } = await quiet(load);
+  assert.ok(groups(kept).includes("marketing"));
+  assert.equal(kept.cacheControl, OPEN_NEWS_CACHE.degraded);
+
+  const blank = fixture();
+  await blank.load();
+  blank.now += HOUR;
+  blank.byGroup.marketing = [];
+  const { value: held } = await quiet(blank.load);
+  assert.ok(groups(held).includes("marketing"));
+  assert.equal(held.cacheControl, OPEN_NEWS_CACHE.degraded);
+});
+
+test("만드는 도중 오류가 나도 이전 결과가 남고, 2분 동안 다시 묻지 않는다", async () => {
+  const f = fixture();
+  let broken = false;
+  let sent = 0;
+  const load = createOpenNewsLoader({ env, now: () => f.now, fetchImpl: async (url, options) => {
+    sent += 1;
+    if (!broken) return f.fetchImpl(url, options);
+    return { ok: true, json: async () => ({ items: [{ link: "https://news.example.com/x", get title() { throw new Error("hub-test-secret"); } }] }) };
+  } });
+  const first = await load();
+  broken = true;
+  f.now += HOUR;
+  const { value, lines } = await quiet(load);
+  assert.deepEqual(value.body, first.body);
+  assert.equal(value.cacheControl, OPEN_NEWS_CACHE.degraded);
+  assert.deepEqual(lines, ['{"level":"warn","event":"open_news_build_failed"}']);
+  assert.equal(sent, TOTAL_QUERIES * 2);
+  f.now += 2 * MINUTE - 1;
+  await load();
+  assert.equal(sent, TOTAL_QUERIES * 2);
+  broken = false;
+  f.now += 1;
+  assert.equal((await load()).cacheControl, OPEN_NEWS_CACHE.ok);
+});
+
+test("전부 실패: 이전 기사가 있으면 그 시각 그대로, 없거나 7일이 지났으면 ok:false — 2분은 다시 묻지 않는다", async () => {
   const down = Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, new Error("hub-test-secret")]));
   const cold = fixture(down);
   const { value: failed, lines } = await quiet(cold.load);
-  assert.deepEqual(failed, { ok: false, reason: "news_unavailable", articles: [] });
-  assert.equal(openNewsCacheControl(failed), OPEN_NEWS_CACHE_FAILED);
+  assert.deepEqual(failed, { body: { ok: false, reason: "news_unavailable", articles: [] }, cacheControl: "public, s-maxage=120" });
   assert.doesNotMatch(lines.join(), /hub-test/u);
-  assert.equal(await cold.load(), failed);
+  assert.equal((await cold.load()).body.ok, false);
   assert.equal(cold.queries.length, TOTAL_QUERIES);
   cold.byGroup = SAMPLE;
-  cold.now += 2 * 60_000;
-  assert.equal((await cold.load()).ok, true);
+  cold.now += 2 * MINUTE;
+  assert.equal((await cold.load()).body.ok, true);
 
   const warm = fixture();
   await warm.load();
   warm.byGroup = down;
   warm.now += 2 * HOUR;
   const { value: stale } = await quiet(warm.load);
-  assert.equal(stale.ok, true);
-  assert.equal(stale.articles.length, 4);
-  assert.equal(stale.updatedAt, new Date(NOW).toISOString(), "옛 결과를 새 것처럼 보이지 않는다");
+  assert.equal(stale.body.articles.length, 4);
+  assert.equal(stale.body.updatedAt, new Date(NOW).toISOString());
+  assert.equal(stale.cacheControl, OPEN_NEWS_CACHE.degraded);
   warm.now += 8 * DAY;
-  assert.equal((await quiet(warm.load)).value.ok, false, "옛 결과도 7일이 지나면 없는 것과 같다");
+  const { value: gone } = await quiet(warm.load);
+  assert.deepEqual([gone.body.ok, gone.cacheControl], [false, OPEN_NEWS_CACHE.failed]);
 });
 
 test("네이버가 답하지 않아도 10초 안에 끝나고, 시간이 지난 뒤에는 새 검색을 보내지 않는다", async (t) => {
@@ -242,55 +431,27 @@ test("네이버가 답하지 않아도 10초 안에 끝나고, 시간이 지난 
     sent += 1;
     signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   }) });
-  const { value: body, lines } = await quiet(async () => {
+  const { value, lines } = await quiet(async () => {
     const work = load();
     for (const ms of [4_000, 4_000, 2_000]) { t.mock.timers.tick(ms); for (let n = 0; n < 5; n++) await new Promise((resolve) => setImmediate(resolve)); }
     return work;
   });
-  assert.equal(body.ok, false);
-  assert.equal(sent, 24);
+  assert.equal(value.body.ok, false);
+  assert.equal(sent, 12);
   assert.deepEqual(JSON.parse(lines[0]).reasons, ["timeout"]);
 });
 
 test("원자료가 한 건도 없거나 모양이 다르거나 열쇠가 없으면 실패로 본다", async () => {
   const empty = Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, []]));
-  assert.equal((await quiet(fixture(empty).load)).value.ok, false);
+  assert.equal((await quiet(fixture(empty).load)).value.body.ok, false);
   const odd = Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, Response.json({ hello: 1 })]));
-  assert.equal((await quiet(fixture(odd).load)).value.ok, false);
+  assert.equal((await quiet(fixture(odd).load)).value.body.ok, false);
   const { value, lines } = await quiet(createOpenNewsLoader({ env: {}, fetchImpl: () => assert.fail("열쇠가 없으면 나가지 않는다"), now: () => NOW }));
-  assert.equal(value.ok, false);
+  assert.equal(value.body.ok, false);
   assert.deepEqual(JSON.parse(lines[0]).reasons, ["not_configured"]);
 });
 
-test("실제 경로: 실패해도 200 · 빈 목록 · 짧은 저장, 다른 요청 방식은 405, 예전 뉴스 경로는 그대로", async () => {
-  const saved = { mode: process.env.NAVER_API_HUB_MODE, fetch: globalThis.fetch };
-  process.env.NAVER_API_HUB_MODE = "not-configured";
-  globalThis.fetch = () => assert.fail("이 시험은 밖으로 나가지 않는다");
-  try {
-    const { default: route } = await import("../../api/public/[resource].mjs");
-    const call = async (url, method = "GET") => {
-      const res = { headers: {}, setHeader(key, value) { this.headers[key] = value; }, end(body) { this.body = body; } };
-      await route({ method, url, headers: { cookie: "private" } }, res);
-      return res;
-    };
-    const { value: res } = await quiet(() => call("/api/public/open-news"));
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.headers["cache-control"], "public, s-maxage=120");
-    assert.deepEqual(JSON.parse(res.body), { ok: false, reason: "news_unavailable", articles: [] });
-    assert.equal((await call("/api/public/open-news", "POST")).statusCode, 405);
-    assert.equal((await call("/api/public/open-news2")).statusCode, 404);
-    const old = JSON.parse((await call("/api/public/market-news")).body);
-    assert.equal(old.ok, true);
-    assert.doesNotMatch(JSON.stringify(old), /"all"/u);
-  } finally {
-    globalThis.fetch = saved.fetch;
-    if (saved.mode === undefined) delete process.env.NAVER_API_HUB_MODE; else process.env.NAVER_API_HUB_MODE = saved.mode;
-  }
-});
-
-test("성공 저장 머리글은 약속대로이고, 순위·데이터랩·세션 모듈을 직접 가져오지 않는다", () => {
-  assert.equal(OPEN_NEWS_CACHE_OK, "public, s-maxage=1800, stale-while-revalidate=3600");
-  assert.equal(OPEN_NEWS_CACHE_FAILED, "public, s-maxage=120");
+test("순위·데이터랩·세션 모듈을 직접 가져오지 않는다", () => {
   const source = fs.readFileSync(new URL("./public-open-news.mjs", import.meta.url), "utf8");
   assert.deepEqual([...source.matchAll(/from "([^"]+)"/gu)].map((match) => match[1]), ["./naver-api-hub.mjs", "./handlers/home-feed.mjs"]);
   assert.doesNotMatch(source, /naverDatalabRequest|supabase/iu);

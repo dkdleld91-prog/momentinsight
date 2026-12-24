@@ -7,20 +7,27 @@
 import { naverApiProviderConfig, naverSearchRequest } from "./naver-api-hub.mjs";
 import {
   COUPANG_NEWS_QUERIES, NAVER_NEWS_QUERIES, OPENMARKET_NEWS_QUERIES,
-  articleTopic, buildBrandSection, dedupeKey, isWithinWindow, similarTitles, sourceHost, stripHtml,
+  articleTopic, buildBrandSection, dedupeKey, isWithinWindow, sourceHost, stripHtml, titleTokens,
 } from "./handlers/home-feed.mjs";
 
-const MAX_ARTICLES = 80;
+const DAY_MS = 24 * 60 * 60_000;
+const MAX_ARTICLES = 120; // 넘으면 최신 120건만 내보내고 truncated: true 를 붙인다
+const MAX_PER_SECTION = 200; // 제목 비교 상한: 분류마다 최신 200건
 const ITEMS_PER_QUERY = 30;
-const FRESH_MS = 60 * 60_000; // 모두 성공: 1시간
-const PARTIAL_FRESH_MS = 10 * 60_000; // 일부 실패: 10분 뒤 다시 모은다
-const FAILURE_HOLD_MS = 2 * 60_000; // 전부 실패: 2분 동안 네이버에 다시 묻지 않는다
+const CONCURRENCY = 4;
 const QUERY_TIMEOUT_MS = 4_000;
 const TOTAL_TIMEOUT_MS = 10_000;
-const CONCURRENCY = 8; // 검색어가 27개라 한꺼번에 보내지 않는다(home-feed 와 같은 키를 쓴다)
+// 네이버에 다시 묻기까지 기다리는 시간
+const FRESH_MS = 60 * 60_000; // 모두 성공
+const PARTIAL_HOLD_MS = 10 * 60_000; // 일부 실패
+const LIMITED_HOLD_MS = 10 * 60_000; // 429(요청 한도)를 한 번이라도 받음
+const FAILURE_HOLD_MS = 2 * 60_000; // 전부 실패·만들다가 오류
 
-export const OPEN_NEWS_CACHE_OK = "public, s-maxage=1800, stale-while-revalidate=3600";
-export const OPEN_NEWS_CACHE_FAILED = "public, s-maxage=120";
+export const OPEN_NEWS_CACHE = Object.freeze({
+  ok: "public, s-maxage=1800, stale-while-revalidate=3600",
+  degraded: "public, s-maxage=300, stale-while-revalidate=600", // 일부 실패했거나 이전 기사로 답할 때
+  failed: "public, s-maxage=120",
+});
 
 // ── 마케팅·광고 규칙 ─────────────────────────────────────────────
 export const MARKETING_NEWS_QUERIES = [
@@ -62,24 +69,24 @@ const CONTEXT_RE = wordsRe([
 const PEOPLE_RE = wordsRe(["인플루언서", "크리에이터", "퍼포먼스", "대행사"]);
 const PEOPLE_CONTEXT_RE = wordsRe(["광고", "마케팅", "협찬", "커머스", "수익화"]);
 
-// ④ 하나라도 있으면 버린다. (?<!…)·(?!…) 는 다른 낱말 속에 우연히 든 글자를 살리려는 것이다
-//    (수수료·인사이트·개인사업자·성공시킨·다양성·세일즈·강화보다·포토샵·배우는 …).
+// ④ 하나라도 있으면 버린다. (?<!…)·(?!…) 는 다른 낱말 속에 우연히 든 글자를 살리려는 것이다.
+//    (?<![가-힣]) 는 "낱말의 첫머리일 때만" — 광고주가(주가)·성공시킨(공시)·추가수익(가수)·일부고객(부고) 을 살린다.
 export const MARKETING_EXCLUDES = Object.freeze({
-  주가실적: /주가|증시|코스피|코스닥|상한가|하한가|특징주|목표가|투자의견|매수|시총|시가총액|(?<!성)공시|영업이익|영업익|순이익|실적|매출액|흑자|적자|상장|유상증자|배당|주주|자사주|지분|증권|코인|투자 ?유치|(?<![A-Za-z])(?:IPO|ETF)(?![A-Za-z])/i,
-  인사부고: /(?<![개법])인사(?!이트|이드)|부고|별세|승진|선임|취임|임명|영입|내정|신임|퇴임|임원/,
-  채용교육: /채용|공채|인턴|구인|취업|일자리|교육생|수강|(?<!수)수료|모집|(?<!다)양성|아카데미|부트캠프|강좌|특강|교육 ?과정|국비|직업 ?훈련|학과|대학교|대학생|대학원|공모전|서포터즈|기자단|체험단/,
-  수상협약: /수상(?!한|하)|시상|어워드|어워즈|선정|인증 ?획득|협약|맞손|손잡|(?<![A-Za-z])MOU(?![A-Za-z])/i,
-  사회공헌: /봉사|기부|후원|나눔|성금|사회공헌|장학/,
+  주가실적: /(?<![가-힣])주가|증시|코스피|코스닥|상한가|하한가|특징주|목표가|투자의견|(?<![구판])매수|시총|시가총액|(?<![가-힣])공시|전자공시|영업이익|영업익|순이익|(?<![사현])실적|매출액|흑자|(?<!최)적자|상장|유상증자|배당|주주|자사주|지분(?!석|류|할)|증권|코인|투자 ?유치|(?<![A-Za-z])(?:IPO|ETF)(?![A-Za-z])/i,
+  인사부고: /(?<![가-힣])인사(?!이트|이드|업|용)|(?:정기|임원|승진|조직)인사|(?<![가-힣])(?:부고|별세)|승진|선임|취임|임명|영입|내정(?!보)|신임|퇴임|임원/,
+  채용교육: /채용|공채|인턴|(?<![가-힣])구인|취업|일자리|교육생|수강|(?<!수)수료|모집|(?<!다)양성|아카데미|부트캠프|강좌|특강|교육 ?과정|(?<![가-힣])국비|직업 ?훈련|(?:홍보|경영|마케팅)학과|학과 ?(?:개설|신설)|대학교|대학생|대학원|공모전|서포터즈|기자단|체험단/,
+  수상협약: /(?<!특)수상(?!한|하)|(?<![가-힣])시상|어워드|어워즈|선정(?! ?(?:기준|방식|방법|적))|인증 ?획득|협약|맞손|손잡|(?<![A-Za-z])MOU(?![A-Za-z])/i,
+  사회공헌: /봉사|기부(?!터)|후원|나눔|(?<![가-힣])성금|사회공헌|장학/,
   행사할인: /이벤트|할인|경품|쿠폰|증정|적립|페이백|프로모션|특가|기획전|팝업(?! ?광고)|응모|추첨|세일(?!즈)|페스타|세미나|웨비나|설명회|컨퍼런스|콘퍼런스|포럼|간담회|개최|성료/,
-  신제품: /신제품|신상품|신메뉴|런칭|론칭|출시 ?기념/,
+  신제품: /신제품|신상품|신메뉴|런칭|론칭|(?<![노수매배])출시 ?기념/,
   지역관광: /관광|축제|지자체|군청|구청|도청|특산|농산물|수산물|전통시장|박람회|엑스포|여행|고향사랑|지역 ?경제/,
   정치: /대통령|여당|야당|민주당|국민의힘|(?<![가-힣])(?:총선|대선)|지방선거|선거|공천|탄핵|시의원|도의원|정치/,
-  연예: /배우(?!는|기|고|자|려|며|면|다)|가수|아이돌|걸그룹|보이그룹|드라마|영화|예능|콘서트|앨범|컴백|팬미팅|뮤직비디오|화보(?!다)|열애|광고 ?모델|전속 ?모델|앰버서더|앰배서더|홍보대사|발탁/,
+  연예: /배우(?!는|기|고|자|려|며|면|다)|(?<![가-힣])가수(?!요)|아이돌|걸그룹|보이그룹|드라마|(?<!운)영화|예능|콘서트|앨범|컴백|팬미팅|뮤직비디오|화보(?!다)|열애|광고 ?모델|전속 ?모델|앰버서더|앰배서더|홍보대사|발탁/,
   스포츠: /야구|축구|농구|배구|골프|월드컵|올림픽|선수|구단|스포츠|마라톤|KBO|K리그/,
-  뜻이다름: /음란|도박|마약|성매매|보이스피싱|광고물|현수막|전단지|분양|아파트|오피스텔|의료 ?광고|포토(?!샵)/,
+  뜻이다름: /음란|도박|마약|성매매|보이스피싱|광고물|현수막|전단지|분양|아파트|오피스텔|의료 ?광고|\[포토|포토뉴스/,
 });
 // "출시"는 작은 회사의 제품 홍보가 대부분이라 버리되, 큰 광고 매체의 새 상품 소식은 남긴다.
-const LAUNCH_RE = /출시|선보[여이였인]|선봬/;
+const LAUNCH_RE = /(?<![노수매배])출시|선보[여이였인]|선봬/; // 노출시간·수출시장·매출시 는 출시가 아니다
 const BIG_MEDIA_RE = /네이버|카카오|구글|유튜브|메타|인스타그램|틱톡|쿠팡|오픈AI|챗GPT|아마존|토스|당근/i;
 
 export function passesMarketingTitleGate(title) {
@@ -94,63 +101,92 @@ export function passesMarketingTitleGate(title) {
 
 // ── 같은 기사 가리기 ─────────────────────────────────────────────
 // 제목이 비슷해도 서로 다른 회사 이야기("구글 …" 과 "메타 …")면 다른 기사로 본다.
-const COMPANIES = [/네이버|스마트스토어/, /쿠팡/, /11번가/, /G마켓|지마켓|옥션/i, /카카오/, /구글|유튜브|제미나이/, /메타|인스타그램|페이스북/, /틱톡/, /오픈AI|챗GPT/i, /아마존/, /토스/, /당근/];
-const companiesOf = (title) => COMPANIES.flatMap((re, index) => re.test(title) ? [index] : []);
+const COMPANIES = [/네이버|스마트스토어/, /쿠팡/, /11번가/, /G마켓|지마켓|옥션/i, /카카오/, /구글|유튜브|제미나이/, /메타(?!버스)|인스타그램|페이스북/, /틱톡/, /오픈AI|챗GPT/i, /아마존/, /토스(?!트)/, /당근/];
 
+// 비교에 쓰는 값은 기사마다 한 번만 셈해 둔다(견줄 때마다 다시 셈하면 800건에 20초가 걸린다).
+function prepare(article) {
+  return {
+    ...article,
+    publishedMs: Date.parse(article.publishedAt),
+    key: dedupeKey(article.title),
+    tokens: titleTokens(article.title),
+    companies: COMPANIES.flatMap((re, index) => re.test(article.title) ? [index] : []),
+  };
+}
+const differentCompanies = (a, b) => a.companies.length > 0 && b.companies.length > 0 && !a.companies.some((company) => b.companies.includes(company));
+
+// home-feed 의 similarTitles 와 같은 규칙(같은 날 2낱말, 다른 날 3낱말, 짧은 쪽의 절반 이상). 미리 셈한 낱말만 쓴다.
+function similarWords(a, b) {
+  const [small, large] = a.tokens.size <= b.tokens.size ? [a.tokens, b.tokens] : [b.tokens, a.tokens];
+  if (small.size < 3) return false;
+  const need = Math.max(Math.abs(a.publishedMs - b.publishedMs) < DAY_MS ? 2 : 3, small.size / 2);
+  let shared = 0;
+  for (const token of small) if (large.has(token)) shared += 1;
+  return shared >= need;
+}
+const sameTitle = (a, b) => !differentCompanies(a, b) && (a.key === b.key || similarWords(a, b));
 export function sameStory(a, b) {
-  if (a.link === b.link || dedupeKey(a.title) === dedupeKey(b.title)) return true;
-  if (!similarTitles(a.title, b.title, Date.parse(a.publishedAt), Date.parse(b.publishedAt))) return false;
-  const left = companiesOf(a.title);
-  const right = companiesOf(b.title);
-  return !left.length || !right.length || left.some((company) => right.includes(company));
+  return a.link === b.link || sameTitle(prepare(a), prepare(b));
 }
 
-const isWebLink = (link) => { try { return ["http:", "https:"].includes(new URL(link).protocol); } catch { return false; } };
-
-function marketingArticles(groups, nowMs) {
-  const kept = [];
-  for (const item of groups.flat()) {
-    const title = stripHtml(item?.title);
-    const publishedMs = Date.parse(item?.pubDate || "");
-    if (!isWithinWindow(publishedMs, nowMs) || !passesMarketingTitleGate(title)) continue;
-    const link = [item?.originallink, item?.link].find(isWebLink);
-    if (!link) continue;
-    const article = { title, link, source: sourceHost(link), publishedAt: new Date(publishedMs).toISOString(), topic: articleTopic(title) };
-    if (!kept.some((other) => sameStory(other, article))) kept.push(article);
+// 앞에 있는 기사를 남긴다. 주소와 제목 열쇠는 표에서 바로 찾고, 거기서 남은 최신 limit 건만 제목 낱말을 견준다.
+function distinct(entries, limit = Infinity) {
+  const links = new Set();
+  const byKey = new Map();
+  let rows = entries.filter((entry) => {
+    const twins = byKey.get(entry.key) || [];
+    if (links.has(entry.link) || twins.some((twin) => !differentCompanies(twin, entry))) return false;
+    links.add(entry.link);
+    byKey.set(entry.key, [...twins, entry]);
+    return true;
+  });
+  if (rows.length > limit) {
+    const newest = new Set([...rows].sort((a, b) => b.publishedMs - a.publishedMs).slice(0, limit));
+    rows = rows.filter((entry) => newest.has(entry));
   }
+  const kept = [];
+  for (const entry of rows) if (!kept.some((other) => sameTitle(other, entry))) kept.push(entry);
   return kept;
 }
 
+// ── 분류 ─────────────────────────────────────────────────────────
+const isWebLink = (link) => { try { return ["http:", "https:"].includes(new URL(link).protocol); } catch { return false; } };
+
+function marketingArticle(item, nowMs) {
+  const title = stripHtml(item.title);
+  const publishedMs = Date.parse(item.pubDate || "");
+  if (!isWithinWindow(publishedMs, nowMs) || !passesMarketingTitleGate(title)) return undefined;
+  return { title, link: item.originallink, source: sourceHost(item.originallink), publishedAt: new Date(publishedMs).toISOString(), topic: articleTopic(title) };
+}
+// home-feed 의 기사 규칙(날짜·제목·문맥)을 한 건씩 물어본다. 여러 건을 한꺼번에 넣으면 그 안의 제목 비교가 느리다.
+const brandArticle = (brand) => (item, nowMs) => buildBrandSection(brand, [[item]], nowMs).all[0];
+
 // 앞에 있는 분류가 같은 기사를 먼저 갖는다. 그래서 marketing 이 맨 뒤다.
 const SECTIONS = [
-  { group: "naver", queries: NAVER_NEWS_QUERIES, build: (groups, nowMs) => buildBrandSection("naver", groups, nowMs).all },
-  { group: "coupang", queries: COUPANG_NEWS_QUERIES, build: (groups, nowMs) => buildBrandSection("coupang", groups, nowMs).all },
-  { group: "openmarket", queries: OPENMARKET_NEWS_QUERIES, build: (groups, nowMs) => buildBrandSection("openmarket", groups, nowMs).all },
-  { group: "marketing", queries: MARKETING_NEWS_QUERIES, build: marketingArticles },
+  { group: "naver", queries: NAVER_NEWS_QUERIES, pick: brandArticle("naver") },
+  { group: "coupang", queries: COUPANG_NEWS_QUERIES, pick: brandArticle("coupang") },
+  { group: "openmarket", queries: OPENMARKET_NEWS_QUERIES, pick: brandArticle("openmarket") },
+  { group: "marketing", queries: MARKETING_NEWS_QUERIES, pick: marketingArticle },
 ];
 
-// sections: Map(group → 기사 목록). 겹침을 없애고 최신순 80건만 남긴다.
-export function mergeOpenNews(sections, nowMs) {
-  const kept = [];
-  for (const { group } of SECTIONS) {
-    for (const article of sections.get(group) || []) {
-      if (!isWebLink(article.link) || !isWithinWindow(Date.parse(article.publishedAt), nowMs)) continue;
-      if (!kept.some((other) => sameStory(other, article))) kept.push({ ...article, group });
-    }
+function sectionEntries({ group, pick }, items, nowMs) {
+  const entries = [];
+  for (const item of items) {
+    const link = [item?.originallink, item?.link].find(isWebLink);
+    const article = link && pick({ ...item, originallink: link }, nowMs);
+    if (article) entries.push(prepare({ ...article, group }));
   }
-  return kept.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)).slice(0, MAX_ARTICLES)
-    .map(({ title, link, source, publishedAt, topic, group }) => ({ title, link, source, publishedAt, topic, group }));
+  return distinct(entries, MAX_PER_SECTION);
 }
 
 // ── 모으기 ───────────────────────────────────────────────────────
-async function searchNews(config, query, fetchImpl, totalSignal) {
-  totalSignal.throwIfAborted();
+async function searchNews(config, query, fetchImpl, stopSignal) {
   const params = new URLSearchParams({ query, sort: "sim", display: String(ITEMS_PER_QUERY), start: "1" });
   const request = naverSearchRequest(config, "news", params);
   const controller = new AbortController();
   const abort = () => controller.abort();
   const timer = setTimeout(abort, QUERY_TIMEOUT_MS);
-  totalSignal.addEventListener("abort", abort, { once: true });
+  stopSignal.addEventListener("abort", abort, { once: true });
   try {
     const response = await fetchImpl(request.url, { headers: request.headers, signal: controller.signal });
     if (!response.ok) {
@@ -162,7 +198,7 @@ async function searchNews(config, query, fetchImpl, totalSignal) {
     return payload.items;
   } finally {
     clearTimeout(timer);
-    totalSignal.removeEventListener("abort", abort);
+    stopSignal.removeEventListener("abort", abort);
   }
 }
 
@@ -173,60 +209,97 @@ function failureReason(error) {
   return error?.name === "AbortError" ? "timeout" : "network";
 }
 
-// 분류마다 검색어별 결과. 실패한 검색어는 null 이고, 까닭은 reasons 에 모은다.
+// 분류마다 검색어별 결과. 못 받은 검색어는 null 이다.
+// 429 를 하나라도 받거나 10초가 지나면, 아직 안 보낸 검색은 버리고 보내 둔 검색은 끊는다.
 async function searchAll(config, fetchImpl) {
   const jobs = SECTIONS.flatMap(({ group, queries }) => queries.map((query, index) => ({ group, query, index })));
   const results = new Map(SECTIONS.map(({ group, queries }) => [group, queries.map(() => null)]));
-  const reasons = [];
-  const total = new AbortController();
-  const timer = setTimeout(() => total.abort(), TOTAL_TIMEOUT_MS);
+  const reasons = new Set();
+  const stop = new AbortController();
+  const timer = setTimeout(() => { reasons.add("timeout"); stop.abort(); }, TOTAL_TIMEOUT_MS);
   const worker = async () => {
-    for (let job = jobs.shift(); job; job = jobs.shift()) {
-      results.get(job.group)[job.index] = await searchNews(config, job.query, fetchImpl, total.signal)
-        .catch((error) => { reasons.push(failureReason(error)); return null; });
+    while (jobs.length && !stop.signal.aborted) {
+      const job = jobs.shift();
+      try {
+        results.get(job.group)[job.index] = await searchNews(config, job.query, fetchImpl, stop.signal);
+      } catch (error) {
+        const reason = failureReason(error);
+        if (stop.signal.aborted && reason !== "http_429") return; // 멈춘 까닭은 이미 적었다
+        reasons.add(reason);
+        if (reason === "http_429") stop.abort();
+      }
     }
   };
   try { await Promise.all(Array.from({ length: CONCURRENCY }, worker)); } finally { clearTimeout(timer); }
-  return { results, reasons };
+  return { results, reasons: [...reasons] };
 }
 
-const newsUnavailable = () => ({ ok: false, reason: "news_unavailable", articles: [] });
-
+// 던지지 않는다. { body, cacheControl } 을 돌려준다.
 export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now } = {}) {
-  const sections = new Map(); // 분류별로 마지막에 성공한 기사
-  let saved = null; // { body, freshUntil }
-  let updatedAt = "";
+  let sections = new Map(); // 분류 → 마지막으로 제대로 모은 { entries, at }
+  let merged = []; // 분류를 합쳐 겹침을 없앤 최신순 목록
+  let degraded = false; // 마지막 모으기가 온전하지 않았다
+  let nextAt = 0; // 이 시각까지는 네이버에 다시 묻지 않는다
   let pending = null;
 
   async function refresh() {
     const startedAt = now();
-    const { results, reasons } = await searchAll(naverApiProviderConfig(env), fetchImpl);
-    // 검색어가 전부 실패했거나 원자료가 한 건도 없으면 그 분류는 실패로 본다. 전에 모아 둔 것이 있으면 그대로 쓴다.
-    const failed = SECTIONS.filter(({ group, build }) => {
-      const groups = results.get(group).map((items) => items || []);
-      if (!groups.flat().length) return true;
-      sections.set(group, build(groups, startedAt));
-      return false;
-    }).map(({ group }) => group);
-    const complete = !failed.length && !reasons.length;
-    if (!complete) console.warn(JSON.stringify({ level: "warn", event: "open_news_incomplete", failed, failedQueries: reasons.length, reasons: [...new Set(reasons)] }));
-    const allFailed = failed.length === SECTIONS.length;
-    if (!allFailed) updatedAt = new Date(startedAt).toISOString();
-    const articles = mergeOpenNews(sections, startedAt);
-    const body = allFailed && !articles.length ? newsUnavailable() : { ok: true, updatedAt, articles };
-    saved = { body, freshUntil: startedAt + (complete ? FRESH_MS : allFailed ? FAILURE_HOLD_MS : PARTIAL_FRESH_MS) };
-    return body;
+    let holdMs = FAILURE_HOLD_MS;
+    let report;
+    try {
+      const { results, reasons } = await searchAll(naverApiProviderConfig(env), fetchImpl);
+      const next = new Map(sections);
+      const failed = [];
+      for (const section of SECTIONS) {
+        const answers = results.get(section.group);
+        const items = answers.flatMap((answer) => answer || []);
+        const entries = sectionEntries(section, items, startedAt);
+        // 바꾸는 때: 거른 기사가 1건 이상이거나, 모든 검색이 답했고 걸러 보니 정말 0건일 때(원자료까지 0건이면 장애로 본다).
+        if (entries.length || (items.length && answers.every(Boolean))) next.set(section.group, { entries, at: startedAt });
+        else failed.push(section.group);
+      }
+      const rows = distinct(SECTIONS.flatMap(({ group }) => next.get(group)?.entries || [])).sort((a, b) => b.publishedMs - a.publishedMs);
+      // 여기까지 오류 없이 끝났을 때만 한꺼번에 바꾼다.
+      const failedQueries = [...results.values()].flat().filter((answer) => !answer).length;
+      sections = next;
+      merged = rows;
+      degraded = failed.length > 0 || failedQueries > 0;
+      holdMs = reasons.includes("http_429") ? LIMITED_HOLD_MS : !degraded ? FRESH_MS : failed.length < SECTIONS.length ? PARTIAL_HOLD_MS : FAILURE_HOLD_MS;
+      if (degraded) report = { event: "open_news_incomplete", failed, failedQueries, reasons };
+    } catch {
+      degraded = true; // 이전 기사는 그대로 두고 잠시 쉰다
+      report = { event: "open_news_build_failed" };
+    }
+    nextAt = now() + holdMs;
+    if (report) console.warn(JSON.stringify({ level: "warn", ...report }));
   }
 
-  // 던지지 않는다. 같은 순간에 여러 명이 와도 네이버에는 한 번만 묻는다.
-  return function loadOpenNews() {
-    if (saved && now() < saved.freshUntil) return Promise.resolve(saved.body);
-    pending ??= refresh()
-      .catch(newsUnavailable)
-      .finally(() => { pending = null; });
-    return pending;
+  function answer() {
+    const nowMs = now();
+    const live = merged.filter(({ publishedMs }) => isWithinWindow(publishedMs, nowMs));
+    if (!live.length && degraded) return { body: { ok: false, reason: "news_unavailable", articles: [] }, cacheControl: OPEN_NEWS_CACHE.failed };
+    // 보이는 분류 가운데 가장 먼저 모은 시각. 이전 기사가 섞였으면 그 기사를 모은 때를 말한다.
+    const shown = new Set(live.map(({ group }) => group));
+    const times = [...sections].filter(([group]) => !live.length || shown.has(group)).map(([, { at }]) => at);
+    return {
+      body: {
+        ok: true,
+        updatedAt: new Date(Math.min(...times)).toISOString(),
+        articles: live.slice(0, MAX_ARTICLES).map(({ title, link, source, publishedAt, topic, group }) => ({ title, link, source, publishedAt, topic, group })),
+        ...(live.length > MAX_ARTICLES ? { truncated: true } : {}),
+      },
+      cacheControl: degraded ? OPEN_NEWS_CACHE.degraded : OPEN_NEWS_CACHE.ok,
+    };
+  }
+
+  // 같은 순간에 여러 명이 와도 네이버에는 한 번만 묻는다.
+  return async function loadOpenNews() {
+    if (now() >= nextAt) {
+      pending ??= refresh().finally(() => { pending = null; });
+      await pending;
+    }
+    return answer();
   };
 }
 
 export const loadPublicOpenNews = createOpenNewsLoader();
-export const openNewsCacheControl = (body) => body.ok ? OPEN_NEWS_CACHE_OK : OPEN_NEWS_CACHE_FAILED;

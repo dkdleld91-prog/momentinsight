@@ -18,7 +18,7 @@ export async function publicKeywordLookupNodeResponse(req, { handler = handlePub
 }
 
 // 공용 writeWebResponse 는 5xx 본문을 모두 SERVER_ERROR(500)로 바꿔 closed 와 source_unavailable 을 가를 수 없다.
-// 이 경로의 실패 본문은 위 고정 문구뿐이라 상태와 본문을 그대로 쓴다.
+// 로그인 없는 두 조회 주소(keyword-lookup · related-keywords)의 실패 본문은 고정 문구와 방문자가 넣은 낱말뿐이라 그대로 쓴다.
 export async function writeKeywordLookupResponse(res, response) {
   res.statusCode = response.status;
   response.headers.forEach((value, key) => res.setHeader(key, value));

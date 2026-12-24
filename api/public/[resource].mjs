@@ -24,8 +24,8 @@ export default async function handler(req, res) {
   const resource = resourceOf(req);
   if (resource === "related-keywords") {
     const { publicRelatedNodeResponse } = await import("../../src/server/public-related-keyword-adapter.mjs");
-    const { writeWebResponse } = await import("../_response-adapter.mjs");
-    return writeWebResponse(res, await publicRelatedNodeResponse(req));
+    const { writeKeywordLookupResponse } = await import("../../src/server/public-keyword-lookup-adapter.mjs");
+    return writeKeywordLookupResponse(res, await publicRelatedNodeResponse(req));
   }
   if (resource === "keyword-lookup") {
     const { publicKeywordLookupNodeResponse, writeKeywordLookupResponse } = await import("../../src/server/public-keyword-lookup-adapter.mjs");
@@ -35,9 +35,9 @@ export default async function handler(req, res) {
   if ((req.method || "GET") !== "GET") return send(res, 405, { ok: false, message: "Method not allowed" });
   // 공개 첫 화면 뉴스(7일 전체 + 마케팅·광고). 실패해도 200 과 빈 목록으로 답한다.
   if (resource === "open-news") {
-    const { loadPublicOpenNews, openNewsCacheControl } = await import("../../src/server/public-open-news.mjs");
-    const body = await loadPublicOpenNews();
-    return send(res, 200, body, openNewsCacheControl(body));
+    const { loadPublicOpenNews } = await import("../../src/server/public-open-news.mjs");
+    const { body, cacheControl } = await loadPublicOpenNews();
+    return send(res, 200, body, cacheControl);
   }
   // /news → 서버가 기사 목록을 넣은 HTML을 보낸다(검색 로봇용). 실패해도 빈 목록 페이지를 200으로 돌려준다.
   if (resource === "news-page") {

@@ -153,7 +153,10 @@ async function searchNews(config, query, fetchImpl, totalSignal) {
   totalSignal.addEventListener("abort", abort, { once: true });
   try {
     const response = await fetchImpl(request.url, { headers: request.headers, signal: controller.signal });
-    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`http_${response.status}`); }
+    if (!response.ok) {
+      response.body?.cancel().catch(() => {}); // 기다리지 않는다: 본문 정리가 늦어져도 나머지 검색을 막지 않게
+      throw new Error(`http_${response.status}`);
+    }
     const payload = await response.json();
     if (!Array.isArray(payload?.items)) throw new Error("invalid_response");
     return payload.items;
@@ -187,6 +190,8 @@ async function searchAll(config, fetchImpl) {
   return { results, reasons };
 }
 
+const newsUnavailable = () => ({ ok: false, reason: "news_unavailable", articles: [] });
+
 export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   const sections = new Map(); // 분류별로 마지막에 성공한 기사
   let saved = null; // { body, freshUntil }
@@ -205,11 +210,11 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
     }).map(({ group }) => group);
     const complete = !failed.length && !reasons.length;
     if (!complete) console.warn(JSON.stringify({ level: "warn", event: "open_news_incomplete", failed, failedQueries: reasons.length, reasons: [...new Set(reasons)] }));
-    if (failed.length < SECTIONS.length) updatedAt = new Date(startedAt).toISOString();
-    const body = sections.size
-      ? { ok: true, updatedAt, articles: mergeOpenNews(sections, startedAt) }
-      : { ok: false, reason: "news_unavailable", articles: [] };
-    saved = { body, freshUntil: startedAt + (complete ? FRESH_MS : failed.length < SECTIONS.length ? PARTIAL_FRESH_MS : FAILURE_HOLD_MS) };
+    const allFailed = failed.length === SECTIONS.length;
+    if (!allFailed) updatedAt = new Date(startedAt).toISOString();
+    const articles = mergeOpenNews(sections, startedAt);
+    const body = allFailed && !articles.length ? newsUnavailable() : { ok: true, updatedAt, articles };
+    saved = { body, freshUntil: startedAt + (complete ? FRESH_MS : allFailed ? FAILURE_HOLD_MS : PARTIAL_FRESH_MS) };
     return body;
   }
 
@@ -217,7 +222,7 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
   return function loadOpenNews() {
     if (saved && now() < saved.freshUntil) return Promise.resolve(saved.body);
     pending ??= refresh()
-      .catch(() => ({ ok: false, reason: "news_unavailable", articles: [] }))
+      .catch(newsUnavailable)
       .finally(() => { pending = null; });
     return pending;
   };

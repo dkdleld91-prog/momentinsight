@@ -12,6 +12,7 @@ export function guidePath(slug) {
   return `/guide/${slug}`;
 }
 
+// 색인을 막아 둔 쪽(/privacy · /terms 는 noindex)은 넣지 않는다 — 서치콘솔에 제출하면 '제출했지만 noindex' 경고가 된다(2026-12-24).
 export function sitemapXml(siteUrl = SITE_URL) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -19,7 +20,6 @@ export function sitemapXml(siteUrl = SITE_URL) {
     `  <url><loc>${siteUrl}/</loc></url>`,
     `  <url><loc>${siteUrl}/news</loc><changefreq>hourly</changefreq></url>`,
     ...GUIDE_PAGES.map((page) => `  <url><loc>${siteUrl}${guidePath(page.slug)}</loc></url>`),
-    `  <url><loc>${siteUrl}/privacy</loc></url>`,
     "</urlset>",
     "",
   ].join("\n");

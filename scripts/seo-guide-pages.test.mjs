@@ -118,8 +118,11 @@ test("빌드가 dist/guide/<slug>.html 로 내보내고 sitemap·라우팅에 �
   assert.ok(build.includes('path.join(outputDir, "guide", `${page.slug}.html`)'));
   const xml = sitemapXml();
   for (const page of pages) assert.ok(xml.includes(`<url><loc>${page.url}</loc></url>`), page.slug);
-  for (const kept of ["/", "/news", "/privacy"]) assert.ok(xml.includes(`<loc>${SITE_URL}${kept}</loc>`), kept);
-  assert.equal((xml.match(/<url>/g) || []).length, 3 + GUIDE_PAGES.length);
+  for (const kept of ["/", "/news"]) assert.ok(xml.includes(`<loc>${SITE_URL}${kept}</loc>`), kept);
+  // 색인을 막아 둔 쪽은 sitemap 에 넣지 않는다(2026-12-24).
+  for (const hidden of ["/privacy", "/terms"]) assert.ok(!xml.includes(`<loc>${SITE_URL}${hidden}</loc>`), hidden);
+  assert.match(read("src/pages/privacy.html"), /<meta name="robots" content="noindex/u);
+  assert.equal((xml.match(/<url>/g) || []).length, 2 + GUIDE_PAGES.length);
   const vercel = JSON.parse(read("vercel.json"));
   assert.equal(vercel.cleanUrls, true);
   // cleanUrls 가 dist/guide/<slug>.html 을 /guide/<slug> 로 내보낸다. 같은 주소를 가로채는 rewrite·redirect 는 두지 않는다.
@@ -130,6 +133,15 @@ test("빌드가 dist/guide/<slug>.html 로 내보내고 sitemap·라우팅에 �
   }
   // 공개 빌드 검사도 안내 페이지를 필수 산출물로 본다.
   assert.ok(read("scripts/check-public-build-security.mjs").includes("GUIDE_PAGES.map((page) => `guide/${page.slug}.html`)"));
+});
+
+test("llms.txt 가 안내 페이지를 모두 싣고, 닫을 예정인 무료 조회 약속은 적지 않는다(2026-12-24)", () => {
+  const text = read("public/llms.txt");
+  assert.ok(text.startsWith("# 모먼트 인사이트\n"), "제목 줄");
+  for (const page of pages) assert.ok(text.includes(`(${page.url})`), page.slug);
+  assert.ok(text.includes(`(${SITE_URL}/news)`));
+  assert.doesNotMatch(text, /하루 \d+회|무료로 조회|로그인 없이/u);
+  assert.ok(Buffer.byteLength(text) < 4000);
 });
 
 // ── 2026-10-30 고칠 목록(fix-1030, 대표 승인) ──────────────────────────────────────────────

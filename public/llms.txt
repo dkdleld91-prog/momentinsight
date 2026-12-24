@@ -1,0 +1,13 @@
+# 모먼트 인사이트
+
+> 마케팅 대행사 모먼트랩스가 운영하는 셀러·광고주용 마케팅 데이터 대시보드입니다. 셀러 시장 뉴스, 네이버 키워드 조사, 네이버 쇼핑 30일 순위 추적을 한곳에서 봅니다.
+
+## 안내
+
+- [네이버 쇼핑 순위 추적](https://insight.momentlabs.co.kr/guide/naver-shopping-rank-tracking): 스마트스토어 상품의 네이버 쇼핑 순위를 30일 동안 날짜별로 기록하는 방법
+- [네이버 키워드 검색량 조회](https://insight.momentlabs.co.kr/guide/naver-keyword-search-volume): 월 검색수, 광고 입찰가, 연관 키워드를 읽는 방법
+- [셀러 뉴스](https://insight.momentlabs.co.kr/news): 네이버·쿠팡 셀러 관련 최신 기사 모음
+
+## 문의
+
+- [카카오톡 채널](https://pf.kakao.com/_ixoLxfX)

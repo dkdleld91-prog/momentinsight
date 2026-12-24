@@ -271,11 +271,13 @@ function addable(advertisers, properties) {
 // '연결 방법' 창에 보여 줄 구글 설정. account 는 서치콘솔에 사용자로 더할 주소다(총관리자 전용 응답).
 // 서비스 계정 주소이거나, 구글 계정 연결이면 연결한 계정 주소다. 주소 모양일 때만 싣고, 설정 전이면 "" 다.
 // 열쇠·연결 값의 다른 부분은 구글 모듈이 내주지 않는다.
-// 구글 모듈·연결 도구가 받는 계정 주소와 같은 식이다(이보다 좁으면 연결은 됐는데 주소가 화면에 안 보인다).
+// 서비스 계정 주소는 처음부터 쓰던 검사 그대로다. 사람 계정 주소는 구글 모듈·연결 도구가 받는 것과 같은 식이다
+// (이보다 좁으면 연결은 됐는데 주소가 화면에 안 보인다).
+const SERVICE_ACCOUNT = /^[^@\s]{1,64}@[^@\s]{1,180}\.gserviceaccount\.com$/u;
 const ACCOUNT_ADDRESS = /^(?=.{6,254}$)[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}$/;
 function googleSetup(searchConsole) {
   const configured = searchConsole?.configured === true;
-  const account = configured && typeof searchConsole.account === "string" && ACCOUNT_ADDRESS.test(searchConsole.account) ? searchConsole.account : "";
+  const account = configured && typeof searchConsole.account === "string" && (SERVICE_ACCOUNT.test(searchConsole.account) || ACCOUNT_ADDRESS.test(searchConsole.account)) ? searchConsole.account : "";
   return { configured, account };
 }
 

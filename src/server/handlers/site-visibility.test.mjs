@@ -774,6 +774,8 @@ test("구글 설정: 서치콘솔에 사용자로 더할 주소(account)만 싣�
   // 구글 모듈이 주는 값이 주소 모양이 아니면 싣지 않는다. 설정 전이면 값이 있어도 "" 다.
   const shown = async (searchConsole) => (await harness(sampleSeed(), { searchConsole }).call("GET")).body.google;
   assert.deepEqual(await shown({ ...fakeGoogle(), account: "example@example-project.iam.gserviceaccount.com" }), { configured: true, account: "example@example-project.iam.gserviceaccount.com" });
+  // 서비스 계정 주소는 예전 검사 그대로 싣는다(사람 계정용 검사가 막는 글자가 들어 있어도).
+  assert.deepEqual(await shown({ ...fakeGoogle(), account: "sample-reader@example_project.iam.gserviceaccount.com" }), { configured: true, account: "sample-reader@example_project.iam.gserviceaccount.com" });
   // 구글 계정 연결. 구글 모듈·연결 도구가 받는 주소의 끝값(라벨 10개, 전체 254자, 전체 6자)도 그대로 보인다.
   for (const account of ["agency.sample@example.com", "u@a.b.c.d.e.f.g.h.i.co", "a@b.co", `${"l".repeat(64)}@${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(57)}.com`, `u@example.${"t".repeat(24)}`, "a.b_c%d+e-f@sub-1.example.co.kr"]) {
     assert.deepEqual(await shown({ ...fakeGoogle(), account }), { configured: true, account }, account.slice(0, 40));

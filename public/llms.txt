@@ -1,13 +1,29 @@
 # 모먼트 인사이트
 
-> 마케팅 대행사 모먼트랩스가 운영하는 셀러·광고주용 마케팅 데이터 대시보드입니다. 셀러 시장 뉴스, 네이버 키워드 조사, 네이버 쇼핑 30일 순위 추적을 한곳에서 봅니다.
+> 마케팅 대행사 모먼트랩스가 운영하는 마케팅 데이터 서비스입니다. 마케팅·커머스 뉴스, 네이버 키워드 검색량 조회, 광고 지표 계산, 네이버 쇼핑·플레이스 순위 추적을 한곳에서 봅니다.
+
+## 바로 쓰는 화면
+
+- [마케팅 뉴스](https://insight.momentlabs.co.kr/): 최근 7일 마케팅·네이버·쿠팡·오픈마켓 기사 모음
+- [키워드 조회](https://insight.momentlabs.co.kr/keyword): 네이버 월 검색수, 클릭률, 경쟁 정도와 연관 키워드
+- [광고 계산기](https://insight.momentlabs.co.kr/calculator): ROAS, CPC, CTR, CPM, CPA, 마진율 계산과 공식
+
+## 예시로 둘러보는 화면
+
+- [쇼핑 순위](https://insight.momentlabs.co.kr/shopping-rank): 네이버 쇼핑 30일 순위 변동을 보는 화면 (예시 자료)
+- [플레이스 순위](https://insight.momentlabs.co.kr/place-rank): 네이버 플레이스 30일 순위 변동을 보는 화면 (예시 자료)
+- [검색·AI 노출](https://insight.momentlabs.co.kr/ai-visibility): 구글 검색과 AI 개요·AI 모드 노출을 보는 화면 (예시 자료, 정식 제공 준비 중)
 
 ## 안내
 
 - [네이버 쇼핑 순위 추적](https://insight.momentlabs.co.kr/guide/naver-shopping-rank-tracking): 스마트스토어 상품의 네이버 쇼핑 순위를 30일 동안 날짜별로 기록하는 방법
 - [네이버 키워드 검색량 조회](https://insight.momentlabs.co.kr/guide/naver-keyword-search-volume): 월 검색수, 광고 입찰가, 연관 키워드를 읽는 방법
-- [셀러 뉴스](https://insight.momentlabs.co.kr/news): 네이버·쿠팡 셀러 관련 최신 기사 모음
+- [AEO·GEO](https://insight.momentlabs.co.kr/guide/aeo-geo): AI 검색에 우리 글이 인용되도록 준비하는 순서와 잴 수 있는 것
+- [네이버 파워링크](https://insight.momentlabs.co.kr/guide/naver-powerlink): 노출 순위와 클릭당 비용이 정해지는 방식
+- [네이버 AI 브리핑](https://insight.momentlabs.co.kr/guide/naver-ai-briefing): 나오는 자리, 광고와 출처의 차이
+- [광고 지표](https://insight.momentlabs.co.kr/guide/roas-cpc-ctr-cpm): ROAS·CPC·CTR·CPM 뜻과 계산법
 
 ## 문의
 
+- [서비스 소개](https://insight.momentlabs.co.kr/home)
 - [카카오톡 채널](https://pf.kakao.com/_ixoLxfX)

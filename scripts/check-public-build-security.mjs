@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { GUIDE_PAGES } from "./public-guide-pages.mjs";
+import { OPEN_ARTICLE_PATHS, OPEN_PATHS } from "./public-open-pages.mjs";
 
 const root = process.cwd();
 const requestedOutput = process.argv[2] || "dist";
@@ -165,7 +165,7 @@ try {
   process.exit(1);
 }
 
-for (const required of ["index.html", "home.html", "admin.html", "client.html", "privacy.html", "terms.html", "privacy-v1-0.html", "robots.txt", "sitemap.xml", ...GUIDE_PAGES.map((page) => `guide/${page.slug}.html`)]) {
+for (const required of ["index.html", "home.html", "admin.html", "client.html", "privacy.html", "terms.html", "privacy-v1-0.html", "robots.txt", "sitemap.xml", ...[...OPEN_PATHS, ...OPEN_ARTICLE_PATHS].map((open) => `${open.slice(1)}.html`)]) {
   if (!files.some((filePath) => relative(filePath) === required)) {
     failures.push(`${required}: required public artifact is missing`);
   }

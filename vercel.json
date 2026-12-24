@@ -38,6 +38,18 @@
       "schedule": "30 18 * * *"
     }
   ],
+  "redirects": [
+    {
+      "source": "/related-keywords",
+      "destination": "/keyword",
+      "permanent": false
+    },
+    {
+      "source": "/news",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

@@ -1,0 +1,143 @@
+import { escapeHtml, icon, faq } from '../shell.mjs';
+
+const examples = ['캠핑 의자', '차량용 거치대', '필라테스', '단백질 쉐이크'];
+const metrics = [
+  ['volume', '월 검색수', '48,200', "최근 한 달 동안 네이버에서 이 말을 검색한 횟수입니다. 10 미만은 '< 10'으로 나옵니다. PC·모바일이 각각 10 미만이면 합도 '< 20'으로 나옵니다.", '한 달 동안 검색한 횟수'],
+  ['clicks', '월 클릭수', '168.7', '검색광고(파워링크)가 한 달 평균 받은 클릭수입니다. 블로그·쇼핑 클릭은 들어 있지 않습니다.', '광고가 받은 클릭'],
+  ['ctr', '클릭률', '0.35%', '광고가 보인 횟수 가운데 클릭된 비율입니다.', '광고를 보고 누른 비율'],
+  ['competition', '경쟁 정도', '높음', '광고 경쟁의 세기를 높음·중간·낮음으로 나눈 값입니다. 검색 상위 노출의 난이도가 아닙니다.', '광고 경쟁의 세기'],
+  ['adDepth', '노출 광고 수', '10', '이 말을 검색했을 때 한 달 평균 함께 보인 광고의 수입니다.', '함께 보인 광고 수'],
+];
+const questions = [
+  ['로그인 없이 몇 번 조회할 수 있나요?', '하루 3번입니다. 같은 날 같은 검색어를 다시 보는 것은 세지 않습니다. 무료로 가입하면 하루 5번 조회할 수 있습니다.'],
+  ['검색수는 어디에서 온 숫자인가요?', '네이버 검색광고의 키워드 도구가 제공하는 숫자입니다. 네이버 안에서 검색한 횟수만 들어 있고 구글 검색은 들어 있지 않습니다.'],
+  ['검색수가 많은 키워드가 좋은 키워드인가요?', '꼭 그렇지는 않습니다. 검색수가 많은 말은 광고 경쟁도 센 경우가 많습니다. 검색수가 적어도 사려는 뜻이 분명한 세부 키워드가 나을 수 있어 연관 키워드를 함께 보는 것이 좋습니다.'],
+  ['띄어쓰기에 따라 결과가 다른가요?', "키워드 도구는 띄어쓰기를 뺀 말로 조회합니다. '캠핑 의자'와 '캠핑의자'는 같은 결과가 나옵니다."],
+];
+const columns = [
+  ['keyword', '키워드'], ['volume', '검색수'], ['pcVolume', 'PC'], ['mobileVolume', '모바일'],
+  ['clicks', '클릭수'], ['ctr', '클릭률'], ['competition', '경쟁'],
+];
+
+function deviceShare() {
+  return `<div class="mo-kw-share">
+    <dt>PC · 모바일 비중</dt>
+    <dd><svg width="100%" height="7" aria-hidden="true"><rect width="100%" height="7"/><rect id="mo-kw-pc" width="0" height="7"/></svg>
+      <span id="mo-kw-pc-label">PC –</span><span id="mo-kw-mobile-label">모바일 –</span></dd>
+  </div>`;
+}
+
+function results() {
+  return `<div id="mo-kw-results" class="mo-stack" hidden aria-busy="true" inert>
+    <section class="mo-card mo-pad mo-kw-summary">
+      <div class="mo-kw-heading">
+        <h2 id="mo-kw-title" tabindex="-1"></h2>
+        <time class="mo-muted" id="mo-kw-date" hidden></time>
+      </div>
+      <p id="mo-kw-related-only" class="mo-muted" hidden>이 키워드 자체의 숫자는 없고, 연관 키워드만 있습니다</p>
+      <dl class="mo-kw-metrics" id="mo-kw-metrics">
+        ${metrics.map(([key, name], i) => `<div><dt>${name}</dt><dd id="mo-kw-${key}">–</dd></div>${i === 0 ? deviceShare() : ''}`).join('')}
+      </dl>
+    </section>
+    <div class="mo-kw-data" id="mo-kw-data">
+      <section class="mo-card mo-pad mo-kw-table">
+        <div class="mo-kw-table-top">
+          <div>
+            <h2>연관 키워드 <span id="mo-kw-count"></span></h2>
+            <p class="mo-muted" id="mo-kw-hint">새 키워드를 조회하면 1번 씁니다.</p>
+          </div>
+          <label class="mo-kw-input">${icon('search')}<input id="mo-kw-filter" type="search" class="mo-field" aria-label="키워드 필터" placeholder="키워드 필터"></label>
+          <button class="mo-btn" id="mo-kw-copy" type="button">${icon('copy')}<span aria-live="polite">표 복사</span></button>
+        </div>
+        <label id="mo-kw-manual" hidden>자동 복사를 사용할 수 없습니다. 아래 내용을 복사해 주세요.
+          <textarea class="mo-field" id="mo-kw-tsv" rows="3" readonly></textarea>
+        </label>
+        <table aria-describedby="mo-kw-hint">
+          <caption class="mo-sr">연관 키워드의 한 달 검색광고 지표</caption>
+          <thead><tr>${columns.map(([key, label]) =>
+            `<th scope="col" data-column="${key}"><button type="button" aria-label="${label} 정렬">${label}${icon('down')}</button></th>`).join('')}
+          </tr></thead>
+          <tbody id="mo-kw-rows"></tbody>
+        </table>
+        <p class="mo-muted" id="mo-kw-no-rows" hidden></p>
+        <button type="button" class="mo-link" id="mo-kw-expand" aria-controls="mo-kw-rows" aria-expanded="false" hidden><span></span>${icon('chevron')}</button>
+      </section>
+      <section class="mo-card mo-pad mo-kw-chart" id="mo-kw-chart">
+        <div class="mo-kw-chart-top">
+          <h2>검색수와 클릭률</h2>
+          <div class="mo-kw-legend">경쟁
+            <span class="mo-kw-low">낮음</span><span class="mo-kw-mid">중간</span><span class="mo-kw-high">높음</span>
+          </div>
+        </div>
+        <div class="mo-kw-plot">
+          <span class="mo-sr" id="mo-kw-plot-help">좌우 화살표로 검색수 순서대로 이동하고 Enter로 해당 키워드를 확인하세요.</span>
+          <svg id="mo-kw-plot" width="100%" height="100%" aria-label="월 검색수와 클릭률에 따른 키워드, 가로축 로그 눈금" aria-describedby="mo-kw-plot-help" role="group"></svg>
+        </div>
+        <div class="mo-kw-axis mo-muted"><span id="mo-kw-missing"></span>월 검색수</div>
+        <div id="mo-kw-tip-row">
+          <div id="mo-kw-tip" hidden>
+            <strong id="mo-kw-tip-word"></strong><span id="mo-kw-tip-text"></span>
+            <button id="mo-kw-jump" type="button" hidden>표에서 보기${icon('arrow')}</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>`;
+}
+
+export function keywordPage() {
+  return `<noscript>이 화면은 자바스크립트가 켜져 있어야 움직입니다.</noscript>
+  <form id="mo-kw-form" role="search" class="mo-card mo-pad" action="/keyword" method="get">
+    <div class="mo-kw-source">
+      <span class="mo-muted">네이버 검색광고 키워드 도구 · 최근 한 달 기준</span>
+      <div id="mo-kw-quota" aria-live="polite">
+        <span aria-hidden="true"><i></i><i></i><i></i></span>
+        <strong id="mo-kw-left">오늘 3번 남음</strong>
+        <a id="mo-kw-more" href="/client?signup=1" hidden>무료 가입하면 하루 5번</a>
+      </div>
+    </div>
+    <div class="mo-kw-search">
+      <label class="mo-kw-input">${icon('search')}<input class="mo-field" id="mo-kw-query" type="search" name="q" maxlength="60" autocomplete="off" aria-label="네이버 키워드" aria-describedby="mo-kw-length" placeholder="검색어 하나를 넣어 보세요"></label>
+      <button class="mo-btn" id="mo-kw-submit" type="submit">조회</button>
+    </div>
+    <p id="mo-kw-length" role="alert" hidden>60자까지 넣을 수 있습니다</p>
+    <div class="mo-kw-examples">
+      <span class="mo-muted">예시 · 누르면 1번 씁니다</span>
+      ${examples.map(word => `<button type="button" data-word="${word}" aria-label="${word} 조회">${word}</button>`).join('')}
+    </div>
+  </form>
+  <div class="mo-sr" role="status" aria-live="polite" aria-atomic="true" id="mo-kw-live"></div>
+  ${results()}
+  <section class="mo-card mo-pad" id="mo-kw-message" hidden>
+    <div><h2 id="mo-kw-state" tabindex="-1"></h2><p class="mo-muted" id="mo-kw-why"></p></div>
+    <div class="mo-kw-actions">
+      <button type="button" class="mo-btn" id="mo-kw-action"></button>
+      <a class="mo-btn mo-primary" id="mo-kw-signup" href="/client?signup=1">무료 가입</a>
+      <a class="mo-btn" id="mo-kw-contact" href="https://pf.kakao.com/_ixoLxfX" target="_blank" rel="noopener noreferrer">도입 문의${icon('external')}</a>
+    </div>
+  </section>
+  <section class="mo-card mo-pad" id="mo-kw-intro">
+    <h2>이런 숫자를 봅니다 <span class="mo-muted">예시 숫자</span></h2>
+    <div class="mo-kw-lessons">
+      ${metrics.map(([, title, value, , short]) =>
+        `<div class="mo-kw-lesson"><h3>${title}</h3><strong>${value}</strong><p>${short}</p></div>`).join('')}
+    </div>
+  </section>
+  <details class="mo-card mo-kw-read" id="mo-kw-read">
+    <summary id="mo-kw-explain">숫자 읽는 법${icon('chevron')}</summary>
+    <div id="mo-kw-guide">
+      <div class="mo-kw-lessons">
+        ${metrics.map(([, title, , description]) =>
+          `<div class="mo-kw-lesson">
+            <h3>${title}</h3>
+            <p>${escapeHtml(description).replace(/&lt; (10|20)/g, '<span class="mo-kw-bound">&lt;&nbsp;$1</span>')}</p>
+          </div>`).join('')}
+      </div>
+      <div class="mo-kw-links">
+        <a class="mo-link" href="/guide/naver-keyword-search-volume">${icon('book')}네이버 키워드 검색량 보는 법${icon('arrow')}</a>
+        <a class="mo-link" href="/guide/naver-powerlink">${icon('book')}네이버 파워링크 순위와 비용${icon('arrow')}</a>
+      </div>
+    </div>
+  </details>
+  ${faq(questions)}`;
+}

@@ -114,8 +114,7 @@ test("새 페이지는 빌드·주소·필수 산출물 목록에 들어 있다"
 test("개인정보처리방침으로 이어지는 모든 하단·가입 안내에 이용약관 링크도 있다", () => {
   for (const file of [
     "src/pages/home.html",
-    "src/pages/guide-naver-shopping-rank-tracking.html",
-    "src/pages/guide-naver-keyword-search-volume.html",
+    "src/open/shell.mjs",
     "src/pages/privacy.html",
     "src/pages/terms.html",
     "src/pages/privacy-v1-0.html",

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { GUIDE_PAGES, SITE_URL, sitemapXml } from "./public-guide-pages.mjs";
+import { SITE_URL, sitemapXml } from "./public-guide-pages.mjs";
+import { OPEN_ARTICLE_PATHS, OPEN_PATHS, openPageFiles, serviceIntroHtml } from "./public-open-pages.mjs";
 
 const root = process.cwd();
 const sourceDir = path.join(root, "src/pages");
@@ -81,12 +82,16 @@ for (const [alias, fileName] of Object.entries(pages)) {
   await fs.copyFile(source, path.join(outputDir, `${alias}.html`));
 }
 
-await fs.copyFile(await findPage(pages.home), path.join(outputDir, "index.html"));
+// 예전 홈은 /home("서비스 소개")으로 내보내고, 첫 화면(/)과 새 공개 화면은 src/open 에서 만든다(2026-12-24).
+await fs.writeFile(path.join(outputDir, "home.html"), serviceIntroHtml(await fs.readFile(await findPage(pages.home), "utf8")), "utf8");
 
-// 공개 사용 안내 페이지: dist/guide/<slug>.html → cleanUrls 로 /guide/<slug> (2026-10-29)
+// 공개 화면과 안내 글: dist/guide/<slug>.html → cleanUrls 로 /guide/<slug>
 await fs.mkdir(path.join(outputDir, "guide"), { recursive: true });
-for (const page of GUIDE_PAGES) {
-  await fs.copyFile(await findPage(page.source), path.join(outputDir, "guide", `${page.slug}.html`));
+const openPages = openPageFiles();
+for (const [file, html] of openPages) {
+  const target = path.join(outputDir, file);
+  if (await exists(target)) throw new Error(`공개 화면이 다른 파일을 덮어씁니다: ${file}`);
+  await fs.writeFile(target, html, "utf8");
 }
 
 await fs.writeFile(
@@ -95,7 +100,7 @@ await fs.writeFile(
   "utf8"
 );
 
-await fs.writeFile(path.join(outputDir, "sitemap.xml"), sitemapXml(siteUrl), "utf8");
+await fs.writeFile(path.join(outputDir, "sitemap.xml"), sitemapXml(siteUrl, [...OPEN_PATHS, ...OPEN_ARTICLE_PATHS, "/home"]), "utf8");
 
 console.log(JSON.stringify({
   ok: true,
@@ -105,6 +110,6 @@ console.log(JSON.stringify({
     "/home.html": "home.html",
     "/admin.html": "admin.html",
     "/client.html": "client.html",
-    ...Object.fromEntries(GUIDE_PAGES.map((page) => [`/guide/${page.slug}`, `guide/${page.slug}.html`])),
+    ...Object.fromEntries([...openPages.keys()].filter((file) => file !== "index.html").map((file) => [`/${file.replace(/\.html$/, "")}`, file])),
   },
 }, null, 2));

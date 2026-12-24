@@ -16,7 +16,7 @@ const MAX_PER_SECTION = 200; // 제목 비교 상한: 분류마다 최신 200건
 const ITEMS_PER_QUERY = 30;
 const CONCURRENCY = 4;
 const QUERY_TIMEOUT_MS = 4_000;
-const TOTAL_TIMEOUT_MS = 10_000;
+const TOTAL_TIMEOUT_MS = 9_000; // 거르기까지 10초 안에 끝나게 검색은 9초에서 끊는다
 // 네이버에 다시 묻기까지 기다리는 시간
 const FRESH_MS = 60 * 60_000; // 모두 성공
 const PARTIAL_HOLD_MS = 10 * 60_000; // 일부 실패
@@ -26,6 +26,7 @@ const FAILURE_HOLD_MS = 2 * 60_000; // 전부 실패·만들다가 오류
 export const OPEN_NEWS_CACHE = Object.freeze({
   ok: "public, s-maxage=1800, stale-while-revalidate=3600",
   degraded: "public, s-maxage=300, stale-while-revalidate=600", // 일부 실패했거나 이전 기사로 답할 때
+  retrying: "public, s-maxage=120, stale-while-revalidate=120", // 전부 실패해 이전 기사로 답할 때(서버도 2분 뒤 다시 묻는다)
   failed: "public, s-maxage=120",
 });
 
@@ -240,31 +241,41 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
   let merged = []; // 분류를 합쳐 겹침을 없앤 최신순 목록
   let degraded = false; // 마지막 모으기가 온전하지 않았다
   let nextAt = 0; // 이 시각까지는 네이버에 다시 묻지 않는다
+  let cacheControl = OPEN_NEWS_CACHE.failed;
   let pending = null;
 
   async function refresh() {
     const startedAt = now();
     let holdMs = FAILURE_HOLD_MS;
     let report;
+    cacheControl = OPEN_NEWS_CACHE.retrying; // 끝까지 가지 못하면 이 값으로 남는다
     try {
       const { results, reasons } = await searchAll(naverApiProviderConfig(env), fetchImpl);
+      const limited = reasons.includes("http_429");
+      if (limited) holdMs = LIMITED_HOLD_MS; // 아래에서 오류가 나도 10분은 쉰다
       const next = new Map(sections);
       const failed = [];
       for (const section of SECTIONS) {
         const answers = results.get(section.group);
         const items = answers.flatMap((answer) => answer || []);
         const entries = sectionEntries(section, items, startedAt);
-        // 바꾸는 때: 거른 기사가 1건 이상이거나, 모든 검색이 답했고 걸러 보니 정말 0건일 때(원자료까지 0건이면 장애로 본다).
-        if (entries.length || (items.length && answers.every(Boolean))) next.set(section.group, { entries, at: startedAt });
-        else failed.push(section.group);
+        // 거른 기사가 있으면 바꾼다. 모든 검색이 답했는데 걸러 보니 0건이면 이전 기사(7일 안의 것만 보인다)를 그대로 둔다.
+        // 원자료까지 0건이거나 답이 빠졌는데 0건이면 장애로 본다.
+        if (entries.length) next.set(section.group, { entries, at: startedAt });
+        else if (!(items.length && answers.every(Boolean))) failed.push(section.group);
+        else next.set(section.group, { entries: next.get(section.group)?.entries || [], at: startedAt });
       }
-      const rows = distinct(SECTIONS.flatMap(({ group }) => next.get(group)?.entries || [])).sort((a, b) => b.publishedMs - a.publishedMs);
+      // 7일이 지난 기사를 먼저 뺀다. 안 그러면 곧 사라질 옛 기사가 같은 제목의 새 기사를 밀어낸다.
+      const rows = distinct(SECTIONS.flatMap(({ group }) => next.get(group)?.entries || []).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt)))
+        .sort((a, b) => b.publishedMs - a.publishedMs);
       // 여기까지 오류 없이 끝났을 때만 한꺼번에 바꾼다.
       const failedQueries = [...results.values()].flat().filter((answer) => !answer).length;
       sections = next;
       merged = rows;
       degraded = failed.length > 0 || failedQueries > 0;
-      holdMs = reasons.includes("http_429") ? LIMITED_HOLD_MS : !degraded ? FRESH_MS : failed.length < SECTIONS.length ? PARTIAL_HOLD_MS : FAILURE_HOLD_MS;
+      const allFailed = failed.length === SECTIONS.length;
+      if (!limited) holdMs = !degraded ? (rows.length ? FRESH_MS : PARTIAL_HOLD_MS) : allFailed ? FAILURE_HOLD_MS : PARTIAL_HOLD_MS;
+      cacheControl = !degraded ? (rows.length ? OPEN_NEWS_CACHE.ok : OPEN_NEWS_CACHE.degraded) : allFailed && !limited ? OPEN_NEWS_CACHE.retrying : OPEN_NEWS_CACHE.degraded;
       if (degraded) report = { event: "open_news_incomplete", failed, failedQueries, reasons };
     } catch {
       degraded = true; // 이전 기사는 그대로 두고 잠시 쉰다
@@ -278,17 +289,18 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
     const nowMs = now();
     const live = merged.filter(({ publishedMs }) => isWithinWindow(publishedMs, nowMs));
     if (!live.length && degraded) return { body: { ok: false, reason: "news_unavailable", articles: [] }, cacheControl: OPEN_NEWS_CACHE.failed };
-    // 보이는 분류 가운데 가장 먼저 모은 시각. 이전 기사가 섞였으면 그 기사를 모은 때를 말한다.
-    const shown = new Set(live.map(({ group }) => group));
+    // 실제로 내보내는 기사의 분류 가운데 가장 먼저 모은 시각. 이전 기사가 섞였으면 그 기사를 모은 때를 말한다.
+    const articles = live.slice(0, MAX_ARTICLES);
+    const shown = new Set(articles.map(({ group }) => group));
     const times = [...sections].filter(([group]) => !live.length || shown.has(group)).map(([, { at }]) => at);
     return {
       body: {
         ok: true,
         updatedAt: new Date(Math.min(...times)).toISOString(),
-        articles: live.slice(0, MAX_ARTICLES).map(({ title, link, source, publishedAt, topic, group }) => ({ title, link, source, publishedAt, topic, group })),
+        articles: articles.map(({ title, link, source, publishedAt, topic, group }) => ({ title, link, source, publishedAt, topic, group })),
         ...(live.length > MAX_ARTICLES ? { truncated: true } : {}),
       },
-      cacheControl: degraded ? OPEN_NEWS_CACHE.degraded : OPEN_NEWS_CACHE.ok,
+      cacheControl,
     };
   }
 

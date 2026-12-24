@@ -342,16 +342,25 @@ test("실패한 분류는 이전 기사를 남기고, updatedAt 은 그 기사�
   assert.equal((await f.load()).body.updatedAt, new Date(NOW + 2 * HOUR).toISOString());
 });
 
-test("새 결과로 바꾸는 때: 모두 답했고 정말 0건이면 비우고, 일부가 실패한 0건이나 원자료 0건이면 이전 것을 남긴다", async () => {
+test("새 결과가 0건이어도 7일 안의 이전 기사는 남긴다: 모두 답했으면 온전한 결과로, 일부 실패·원자료 0건이면 장애로 본다", async () => {
   const old = [news("디지털 광고 업계 지난달 소식", { hours: 24 * 9 })];
   const groups = ({ body }) => body.articles.map(({ group }) => group);
   const zero = fixture();
   await zero.load();
   zero.now += HOUR;
   zero.byGroup.marketing = old;
-  const emptied = await zero.load();
-  assert.deepEqual(groups(emptied), ["coupang", "naver", "openmarket"]);
-  assert.equal(emptied.cacheControl, OPEN_NEWS_CACHE.ok);
+  const kept0 = await zero.load();
+  assert.deepEqual(groups(kept0), ["marketing", "coupang", "naver", "openmarket"]);
+  assert.equal(kept0.cacheControl, OPEN_NEWS_CACHE.ok);
+  assert.equal(kept0.body.updatedAt, new Date(NOW + HOUR).toISOString());
+
+  // 처음부터 모두 답했는데 7일 안 기사가 하나도 없으면: 빈 목록이지만 오래 저장하지 않고 10분 뒤 다시 묻는다.
+  const none = fixture(Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, old])));
+  const empty = await none.load();
+  assert.deepEqual([empty.body.ok, empty.body.articles.length, empty.cacheControl], [true, 0, OPEN_NEWS_CACHE.degraded]);
+  none.byGroup = SAMPLE;
+  none.now += 10 * MINUTE;
+  assert.equal((await none.load()).body.articles.length, 4);
 
   const partial = fixture();
   let flaky = false;
@@ -388,7 +397,7 @@ test("만드는 도중 오류가 나도 이전 결과가 남고, 2분 동안 다
   f.now += HOUR;
   const { value, lines } = await quiet(load);
   assert.deepEqual(value.body, first.body);
-  assert.equal(value.cacheControl, OPEN_NEWS_CACHE.degraded);
+  assert.equal(value.cacheControl, OPEN_NEWS_CACHE.retrying);
   assert.deepEqual(lines, ['{"level":"warn","event":"open_news_build_failed"}']);
   assert.equal(sent, TOTAL_QUERIES * 2);
   f.now += 2 * MINUTE - 1;
@@ -397,6 +406,34 @@ test("만드는 도중 오류가 나도 이전 결과가 남고, 2분 동안 다
   broken = false;
   f.now += 1;
   assert.equal((await load()).cacheControl, OPEN_NEWS_CACHE.ok);
+});
+
+test("429 를 받은 뒤 만들다가 오류가 나도 10분은 다시 묻지 않는다", async () => {
+  let sent = 0;
+  let now = NOW;
+  const load = createOpenNewsLoader({ env, now: () => now, fetchImpl: async () => {
+    sent += 1;
+    if (sent > 1) return new Response("", { status: 429 });
+    return { ok: true, json: async () => ({ items: [{ link: "https://news.example.com/x", get title() { throw new Error("hub-test-secret"); } }] }) };
+  } });
+  await quiet(load);
+  const first = sent;
+  now += 10 * MINUTE - 1;
+  await quiet(load);
+  assert.equal(sent, first);
+  now += 1;
+  await quiet(load);
+  assert.ok(sent > first);
+});
+
+test("7일이 지난 이전 기사가 같은 제목의 새 기사를 밀어내지 않는다", async () => {
+  const title = "네이버 검색광고 입찰 방식 개편, 광고주 대응은";
+  const f = fixture({ ...SAMPLE, naver: [news(title, { hours: 24 * 6 })] });
+  await f.load();
+  f.now += 2 * DAY;
+  f.byGroup = { ...SAMPLE, naver: new Error("network"), marketing: [news(title, { hours: -47 })] };
+  const { value } = await quiet(f.load);
+  assert.ok(value.body.articles.some((article) => article.title === title), JSON.stringify(value.body.articles.map((article) => article.title)));
 });
 
 test("전부 실패: 이전 기사가 있으면 그 시각 그대로, 없거나 7일이 지났으면 ok:false — 2분은 다시 묻지 않는다", async () => {
@@ -418,7 +455,7 @@ test("전부 실패: 이전 기사가 있으면 그 시각 그대로, 없거나 
   const { value: stale } = await quiet(warm.load);
   assert.equal(stale.body.articles.length, 4);
   assert.equal(stale.body.updatedAt, new Date(NOW).toISOString());
-  assert.equal(stale.cacheControl, OPEN_NEWS_CACHE.degraded);
+  assert.equal(stale.cacheControl, OPEN_NEWS_CACHE.retrying);
   warm.now += 8 * DAY;
   const { value: gone } = await quiet(warm.load);
   assert.deepEqual([gone.body.ok, gone.cacheControl], [false, OPEN_NEWS_CACHE.failed]);

@@ -411,8 +411,12 @@ test("구글 계정 연결: 글자 그대로와 base64 를 모두 받고, 밖으
   const edges = [
     { client_id: "1234-AbCdEf12.apps.googleusercontent.com" }, { client_id: `${"9".repeat(30)}-${"Z9".repeat(40)}.apps.googleusercontent.com` },
     { client_secret: "s".repeat(8) }, { client_secret: "S".repeat(256) }, { refresh_token: "1//" + "r".repeat(13) }, { refresh_token: "1//" + "R".repeat(2045) },
-    { account: "a.b_c%d+e-f@sub-1.example.co.kr" },
+    { client_secret: `!${"s".repeat(6)}~` }, { refresh_token: `!${"r".repeat(14)}~` }, // 허용 글자의 양 끝
+    { account: "a.b_c%d+e-f@sub-1.example.co.kr" }, { account: "u@a.b.c.d.e.f.g.h.i.co" }, { account: "a@b.co" }, // 라벨 10개, 전체 6자
+    { account: `${"l".repeat(64)}@${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(57)}.com` }, // 전체 254자 · 앞부분 64자 · 라벨 63자
+    { account: `u@example.${"t".repeat(24)}` },
   ];
+  assert.equal(`${"l".repeat(64)}@${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(57)}.com`.length, 254);
   for (const over of edges) assert.equal(createSearchConsole({ credentials: JSON.stringify(user(over)) }).configured, true, JSON.stringify(over).slice(0, 60));
   for (const credentials of [USER_KEY, `  ${USER_KEY}\n`, Buffer.from(USER_KEY).toString("base64")]) {
     const google = createSearchConsole({ credentials });
@@ -428,6 +432,7 @@ test("구글 계정 연결: 글자 그대로와 base64 를 모두 받고, 밖으
     { refresh_token: undefined }, { refresh_token: "" }, { refresh_token: "1//0g has space" }, { refresh_token: "x".repeat(2049) }, { refresh_token: ["1//0g-list"] },
     { account: undefined }, { account: "" }, { account: "주소가 아닌 글" }, { account: "a b@example.com" }, { account: "agency@example" }, { account: "agency@@example.com" },
     { account: "sample-reader@sample-project.iam.gserviceaccount.com" }, { account: `${"a".repeat(65)}@example.com` },
+    { account: "a@b.c" }, { account: `${"l".repeat(64)}@${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(58)}.com` }, { account: `u@${"a".repeat(64)}.com` }, { account: `u@example.${"t".repeat(25)}` }, { account: "u@-example.com" }, { account: "u@example.c0m" },
   ].map((over) => JSON.stringify(user(over)));
   for (const credentials of bad) {
     let calls = 0;

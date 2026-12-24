@@ -65,7 +65,7 @@ const PASS = [
   "마케터가 배우는 생성형 AI 활용법",
   "수수료보다 무서운 광고비, 셀러 마케팅 전략은",
   "디지털 마케팅 인사이트: 고객 데이터로 성과 읽기",
-  "성공시킨 브랜드 마케팅의 공통점",
+  "성공시킨 브랜드 마케팅의 공통점, 데이터로 보니",
   "개인사업자도 쉽게 하는 키워드 광고",
   "콘텐츠 다양성이 만든 유튜브 광고 효과",
   "세일즈와 마케팅 데이터를 잇는 CRM 마케팅",
@@ -132,7 +132,7 @@ const LOOKALIKE = [
   ["화보", "전화보다 챗봇, 광고주 상담이 바뀐다"],
   ["포토", "포토리뷰와 인스타그램 광고의 효과"],
   ["출시", "광고 노출시간 늘리는 법, 마케터가 답하다"],
-  ["출시", "수출시장 넓히는 디지털 마케팅"],
+  ["출시", "수출시장 넓히는 퍼포먼스 마케팅"],
 ];
 // 위 예외를 두고도 여전히 버려야 하는 제목
 const STILL_REJECT = [
@@ -161,6 +161,57 @@ test("마케팅 검색어는 겹치지 않는 10개 이하", () => {
 
 // ── 같은 기사 가리기 ─────────────────────────────────────────────
 const article = (title, { hours = 1, link = `https://a.example.com/${++serial}` } = {}) => ({ title, link, publishedAt: new Date(NOW - hours * HOUR).toISOString() });
+
+// 2026-12-24 밤 운영에서 실제로 모인 제목으로 고른 표. 회사 홍보는 버리고 업계 소식은 살린다.
+test("마케팅 제목 거르개: 실제 결과에서 고른 업계 소식은 살리고 회사 홍보는 버린다", () => {
+  for (const title of [
+    "고객 대신 AI가 쇼핑하는 시대…브랜드 마케팅도 달라진다",
+    "연말 광고 업계 '전운' 비딩 시즌 총력전…내년 성적표 '바로미터'",
+    "AI 답변 안으로 들어가는 광고, 구글·오픈AI·앤트로픽의 서로 다른 선택",
+    "AI에 뺏긴 쇼핑·구매·예약… 플랫폼 \"광고·수수료 수익 위태\"",
+    "구글, AI 검색에 상품 캐러셀·스폰서 영역 도입 시험",
+    "AI와 나눈 대화가 인스타그램 광고로…메타, 타깃팅 정교화",
+    "생성형 AI 검색 시대, 'GEO 최적화' 주목…기업 홍보 전략 변화",
+    "\"AI가 결제까지\"…2027 디지털 마케팅 키워드 '크로스오버'",
+    "소상공인 노린 온라인 광고대행…'전액 환불' 믿어도 될까",
+  ]) assert.equal(passesMarketingTitleGate(title), true, title);
+  for (const title of [
+    "오비맥주, 을지로 상권서 소주 ‘찰랑’ 브랜드 마케팅 확대",
+    "린나이, 청년들과 전기레인지 브랜드 마케팅 전략 모색",
+    "교원 웰스, 유튜브 채널 이원화로 디지털 마케팅 강화",
+    "데이터 기반 브랜딩부터 AI 검색 대응까지… 플라노바, 병원 맞춤형 통합 서비스",
+    "연봉 협상만 연 최대 4회…AI 마케팅 기업 NNT, 1년 새 고용 33.9% 늘려",
+    "메타펫, AI 검색 인용을 위한 콘텐츠 자동화 서비스 ‘머스크 마케팅’ 공개",
+    "온라인 의료기기 불법광고 잡는다…플랫폼까지 관리 강화",
+  ]) assert.equal(passesMarketingTitleGate(title), false, title);
+});
+
+test("한 회사의 발표를 여러 매체가 다르게 쓴 기사는 최신 2건만, 흔한 말은 회사 이름으로 보지 않는다", async () => {
+  const f = fixture({ ...SAMPLE, marketing: [
+    news("KT나스미디어 \"2027년 디지털 광고 재편\"", { hours: 1 }),
+    news("검색부터 결제까지 AI가 대신한다…KT나스미디어, 광고 시장 전망", { hours: 2 }),
+    news("KT나스미디어 \"AI가 반복 구매 대행\" 마케팅 경계 사라진다", { hours: 3 }),
+    news("소상공인 온라인 광고대행 피해 주의보", { hours: 4 }),
+    news("소상공인 검색광고 비용 부담 커졌다", { hours: 5 }),
+    news("소상공인 인스타그램 광고 갈아타기", { hours: 6 }),
+  ] });
+  const titles = (await f.load()).body.articles.filter(({ group }) => group === "marketing").map(({ title }) => title);
+  assert.equal(titles.filter((title) => title.includes("나스미디어")).length, 2, titles.join(" / "));
+  assert.equal(titles.filter((title) => title.includes("소상공인")).length, 3);
+});
+
+test("흔한 말과 비슷한 글자를 구인·회사 이름으로 잘못 보지 않는다", async () => {
+  const platform = ["네이버 스마트스토어 신입점 판매자 수수료 인하", "네이버, 스마트스토어 광고 도구인 애드부스트 개편"];
+  const ads = ["온라인광고 시장 새해 전망, 검색광고가 이끈다", "소상공인 온라인광고 예산 늘린다", "온라인광고 분쟁 줄이는 계약 기준 나왔다"];
+  const f = fixture({ ...SAMPLE, naver: platform.map((title, i) => news(title, { hours: i + 1 })), marketing: ads.map((title, i) => news(title, { hours: i + 1 })) });
+  const titles = (await f.load()).body.articles.map((article) => article.title);
+  for (const title of [...platform, ...ads]) assert.ok(titles.includes(title), `${title} ← ${titles.join(" / ")}`);
+});
+
+test("구인 글은 플랫폼 분류에서도 뺀다", async () => {
+  const f = fixture({ ...SAMPLE, naver: [news("네이버, 스마트스토어 판매자센터 운영 담당 모집…신입 지원 가능", { hours: 1 }), news("네이버 스마트스토어 정산 주기 개편 안내", { hours: 3 })] });
+  assert.deepEqual((await f.load()).body.articles.filter(({ group }) => group === "naver").map(({ title }) => title), ["네이버 스마트스토어 정산 주기 개편 안내"]);
+});
 
 test("같은 기사 판정: 주소·제목이 같거나 비슷하면 하나, 서로 다른 회사 이야기면 따로", () => {
   assert.ok(sameStory(article("가나다", { link: "https://a.example.com/x" }), article("전혀 다른 제목", { link: "https://a.example.com/x" })));

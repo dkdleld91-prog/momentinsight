@@ -55,7 +55,7 @@ const PRACTICE_RE = wordsRe([
   "검색 광고", "키워드 광고", "디지털 광고", "온라인 광고", "모바일 광고", "디스플레이 광고", "맞춤형 광고", "뒷광고",
   "광고주", "광고비", "광고 시장", "광고 업계", "광고 플랫폼", "광고 상품", "광고 단가", "광고 효율", "광고 성과", "광고 집행", "광고 소재", "광고 대행", "광고 기술",
   "애드테크", "리테일 미디어", "리타겟팅", "리타게팅", "캠페인 성과",
-  "퍼포먼스 마케팅", "디지털 마케팅", "콘텐츠 마케팅", "브랜드 마케팅", "인플루언서 마케팅", "바이럴 마케팅", "검색 마케팅", "그로스 마케팅", "AI 마케팅", "CRM 마케팅",
+  "퍼포먼스 마케팅", "인플루언서 마케팅", "바이럴 마케팅", "검색 마케팅", "그로스 마케팅", "AI 마케팅", "CRM 마케팅",
   "마케팅 자동화", "마케팅 전략", "마케팅 트렌드", "마케팅 솔루션", "마케팅 플랫폼", "마케팅 성과", "마케팅 효율", "마케팅 대행", "마케팅 예산", "마케팅 데이터", "마케팅 업계",
   "마케터", "AI 검색", "AI 브리핑", "AI 오버뷰", "검색 엔진 최적화", "생성형 엔진 최적화", "답변 엔진 최적화",
   "GEO", "AEO", "SEO", "ROAS",
@@ -63,9 +63,10 @@ const PRACTICE_RE = wordsRe([
 // ② 뜻이 넓은 말은 광고 매체·온라인 판매 낱말이 함께 있을 때만 받는다.
 const BROAD_RE = wordsRe(["광고", "마케팅", "브랜딩"]);
 const CONTEXT_RE = wordsRe([
-  "네이버", "카카오", "구글", "유튜브", "메타(?!버스)", "인스타그램", "페이스북", "틱톡", "스레드", "링크드인", "쿠팡", "토스(?!트)", "당근", "아마존", "챗GPT", "퍼플렉시티",
-  "AI", "SNS", "소셜미디어", "숏폼", "커머스", "온라인몰", "자사몰", "플랫폼", "알고리즘", "타겟팅", "타깃팅", "검색 결과", "검색 노출", "협찬",
+  "네이버", "카카오", "구글", "유튜브", "메타(?!버스|펫)", "인스타그램", "페이스북", "틱톡", "스레드", "링크드인", "쿠팡", "토스(?!트)", "당근", "아마존", "챗GPT", "퍼플렉시티",
+  "AI", "SNS", "소셜미디어", "숏폼", "커머스", "온라인몰", "자사몰", "플랫폼", "알고리즘", "타겟팅", "타깃팅", "검색 결과", "검색 노출", "협찬", "데이터", "트렌드", "전망", "예산",
 ]);
+//    "브랜드·디지털·콘텐츠 마케팅"도 여기다: 소주·가전 회사의 홍보 기사가 이 말을 많이 쓴다(2026-12-24 실제 결과로 조임).
 // ③ 사람·회사 낱말은 연예 기사가 많아, 광고·판매 이야기일 때만 받는다.
 const PEOPLE_RE = wordsRe(["인플루언서", "크리에이터", "퍼포먼스", "대행사"]);
 const PEOPLE_CONTEXT_RE = wordsRe(["광고", "마케팅", "협찬", "커머스", "수익화"]);
@@ -84,6 +85,8 @@ export const MARKETING_EXCLUDES = Object.freeze({
   정치: /대통령|여당|야당|민주당|국민의힘|(?<![가-힣])(?:총선|대선)|지방선거|선거|공천|탄핵|시의원|도의원|정치/,
   연예: /배우(?!는|기|고|자|려|며|면|다)|(?<![가-힣])가수(?!요)|아이돌|걸그룹|보이그룹|드라마|(?<!운)영화|예능|콘서트|앨범|컴백|팬미팅|뮤직비디오|화보(?!다)|열애|광고 ?모델|전속 ?모델|앰버서더|앰배서더|홍보대사|발탁/,
   스포츠: /야구|축구|농구|배구|골프|월드컵|올림픽|선수|구단|스포츠|마라톤|KBO|K리그/,
+  회사홍보: /마케팅 ?(?:강화|확대|박차|시동|나[서선]|전략 모색)|(?:서비스|솔루션|플랫폼|프로그램) ?[‘'「]|제작 ?서비|맞춤형 통|고용 ?\d|연봉|창립|\d+주년|업무 ?협/,
+  의료: /병원|의원(?!회)|치과|한의|의료 ?기기|피부과|(?<!생)성형/,
   뜻이다름: /음란|도박|마약|성매매|보이스피싱|광고물|현수막|전단지|분양|아파트|오피스텔|의료 ?광고|\[포토|포토뉴스/,
 });
 // "출시"는 작은 회사의 제품 홍보가 대부분이라 버리되, 큰 광고 매체의 새 상품 소식은 남긴다.
@@ -150,6 +153,22 @@ function distinct(entries, limit = Infinity) {
   return kept;
 }
 
+// 한 회사의 발표를 매체마다 다른 제목으로 쓴 기사("KT나스미디어 …" 4건)는 최신 2건만 남긴다.
+// 흔한 낱말이 회사 이름으로 잡히지 않게 다섯 글자 이상이고 아래 표에 없는 말만 본다.
+const COMMON_WORD_RE = /^(?:인스타그램|페이스북|스마트스토어|라이브커머스|이커머스|크리에이터|인플루언서|디지털마케팅|퍼포먼스|에이전트|알고리즘|마케팅|플랫폼|오버뷰|캠페인|콘텐츠|네이버|카카오|유튜브|크로스오버|소상공인|자영업자|개인정보)/;
+// "온라인광고", "브랜드마케팅"처럼 붙여 쓴 흔한 말도 회사 이름이 아니다.
+const COMMON_TAIL_RE = /(?:광고|마케팅|플랫폼|시장|브랜드|서비스|커머스|캠페인|전략|콘텐츠|데이터|트렌드|컨설팅|대행사|솔루션|매출|판매자|소비자|이용자|마케터)$/;
+const MAX_SAME_NAME = 2;
+function limitRepeatedNames(rows) {
+  const seen = new Map();
+  return rows.filter(({ title }) => {
+    const names = new Set((title.match(/[A-Za-z]*[가-힣]{4,}|[A-Z]{2,}[가-힣]{2,}/gu) || []).map((name) => name.replace(/(?:에서|으로|까지|부터|이|가|은|는|을|를|의|와|과|도|에|로)$/u, "")).filter((name) => name.length >= 5 && !COMMON_WORD_RE.test(name) && !COMMON_TAIL_RE.test(name)));
+    if ([...names].some((name) => (seen.get(name) || 0) >= MAX_SAME_NAME)) return false;
+    for (const name of names) seen.set(name, (seen.get(name) || 0) + 1);
+    return true;
+  });
+}
+
 // ── 분류 ─────────────────────────────────────────────────────────
 const isWebLink = (link) => { try { return ["http:", "https:"].includes(new URL(link).protocol); } catch { return false; } };
 
@@ -160,7 +179,10 @@ function marketingArticle(item, nowMs) {
   return { title, link: item.originallink, source: sourceHost(item.originallink), publishedAt: new Date(publishedMs).toISOString(), topic: articleTopic(title) };
 }
 // home-feed 의 기사 규칙(날짜·제목·문맥)을 한 건씩 물어본다. 여러 건을 한꺼번에 넣으면 그 안의 제목 비교가 느리다.
-const brandArticle = (brand) => (item, nowMs) => buildBrandSection(brand, [[item]], nowMs).all[0];
+// 구인 글은 공개 첫 화면에서만 더 뺀다("판매자센터 운영 담당 모집…신입 지원 가능").
+// "신입점 판매자", "광고 도구인 AI" 같은 말은 구인 글이 아니다.
+const JOB_RE = /채용|(?<![가-힣])신입(?!점)|경력직|담당 ?모집|직원 ?모집|(?<![가-힣])구인/;
+const brandArticle = (brand) => (item, nowMs) => JOB_RE.test(stripHtml(item.title)) ? undefined : buildBrandSection(brand, [[item]], nowMs).all[0];
 
 // 앞에 있는 분류가 같은 기사를 먼저 갖는다. 그래서 marketing 이 맨 뒤다.
 const SECTIONS = [
@@ -177,7 +199,8 @@ function sectionEntries({ group, pick }, items, nowMs) {
     const article = link && pick({ ...item, originallink: link }, nowMs);
     if (article) entries.push(prepare({ ...article, group }));
   }
-  return distinct(entries.sort((a, b) => b.publishedMs - a.publishedMs), MAX_PER_SECTION); // 같은 이야기는 최신 것을 남긴다
+  const rows = distinct(entries.sort((a, b) => b.publishedMs - a.publishedMs), MAX_PER_SECTION); // 같은 이야기는 최신 것을 남긴다
+  return group === "marketing" ? limitRepeatedNames(rows) : rows;
 }
 
 // ── 모으기 ───────────────────────────────────────────────────────

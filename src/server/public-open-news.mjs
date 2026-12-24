@@ -25,8 +25,8 @@ const FAILURE_HOLD_MS = 2 * 60_000; // 전부 실패·만들다가 오류
 
 export const OPEN_NEWS_CACHE = Object.freeze({
   ok: "public, s-maxage=1800, stale-while-revalidate=3600",
-  degraded: "public, s-maxage=300, stale-while-revalidate=600", // 일부 실패했거나 이전 기사로 답할 때
-  retrying: "public, s-maxage=120, stale-while-revalidate=120", // 전부 실패해 이전 기사로 답할 때(서버도 2분 뒤 다시 묻는다)
+  degraded: "public, s-maxage=300, stale-while-revalidate=300", // 일부 실패했거나 이전 기사로 답할 때
+  retrying: "public, s-maxage=60, stale-while-revalidate=60", // 전부 실패해 이전 기사로 답할 때(서버는 2분 뒤 다시 묻는다)
   failed: "public, s-maxage=120",
 });
 
@@ -255,18 +255,22 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
       if (limited) holdMs = LIMITED_HOLD_MS; // 아래에서 오류가 나도 10분은 쉰다
       const next = new Map(sections);
       const failed = [];
+      let fresh = 0; // 이번에 새로 거른 기사 수
       for (const section of SECTIONS) {
         const answers = results.get(section.group);
         const items = answers.flatMap((answer) => answer || []);
         const entries = sectionEntries(section, items, startedAt);
         // 거른 기사가 있으면 바꾼다. 모든 검색이 답했는데 걸러 보니 0건이면 이전 기사(7일 안의 것만 보인다)를 그대로 둔다.
         // 원자료까지 0건이거나 답이 빠졌는데 0건이면 장애로 본다.
+        fresh += entries.length;
         if (entries.length) next.set(section.group, { entries, at: startedAt });
         else if (!(items.length && answers.every(Boolean))) failed.push(section.group);
-        else next.set(section.group, { entries: next.get(section.group)?.entries || [], at: startedAt });
+        else if (!next.has(section.group)) next.set(section.group, { entries, at: startedAt });
       }
       // 7일이 지난 기사를 먼저 뺀다. 안 그러면 곧 사라질 옛 기사가 같은 제목의 새 기사를 밀어낸다.
-      const rows = distinct(SECTIONS.flatMap(({ group }) => next.get(group)?.entries || []).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt)))
+      // 이번에 모은 분류를 앞에 둔다. 같은 기사가 이전 분류에도 있으면 새로 모은 쪽이 남는다.
+      const ordered = [...SECTIONS].sort((a, b) => Number(next.get(b.group)?.at === startedAt) - Number(next.get(a.group)?.at === startedAt));
+      const rows = distinct(ordered.flatMap(({ group }) => next.get(group)?.entries || []).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt)))
         .sort((a, b) => b.publishedMs - a.publishedMs);
       // 여기까지 오류 없이 끝났을 때만 한꺼번에 바꾼다.
       const failedQueries = [...results.values()].flat().filter((answer) => !answer).length;
@@ -274,8 +278,9 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
       merged = rows;
       degraded = failed.length > 0 || failedQueries > 0;
       const allFailed = failed.length === SECTIONS.length;
-      if (!limited) holdMs = !degraded ? (rows.length ? FRESH_MS : PARTIAL_HOLD_MS) : allFailed ? FAILURE_HOLD_MS : PARTIAL_HOLD_MS;
-      cacheControl = !degraded ? (rows.length ? OPEN_NEWS_CACHE.ok : OPEN_NEWS_CACHE.degraded) : allFailed && !limited ? OPEN_NEWS_CACHE.retrying : OPEN_NEWS_CACHE.degraded;
+      const sound = !degraded && fresh > 0; // 모두 답했고 새 기사도 있다
+      if (!limited) holdMs = sound ? FRESH_MS : allFailed ? FAILURE_HOLD_MS : PARTIAL_HOLD_MS;
+      cacheControl = sound ? OPEN_NEWS_CACHE.ok : allFailed && !limited ? OPEN_NEWS_CACHE.retrying : OPEN_NEWS_CACHE.degraded;
       if (degraded) report = { event: "open_news_incomplete", failed, failedQueries, reasons };
     } catch {
       degraded = true; // 이전 기사는 그대로 두고 잠시 쉰다

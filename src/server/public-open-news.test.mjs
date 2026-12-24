@@ -312,7 +312,7 @@ test("중간에 429 를 받아도 그 전에 모은 분류는 쓰고, 저장 시
   const f = fixture({ ...SAMPLE, marketing: new Response("{}", { status: 429 }) });
   const { value: { body, cacheControl } } = await quiet(f.load);
   assert.deepEqual(body.articles.map(({ group }) => group), ["coupang", "naver", "openmarket"]);
-  assert.equal(cacheControl, "public, s-maxage=300, stale-while-revalidate=600");
+  assert.equal(cacheControl, "public, s-maxage=300, stale-while-revalidate=300");
 });
 
 test("한 분류가 실패해도 나머지는 돌려주고 10분 뒤 다시 모은다", async () => {
@@ -352,7 +352,19 @@ test("새 결과가 0건이어도 7일 안의 이전 기사는 남긴다: 모두
   const kept0 = await zero.load();
   assert.deepEqual(groups(kept0), ["marketing", "coupang", "naver", "openmarket"]);
   assert.equal(kept0.cacheControl, OPEN_NEWS_CACHE.ok);
-  assert.equal(kept0.body.updatedAt, new Date(NOW + HOUR).toISOString());
+  assert.equal(kept0.body.updatedAt, new Date(NOW).toISOString(), "섞인 이전 기사를 모은 때를 말한다");
+
+  // 모든 분류가 답했는데 새 기사가 하나도 없으면 이전 기사를 보이되 10분 뒤 다시 묻는다.
+  const stuck = fixture();
+  await stuck.load();
+  stuck.now += HOUR;
+  stuck.byGroup = Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, old]));
+  const same = await stuck.load();
+  assert.deepEqual([same.body.articles.length, same.cacheControl], [4, OPEN_NEWS_CACHE.degraded]);
+  const asked = stuck.queries.length;
+  stuck.now += 10 * MINUTE;
+  await stuck.load();
+  assert.equal(stuck.queries.length, asked + TOTAL_QUERIES);
 
   // 처음부터 모두 답했는데 7일 안 기사가 하나도 없으면: 빈 목록이지만 오래 저장하지 않고 10분 뒤 다시 묻는다.
   const none = fixture(Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, old])));
@@ -424,6 +436,16 @@ test("429 를 받은 뒤 만들다가 오류가 나도 10분은 다시 묻지 �
   now += 1;
   await quiet(load);
   assert.ok(sent > first);
+});
+
+test("이전 분류의 기사와 같은 제목이면 이번에 새로 모은 기사가 남는다", async () => {
+  const title = "네이버 검색광고 입찰 방식 개편, 광고주 대응은";
+  const f = fixture({ ...SAMPLE, naver: [news(title, { hours: 24 })] });
+  await f.load();
+  f.now += HOUR;
+  f.byGroup = { ...SAMPLE, naver: new Error("network"), marketing: [news(title, { hours: 0 })] };
+  const { value } = await quiet(f.load);
+  assert.deepEqual(value.body.articles.filter((article) => article.title === title).map((article) => article.group), ["marketing"]);
 });
 
 test("7일이 지난 이전 기사가 같은 제목의 새 기사를 밀어내지 않는다", async () => {

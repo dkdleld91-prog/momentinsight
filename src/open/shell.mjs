@@ -133,7 +133,6 @@ ${Array.from(includes, s => {
   ${path === '/' ? intro : ''}
 </div>
 <main id="mo-main" class="mo-main" tabindex="-1">
-  <p class="mo-sr">${escapeHtml(description)}</p>
   ${body}
 </main>
 <div class="mo-mobile-foot">${footer}</div>

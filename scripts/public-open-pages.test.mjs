@@ -169,3 +169,29 @@ test("빌드·필수 산출물·사이트맵·옛 주소 이동에 연결되어 
   const text = read("public/llms.txt");
   for (const path of [...OPEN_PATHS.filter((entry) => entry !== "/guide"), ...OPEN_ARTICLE_PATHS]) assert.ok(text.includes(`(${SITE_URL}${path})`), path);
 });
+
+test("네이버 기준: 제목에 같은 말을 되풀이하지 않고, 검색용 글을 화면 밖에 숨기지 않는다", () => {
+  // 근거: 서치어드바이저 markup-content("2회 이상 반복적인 키워드 … 불이익"), content-abusing("화면 밖 영역에 텍스트를 배치").
+  const words = ["키워드", "검색량", "조회", "순위", "계산기", "추적", "사이트", "마케팅", "광고", "가이드"];
+  const repeated = (text) => words.filter((word) => text.split(word).length > 2);
+  for (const { path, html } of pages) {
+    const title = html.match(/<title>([^<]+)<\/title>/u)[1];
+    // 순위 추적 글은 이미 검색에 나오고 있는 제목이라 그대로 둔다(아래 seo-guide-pages 시험). 이름 '모먼트 인사이트' 속의 '사이트'는 세지 않는다.
+    if (path !== "/guide/naver-shopping-rank-tracking") assert.deepEqual(repeated(title.replace("모먼트 인사이트", "")), [], `${path}: ${title}`);
+    const description = meta(html, "name", "description");
+    assert.ok(!html.slice(html.indexOf("<body")).includes(`<p class="mo-sr">${description}</p>`), `${path}: 숨긴 설명`);
+  }
+  for (const path of ["/", "/keyword", "/guide/naver-keyword-search-volume"]) {
+    const description = meta(byPath.get(path), "name", "description");
+    assert.ok(description.length <= 80 && description.split("키워드").length === 2, `${path}: ${description.length}자 ${description}`);
+  }
+});
+
+test("키워드 조회 화면은 '키워드 조회 사이트'로 찾는 사람의 질문에 화면 안에서 답한다", () => {
+  const html = byPath.get("/keyword");
+  assert.ok(html.includes("<title>네이버 키워드 검색량 조회 사이트 | 모먼트 인사이트</title>"));
+  // 표식(구조화 자료)만이 아니라 눈에 보이는 질문과 답으로 있어야 한다.
+  const visible = html.slice(html.indexOf("<body")).replace(/<[^>]+>/gu, " ").replace(/\s+/gu, " ");
+  assert.match(visible, /키워드 조회 사이트마다 검색량이 왜 다른가요\? 조회한 날짜, PC와 모바일을 합쳤는지, 10 미만을 어떻게 세는지가 다를 수 있기 때문입니다\. 이 화면의 월 검색수는 네이버 키워드 도구가 준 PC와 모바일 검색수를 더한 값입니다\./u);
+  assert.match(html, /itemtype="https:\/\/schema\.org\/SoftwareApplication">\s*<meta itemprop="name" content="[^"]+"><meta itemprop="applicationCategory" content="[^"]+">/u);
+});

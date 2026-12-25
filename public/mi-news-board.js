@@ -96,7 +96,8 @@
     for (const item of ordered) {
       if (taken.has(item) || item.week === false) continue
       const index = rules.findIndex(([,matches]) => matches(item.title, item.topic))
-      if (index < 0 || topics[index].items.length >= 5) continue
+      // 한 묶음은 네 건. 짝수라야 넓은 카드에서 두 줄로 나눠도 끝이 비지 않는다. 나머지는 지난 기사에 그대로 남는다.
+      if (index < 0 || topics[index].items.length >= 4) continue
       const mark = { source:item.source, time:Date.parse(item.publishedAt), words:tokens(item.title) }
       if ([...above,...topics.flatMap(topic => topic.kept)].some(other => sameStory(other,mark))) continue
       topics[index].items.push(item)
@@ -416,7 +417,8 @@
   function topicCard(topic) {
     const panel = el('section','panel mnb-topic')
     const head = el('div','heading')
-    head.append(el('h2','heading-text',topic.title),el('span','count',topic.items.length + '건'))
+    // 묶음은 언제나 네 건이라 건수를 적지 않는다(위 카드의 '7일 20건'과 같은 뜻으로 읽힌다).
+    head.append(el('h2','heading-text',topic.title))
     const list = el('div','stories')
     for (const item of topic.items) list.append(story(item))
     panel.append(head,list)

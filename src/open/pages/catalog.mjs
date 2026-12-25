@@ -10,7 +10,7 @@ export function renderNews(head = []) {
   return renderPage({
     path:'/', slug:'news', h1:'뉴스', h1Prefix:'마케팅 ',
     title:'모먼트 인사이트 | 마케팅 뉴스·키워드 검색량 조회·순위 추적',
-    description:'마케팅·커머스 뉴스를 매시간 모으고, 네이버 키워드 검색량과 연관 키워드를 로그인 없이 조회합니다. 쇼핑·플레이스 순위 추적 화면도 바로 둘러보세요.',
+    description:'마케팅·커머스 뉴스를 매시간 모으고, 네이버 키워드 검색량을 로그인 없이 조회합니다. 쇼핑·플레이스 순위 추적 화면도 둘러보세요.',
     body:newsPage(), scripts:['/mi-news-board.js','news'], analytics:true,
     head:['<link rel="stylesheet" href="/mi-news-board.css">', ...head]
   })
@@ -25,13 +25,13 @@ export function pages(guides, { newsHead = [] } = {}) {
   const entries = [
     {
       slug:'keyword', h1:'키워드 조회',
-      title:'네이버 키워드 검색량 조회 도구 · 연관 키워드 | 모먼트 인사이트',
-      description:'네이버 키워드의 월 검색수(PC·모바일), 광고 평균 클릭, 광고 클릭률, 경쟁 정도와 연관 키워드 최대 50개를 로그인 없이 하루 3번 조회합니다.',
+      title:'네이버 키워드 검색량 조회 사이트 | 모먼트 인사이트',
+      description:'네이버 월 검색량과 PC·모바일 비중, 광고 클릭률, 경쟁 정도, 연관 키워드 최대 50개를 로그인 없이 하루 3번까지 조회합니다.',
       body:keywordPage(), scripts:['keyword'], head:['<script src="/mi-open-early.js"></script>']
     },
     {
       slug:'calculator', h1:'광고 계산기',
-      title:'ROAS·CPC·CTR·CPM 계산기 · 마진율 계산기 | 모먼트 인사이트',
+      title:'ROAS·CPC·CTR·CPM·마진율 계산기 | 모먼트 인사이트',
       description:'ROAS, CPC, CTR, CPM, CPA와 상품 마진율을 숫자만 넣으면 바로 계산합니다. 손익분기 ROAS까지 한 화면에서 봅니다. 가입 없이 씁니다.',
       body:calculatorPage(), scripts:['calc']
     },

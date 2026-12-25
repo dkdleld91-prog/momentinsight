@@ -43,7 +43,9 @@ const privateBaseline = Object.freeze({
   // 2026-11-13 네이버 답변(데이터랩은 광고주·체험 계정 제공 불가, 대표 승인): 광고주 화면에서 데이터랩 블록·검색어 트렌드를
   // 걷어 내고 키워드 조회·홈 지표를 검색광고 기준으로 바꿔 인라인 스크립트가 바뀌었다(client-datalab-hidden-ui 시험).
   // 이전 값 18ca56a164927f02c7cf1413ea6867f9be0c8d38c65b77a851af7d41bdad3a94.
-  clientInline: ["e4f2a9cc1dc3bfc17d69c77ea9f7759eb1a2531f28b762b84ec8942bd405b722"],
+  // 2026-12-26 통일 디자인(대표 승인): 체험 안내 문구 한 줄만 바뀌었다('뉴스 전체 보기'는 이제 모두 열려 있어 안내에서 뺌).
+  // 이전 값 e4f2a9cc1dc3bfc17d69c77ea9f7759eb1a2531f28b762b84ec8942bd405b722.
+  clientInline: ["76fcbbbbaa77af1f71df61c564ea32b3d4b541b9e9384bc080be1312b028f5b3"],
   clientRelatedView: "5091beda36875524aab52f97eeac425fe7bc60530eb84b572983974e31f89822",
 });
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");

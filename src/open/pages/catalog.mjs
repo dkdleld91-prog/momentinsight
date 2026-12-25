@@ -8,10 +8,11 @@ import { guideList, guideArticle } from './guide.mjs'
 // head: 첫 화면 머리에 더 넣을 줄(소유 확인 표식·구조화 데이터). 신뢰하는 문자열만 넘긴다.
 export function renderNews(head = []) {
   return renderPage({
-    path:'/', slug:'news', h1:'마케팅 뉴스', badge:'최근 7일',
+    path:'/', slug:'news', h1:'뉴스', h1Prefix:'마케팅 ',
     title:'모먼트 인사이트 | 마케팅 뉴스·키워드 검색량 조회·순위 추적',
     description:'마케팅·커머스 뉴스를 매시간 모으고, 네이버 키워드 검색량과 연관 키워드를 로그인 없이 조회합니다. 쇼핑·플레이스 순위 추적 화면도 바로 둘러보세요.',
-    body:newsPage(), scripts:['news'], analytics:true, head
+    body:newsPage(), scripts:['/mi-news-board.js','news'], analytics:true,
+    head:['<link rel="stylesheet" href="/mi-news-board.css">', ...head]
   })
 }
 
@@ -25,7 +26,7 @@ export function pages(guides, { newsHead = [] } = {}) {
     {
       slug:'keyword', h1:'키워드 조회',
       title:'네이버 키워드 검색량 조회 도구 · 연관 키워드 | 모먼트 인사이트',
-      description:'네이버 키워드의 월 검색수(PC·모바일), 클릭수, 클릭률, 경쟁 정도와 연관 키워드 최대 50개를 로그인 없이 하루 3번 조회합니다.',
+      description:'네이버 키워드의 월 검색수(PC·모바일), 광고 평균 클릭, 광고 클릭률, 경쟁 정도와 연관 키워드 최대 50개를 로그인 없이 하루 3번 조회합니다.',
       body:keywordPage(), scripts:['keyword'], head:['<script src="/mi-open-early.js"></script>']
     },
     {

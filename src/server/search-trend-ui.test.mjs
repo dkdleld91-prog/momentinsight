@@ -22,7 +22,7 @@ test("관리자 화면에만 메뉴·화면·파일이 연결되어 있다(네�
   assert.ok(admin.includes('href="/mi-search-trend.css?v='));
   assert.ok(admin.includes('<script src="/mi-search-trend.js?v='));
   assert.equal([...admin.matchAll(/data-search-trend><\/div>/g)].length, 1);
-  assert.ok(admin.includes('data-mi-admin-screen="search-trend">검색어 트렌드</a>'));
+  assert.match(admin, /data-mi-admin-screen="search-trend">(?:<svg\b[\s\S]*?<\/svg>)?검색어 트렌드<\/a>/u);
   assert.ok(admin.includes('data-mi-admin-view="search-trend"'));
   // 광고주·체험 화면(client.html)에는 메뉴·화면·파일 어느 것도 없다. 서버도 직원이 아니면 STAFF_ONLY 로 거절한다.
   for (const marker of ["mi-search-trend.css", "mi-search-trend.js", "data-search-trend", 'data-mi-screen="search-trend"', 'data-mi-view="search-trend"']) {

@@ -408,7 +408,9 @@ test("external bootstrap stays idle, observes logout, and discards a late catego
 test("both existing keyword screens retain their preview, expose only action-based results, and share the independent controller", () => {
   for (const [page, screen] of [["admin", "data-mi-admin-screen"], ["client", "data-mi-screen"]]) {
     const html = fs.readFileSync("src/pages/" + page + ".html", "utf8");
-    assert.match(html, new RegExp(`${screen}="(?:keyword|keyword-tool)">키워드 조회<\\/a>\\s*<a [^>]+${screen}="related-keywords">연관 키워드 조회<\\/a>`, "u"));
+    // 통일 디자인(대표 승인 2026-12-26): 메뉴에 아이콘(svg)이 붙고 이름·묶음이 로그인 전 화면과 같아졌다. 글자만 견주려고 아이콘과 좁은 화면용 묶음(span)을 걷어 낸다.
+    const menu = html.replace(/<svg\b[\s\S]*?<\/svg>/gu, "").replace(/<span>키워드<span class="sk-long"> 조회<\/span><\/span>/gu, "키워드 조회");
+    assert.match(menu, new RegExp(`${screen}="(?:keyword|keyword-tool)">키워드 조회<\\/a>\\s*<a [^>]+${screen}="related-keywords">연관 키워드 조회<\\/a>`, "u"));
     assert.match(html, /data-keyword-related>[\s\S]*?전체 보기|전체 보기[\s\S]*?data-keyword-related>/u);
     assert.equal((html.match(/src="\/mi-related-keywords\.js/g) || []).length, 1);
     assert.equal((html.match(/data-related-query-body/g) || []).length, 1);

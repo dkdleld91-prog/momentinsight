@@ -17,7 +17,8 @@ function block(start, end) {
 
 const activateSessionSource = block("async function activateAdminSession(payload, restored, requestGeneration) {", "async function logoutAdmin() {");
 const homeFeedMarkup = block('<section class="mi-view is-active mi-ops-home"', "<section class=\"mi-view mi-work-shell\"");
-const modeStripMarkup = block('<div class="mi-mode-strip"', "</div>\n\n        <section");
+// 통일 디자인(대표 승인 2026-12-26): 대상 광고주 고르기는 계정 상자에서 나와 위쪽 띠(sk-top)에 늘 보인다.
+const topBarMarkup = block('<div class="sk-top">', "</aside>");
 const targetGlueSource = block("var GLOBAL_ADVERTISER_MANUAL_VALUE", 'var codeSaveButton = root.querySelector("[data-admin-code-save]");');
 const homeStatusSource = block("function renderOperationHomeClientStatus() {", "function applyState(state) {");
 const ownerAssistantSource = block("function bindOwnerAssistant(view, generation) {", "function googleLoginNotice(code) {");
@@ -28,7 +29,7 @@ test("owner session lands in the executive room, not the operations home", () =>
     /var ownerLandingHash = \(window\.location\.hash \|\| ""\)\.replace\("#mi-admin-", ""\);\s*\n\s*if \(!ownerLandingHash && ownerToolScreens\.indexOf\("owner-assistant"\) >= 0\) \{\s*\n\s*setScreen\("owner-assistant", !restored\);/u,
   );
   // 운영 홈은 메뉴에서 사라지지 않는다.
-  assert.ok(source.includes('data-mi-admin-screen="home">뉴스</a>'));
+  assert.match(source, /data-mi-admin-screen="home">(?:<svg\b[\s\S]*?<\/svg>)?뉴스<\/a>/u);
 });
 
 test("team session lands on the operations home summary regardless of client linkage", () => {
@@ -37,23 +38,27 @@ test("team session lands on the operations home summary regardless of client lin
 });
 
 // 시장 홈 13안: "지금 상황" 5카드·빠른 실행·운영 루틴·공개 전 확인 묶음은 걷어내고
-// 오늘 일정 → 순위 급변 → 온라인 기사 → 내 키워드 지표 → 내 키워드 뉴스 순서로 간다.
+// 오늘 일정 → 순위 급변 → 뉴스 판(머리 기사) → 내 키워드 지표 → 내 키워드 뉴스 → 채널별 기사 순서로 간다(통일 디자인 2026-12-26).
 test("the operations home leads with today's schedule and rank swings, then the market sections", () => {
   for (const hook of [
     "data-home-schedule-strip",
     "data-home-swing-strip",
-    "data-home-feed-news",
+    "data-news-top",
     "data-home-feed-metrics",
     "data-home-feed-keyword-news",
+    "data-news-stats",
+    "data-news-rest",
   ]) {
     assert.ok(homeFeedMarkup.includes(hook), `missing home section: ${hook}`);
   }
   const order = [
     "data-home-schedule-strip",
     "data-home-swing-strip",
-    "data-home-feed-news",
+    "data-news-top",
     "data-home-feed-metrics",
     "data-home-feed-keyword-news",
+    "data-news-stats",
+    "data-news-rest",
   ].map((hook) => homeFeedMarkup.indexOf(hook));
   assert.deepEqual(order, [...order].sort((a, b) => a - b), "홈 섹션 순서가 시안과 다릅니다.");
 
@@ -100,9 +105,9 @@ test("summary cards read existing sources only and invent no new detection", () 
 });
 
 test("one global advertiser picker exists and offers a free text fallback", () => {
-  assert.ok(modeStripMarkup.includes("data-mi-target-picker"));
-  assert.ok(modeStripMarkup.includes("data-mi-target-select"));
-  assert.ok(modeStripMarkup.includes("data-mi-target-manual"));
+  assert.ok(topBarMarkup.includes("data-mi-target-picker"));
+  assert.ok(topBarMarkup.includes("data-mi-target-select"));
+  assert.ok(topBarMarkup.includes("data-mi-target-manual"));
   assert.equal((source.match(/data-mi-target-select/g) || []).length, 3);
   assert.ok(targetGlueSource.includes('var GLOBAL_ADVERTISER_MANUAL_VALUE = "__manual__";'));
   assert.ok(targetGlueSource.includes(">코드 직접 입력</option>"));
@@ -330,9 +335,9 @@ for (const page of [
   });
 }
 
-test("광고주 첫 화면 'N 30일 순위 →'는 N 30일 순위 화면으로 간다", () => {
-  const strip = clientPageSource.slice(clientPageSource.indexOf("data-home-rank-strip"), clientPageSource.indexOf("data-home-feed-news"));
-  assert.ok(strip.includes('<a class="mi-home-more" href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking">N 30일 순위 →</a>'));
+test("광고주 첫 화면 '쇼핑 순위 →'는 N 30일 순위 화면으로 간다", () => {
+  const strip = clientPageSource.slice(clientPageSource.indexOf("data-home-rank-strip"), clientPageSource.indexOf("<div data-news-top>"));
+  assert.ok(strip.includes('<a class="mi-home-more" href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking">쇼핑 순위 →</a>'));
   assert.ok(!clientPageSource.includes("data-mi-client-screen"));
   assert.ok(!clientPageSource.includes("#mi-clean-naver-rank-tracking"));
 });

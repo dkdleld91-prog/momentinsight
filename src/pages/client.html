@@ -11,6 +11,11 @@
 <link rel="stylesheet" href="/mi-tokens.css?v=tokens-v1-20260826" />
 <link rel="stylesheet" href="/mi-personal-calendar.css?v=cal-v7-20260827" />
 <link rel="stylesheet" href="/mi-related-keywords.css?v=rq-v5-20261019" />
+<link rel="stylesheet" href="/mi-news-board.css?v=unify-v1-20261226" />
+<script src="/mi-news-board.js?v=unify-v1-20261226" defer></script>
+<script src="/mi-news-home.js?v=unify-v1-20261226" defer></script>
+<link rel="stylesheet" href="/mi-skin.css?v=unify-v1-20261226" />
+<script src="/mi-skin.js?v=unify-v1-20261226" defer></script>
 <section id="mi-clean" class="mi-client-wrap is-locked">
   <style>
     #mi-clean,
@@ -7380,66 +7385,105 @@
 
   <div class="mi-app">
     <aside class="mi-side" data-mi-shell="premium-sidebar" aria-label="모먼트인사이트 광고주 메뉴">
-      <a class="mi-brand" href="/" aria-label="모먼트인사이트 홈페이지로 이동">
-        <span class="mi-mark">MI</span>
-        <span>광고주 대시보드</span>
-      </a>
-
-      <nav class="mi-nav">
-        <div class="mi-nav-group">
-          <p class="mi-nav-title">운영</p>
-          <a class="is-active" href="#mi-news" data-mi-screen="news">뉴스</a>
-          <a class="mi-nav-personal" hidden href="#mi-my-calendar" data-mi-screen="my-calendar">내 캘린더</a>
-          <a href="#mi-agency-code" data-mi-screen="agency-code">대행사 연결</a>
+      <div class="sk-rail">
+        <div class="sk-identity">
+          <a class="mi-brand" href="/" aria-label="모먼트인사이트 홈페이지로 이동">
+            <span class="mi-mark">MI</span>
+            <span>모먼트 인사이트</span>
+          </a>
+          <div class="sk-role">광고주</div>
         </div>
 
-        <div class="mi-nav-group">
-          <p class="mi-nav-title">키워드·SEO</p>
-          <a href="#mi-keyword-tool" data-mi-screen="keyword-tool">키워드 조회</a>
-          <a href="#mi-related-keywords" data-mi-screen="related-keywords">연관 키워드 조회</a>
+        <div class="sk-navigation">
+          <nav class="mi-nav" aria-label="서비스 메뉴">
+            <div class="mi-nav-group sk-primary">
+              <a class="is-active" href="#mi-news" data-mi-screen="news"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5V3h16v15a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8h3v10a3 3 0 0 0 3 3M5 5v4m4-2h8m-8 4h3v5H9zm6 0h2m-2 4h2"/></svg>뉴스</a>
+              <a href="#mi-keyword-tool" data-mi-screen="keyword-tool"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5"/></svg><span>키워드<span class="sk-long"> 조회</span></span></a>
+              <a href="#mi-related-keywords" data-mi-screen="related-keywords"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h3a4 4 0 0 1 4 4v1M8 17h3a4 4 0 0 0 4-4v-1m0 0h2M8 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm14-5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"/></svg>연관 키워드 조회</a>
+            </div>
+            <div class="mi-nav-group sk-ranks">
+              <p class="mi-nav-title">순위 추적</p>
+              <a href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l1.4 12a2 2 0 0 1-2 2.2H5.6a2 2 0 0 1-2-2.2L5 7Zm3.5 2V6a3.5 3.5 0 0 1 7 0v3M8 16l3-3 2 2 3-3"/></svg>쇼핑 순위</a>
+              <a href="#mi-naver-place-rank-tracking" data-mi-screen="naver-place-rank-tracking"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Zm-5.25 0a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 0 1 5.5 0Z"/></svg>플레이스 순위</a>
+            </div>
+            <div class="mi-nav-group sk-work">
+              <p class="mi-nav-title">업무</p>
+              <a class="mi-nav-personal" hidden href="#mi-my-calendar" data-mi-screen="my-calendar"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8 3v4m8-4v4M3 10h18M8 14h.1m3.9 0h.1m3.9 0h.1M8 17.5h.1m3.9 0h.1"/></svg>내 캘린더</a>
+              <a href="#mi-agency-code" data-mi-screen="agency-code"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.5a4.6 4.6 0 0 1 .7-5.8L14 4.4a4 4 0 0 1 5.6 5.6l-2.3 2.3M14 10.5a4.6 4.6 0 0 1-.7 5.8L10 19.6A4 4 0 0 1 4.4 14l2.3-2.3"/></svg>대행사 연결</a>
+            </div>
+            <div class="mi-nav-group sk-tools">
+              <p class="mi-nav-title">도구</p>
+              <a href="/calculator" target="_blank" rel="noopener"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h12A1.5 1.5 0 0 1 19.5 4v16a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5ZM8 7h8m-8 5h.1m3.9 0h.1m3.9 0h.1M8 16.5h.1m3.9 0h.1m3.9 0h.1"/></svg>광고 계산기<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+              <a href="/guide" target="_blank" rel="noopener"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-3-2-6-2.5-10-1.4v14C6 17.5 9 18 12 20c3-2 6-2.5 10-1.4v-14C18 3.5 15 4 12 6Zm0 0v14"/></svg>마케팅 가이드<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+            </div>
+            <!-- 개발 중 화면은 상시 메뉴에서 내려 접힌 그룹으로 모은다(4단계 §3).
+                 링크 마크업은 그대로라 화면 자체는 계속 열 수 있다. -->
+            <div class="mi-nav-group mi-nav-lab" data-mi-nav-lab>
+              <button class="mi-nav-title mi-nav-lab-toggle" type="button" data-mi-nav-lab-toggle aria-expanded="false" aria-controls="mi-client-nav-lab"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6m-5 0v7L4 19a1.3 1.3 0 0 0 1.2 2h13.6a1.3 1.3 0 0 0 1.2-2l-6-9V3M8 14h8"/></svg>실험실 · 개발 중<span aria-hidden="true"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button>
+              <div class="mi-nav-lab-items" id="mi-client-nav-lab">
+                <a href="#mi-seo-check" data-mi-screen="seo-check"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5M7 10l2.5 2.5L14 8"/></svg>SEO 확인 (개발중)</a>
+                <a href="#mi-meta-ads" data-mi-screen="meta-ads"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3 9h18m-14 4h4m-4 3h7"/></svg>메타 광고 조사 <small>(개발중)</small></a>
+                <!-- 매출 현황은 아직 쓰지 않아 실험실로 내린다(2026-09-04 대표 지시). 화면은 그대로 열린다. -->
+                <a href="#mi-sales" data-mi-screen="sales"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M7 14l4-4 3 3 6-7"/></svg>매출 현황 <small>(개발중)</small></a>
+                <a href="#mi-dashboard" data-mi-screen="dashboard"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z"/></svg>대시보드 <small>(개발중)</small></a>
+              </div>
+            </div>
+          </nav>
+          <nav class="mi-mobile-nav" aria-label="모바일 메뉴">
+            <div class="mi-nav-group sk-primary">
+              <a class="is-active" href="#mi-news" data-mi-screen="news"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5V3h16v15a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8h3v10a3 3 0 0 0 3 3M5 5v4m4-2h8m-8 4h3v5H9zm6 0h2m-2 4h2"/></svg>뉴스</a>
+              <a href="#mi-keyword-tool" data-mi-screen="keyword-tool"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5"/></svg><span>키워드<span class="sk-long"> 조회</span></span></a>
+              <a href="#mi-related-keywords" data-mi-screen="related-keywords"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h3a4 4 0 0 1 4 4v1M8 17h3a4 4 0 0 0 4-4v-1m0 0h2M8 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm14-5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"/></svg>연관 키워드 조회</a>
+              <button class="sk-more" type="button" aria-expanded="false" aria-controls="sk-other"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>더보기</button>
+            </div>
+            <div id="sk-other">
+              <div class="mi-nav-group sk-ranks">
+                <p class="mi-nav-title">순위 추적</p>
+                <a href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l1.4 12a2 2 0 0 1-2 2.2H5.6a2 2 0 0 1-2-2.2L5 7Zm3.5 2V6a3.5 3.5 0 0 1 7 0v3M8 16l3-3 2 2 3-3"/></svg>쇼핑 순위</a>
+                <a href="#mi-naver-place-rank-tracking" data-mi-screen="naver-place-rank-tracking"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Zm-5.25 0a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 0 1 5.5 0Z"/></svg>플레이스 순위</a>
+              </div>
+              <div class="mi-nav-group sk-work">
+                <p class="mi-nav-title">업무</p>
+                <a class="mi-nav-personal" hidden href="#mi-my-calendar" data-mi-screen="my-calendar"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8 3v4m8-4v4M3 10h18M8 14h.1m3.9 0h.1m3.9 0h.1M8 17.5h.1m3.9 0h.1"/></svg>내 캘린더</a>
+                <a href="#mi-agency-code" data-mi-screen="agency-code"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.5a4.6 4.6 0 0 1 .7-5.8L14 4.4a4 4 0 0 1 5.6 5.6l-2.3 2.3M14 10.5a4.6 4.6 0 0 1-.7 5.8L10 19.6A4 4 0 0 1 4.4 14l2.3-2.3"/></svg>코드</a>
+              </div>
+              <div class="mi-nav-group sk-tools">
+                <p class="mi-nav-title">도구</p>
+                <a href="/calculator" target="_blank" rel="noopener"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h12A1.5 1.5 0 0 1 19.5 4v16a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5ZM8 7h8m-8 5h.1m3.9 0h.1m3.9 0h.1M8 16.5h.1m3.9 0h.1m3.9 0h.1"/></svg>광고 계산기<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+                <a href="/guide" target="_blank" rel="noopener"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-3-2-6-2.5-10-1.4v14C6 17.5 9 18 12 20c3-2 6-2.5 10-1.4v-14C18 3.5 15 4 12 6Zm0 0v14"/></svg>마케팅 가이드<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+              </div>
+              <div class="mi-nav-group sk-lab">
+                <p class="mi-nav-title">실험실 · 개발 중</p>
+                <a href="#mi-seo-check" data-mi-screen="seo-check"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5M7 10l2.5 2.5L14 8"/></svg>SEO 확인 (개발중)</a>
+                <a href="#mi-meta-ads" data-mi-screen="meta-ads"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3 9h18m-14 4h4m-4 3h7"/></svg>메타광고</a>
+                <a href="#mi-sales" data-mi-screen="sales"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M7 14l4-4 3 3 6-7"/></svg>매출 (개발중)</a>
+                <a href="#mi-dashboard" data-mi-screen="dashboard"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z"/></svg>대시보드 (개발중)</a>
+              </div>
+            </div>
+          </nav>
         </div>
-
-        <div class="mi-nav-group">
-          <p class="mi-nav-title">순위 조회·추적</p>
-          <a href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking">N 30일 순위</a>
-          <a href="#mi-naver-place-rank-tracking" data-mi-screen="naver-place-rank-tracking">N 플레이스 30일 순위</a>
-        </div>
-
-        <!-- 개발 중 화면은 상시 메뉴에서 내려 접힌 그룹으로 모은다(4단계 §3).
-             링크 마크업은 그대로라 화면 자체는 계속 열 수 있다. -->
-        <div class="mi-nav-group mi-nav-lab" data-mi-nav-lab>
-          <button class="mi-nav-title mi-nav-lab-toggle" type="button" data-mi-nav-lab-toggle aria-expanded="false" aria-controls="mi-client-nav-lab">실험실 · 개발 중<span aria-hidden="true">▾</span></button>
-          <div class="mi-nav-lab-items" id="mi-client-nav-lab">
-            <a href="#mi-seo-check" data-mi-screen="seo-check">SEO 확인 (개발중)</a>
-            <a href="#mi-meta-ads" data-mi-screen="meta-ads">메타 광고 조사 <small>(개발중)</small></a>
-            <!-- 매출 현황은 아직 쓰지 않아 실험실로 내린다(2026-09-04 대표 지시). 화면은 그대로 열린다. -->
-            <a href="#mi-sales" data-mi-screen="sales">매출 현황 <small>(개발중)</small></a>
-            <a href="#mi-dashboard" data-mi-screen="dashboard">대시보드 <small>(개발중)</small></a>
-          </div>
-        </div>
-      </nav>
-
-      <div class="mi-auth-panel" aria-label="현재 광고주 접속 정보">
-        <span data-mi-auth-label>현재 접속 코드</span>
-        <strong data-mi-current-code>미연결</strong>
-        <span class="mi-trial-chip" data-trial-chip>체험 계정</span>
-        <span class="mi-plan-line" data-mi-plan-line hidden></span>
-        <button type="button" data-mi-logout>로그아웃</button>
+        <footer class="sk-foot">
+          <a class="sk-contact" href="https://pf.kakao.com/_ixoLxfX" target="_blank" rel="noopener noreferrer" aria-label="모먼트인사이트 카카오톡 채널 문의"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 11c0 4.6-4.2 8-9.5 8-1 0-2-.1-3-.4L4 21l1.2-4.4A7.6 7.6 0 0 1 2.5 11c0-4.6 4.2-8 9.5-8s9.5 3.4 9.5 8Z"/></svg>카카오톡 문의<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+          <a href="/terms">이용약관</a>
+          <a href="/privacy">개인정보처리방침</a>
+        </footer>
       </div>
 
-      <nav class="mi-mobile-nav" aria-label="모바일 메뉴">
-        <a class="is-active" href="#mi-news" data-mi-screen="news">뉴스</a>
-        <a class="mi-nav-personal" hidden href="#mi-my-calendar" data-mi-screen="my-calendar">내 캘린더</a>
-        <a href="#mi-agency-code" data-mi-screen="agency-code">코드</a>
-        <a href="#mi-keyword-tool" data-mi-screen="keyword-tool">키워드 조회</a>
-        <a href="#mi-related-keywords" data-mi-screen="related-keywords">연관 키워드 조회</a>
-        <a href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking">N 30일 순위</a>
-        <a href="#mi-naver-place-rank-tracking" data-mi-screen="naver-place-rank-tracking">N 플레이스 30일</a>
-        <a href="#mi-seo-check" data-mi-screen="seo-check">SEO 확인 (개발중)</a>
-        <a href="#mi-meta-ads" data-mi-screen="meta-ads">메타광고</a>
-        <a href="#mi-sales" data-mi-screen="sales">매출 (개발중)</a>
-        <a href="#mi-dashboard" data-mi-screen="dashboard">대시보드 (개발중)</a>
-      </nav>
+      <div class="sk-top">
+        <div class="sk-title" aria-live="polite" aria-atomic="true">뉴스</div>
+        <div class="sk-account">
+          <span class="sk-usage" role="status" hidden><span class="sk-usage-name"></span><span class="sk-usage-value"></span></span>
+          <button class="sk-account-toggle" type="button" aria-expanded="false" aria-controls="sk-account-info"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0"/></svg>내 계정<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="mi-auth-panel" id="sk-account-info" hidden aria-label="현재 광고주 접속 정보">
+            <strong class="sk-permission">광고주</strong>
+            <span data-mi-auth-label>현재 접속 코드</span>
+            <strong data-mi-current-code>미연결</strong>
+            <span class="mi-trial-chip" data-trial-chip>체험 계정</span>
+            <span class="mi-plan-line" data-mi-plan-line hidden></span>
+            <button type="button" data-mi-logout>로그아웃</button>
+          </div>
+        </div>
+      </div>
     </aside>
 
     <main class="mi-main">
@@ -7461,58 +7505,11 @@
               <span class="mi-home-ditem" data-home-rank-items>
                 <span class="mi-home-who">순위 요약을 불러오는 중입니다.</span>
               </span>
-              <a class="mi-home-more" href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking">N 30일 순위 →</a>
+              <span class="sk-rank-empty" hidden>추적 중인 키워드가 없습니다</span>
+              <a class="mi-home-more" href="#mi-naver-rank-tracking" data-mi-screen="naver-rank-tracking">쇼핑 순위 →</a>
             </div>
 
-            <section class="mi-home-board" data-home-feed-news aria-label="온라인 기사">
-              <div class="mi-home-bhead">
-                <strong>온라인 기사</strong>
-                <span class="mi-home-lead-note">최근 7일 · 셀러 관련 기사만 · 맨 위는 관련도 1위(동률이면 최신)</span>
-                <span class="mi-home-rt"><span class="mi-home-live"></span><span data-home-news-updated>갱신 확인 중 · 1시간마다</span></span>
-                <button type="button" class="mi-home-more" data-home-news-expand>뉴스 전체 보기 →</button>
-              </div>
-              <div class="mi-home-news2">
-                <div class="mi-home-pcol is-naver">
-                  <div class="mi-home-phead">
-                    <span class="mi-home-dot" style="background: #03c75a;"></span>
-                    <b>네이버</b>
-                    <span class="mi-home-cnt" data-home-news-naver-count>확인 중</span>
-                  </div>
-                  <div data-home-news-naver>
-                    <div class="mi-home-empty">
-                      <span class="mi-home-empty-title">기사를 불러오는 중입니다</span>
-                      <span class="mi-home-empty-detail">최근 7일 기준</span>
-                    </div>
-                  </div>
-                </div>
-                <div class="mi-home-pcol is-coupang">
-                  <div class="mi-home-phead">
-                    <span class="mi-home-dot" style="background: #4a9ed2;"></span>
-                    <b>쿠팡</b>
-                    <span class="mi-home-cnt" data-home-news-coupang-count>확인 중</span>
-                  </div>
-                  <div data-home-news-coupang>
-                    <div class="mi-home-empty">
-                      <span class="mi-home-empty-title">기사를 불러오는 중입니다</span>
-                      <span class="mi-home-empty-detail">최근 7일 기준</span>
-                    </div>
-                  </div>
-                </div>
-                <div class="mi-home-pcol is-open">
-                  <div class="mi-home-phead">
-                    <span class="mi-home-dot" style="background: var(--mi-orange);"></span>
-                    <b>11번가 · G마켓</b>
-                    <span class="mi-home-cnt" data-home-news-openmarket-count>확인 중</span>
-                  </div>
-                  <div data-home-news-openmarket>
-                    <div class="mi-home-empty">
-                      <span class="mi-home-empty-title">기사를 불러오는 중입니다</span>
-                      <span class="mi-home-empty-detail">최근 7일 기준</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
+            <div data-news-top></div>
 
             <section class="mi-home-board" data-home-feed-metrics aria-label="내 키워드 지표">
               <div class="mi-home-bhead">
@@ -7561,6 +7558,8 @@
                 </div>
               </div>
             </section>
+          <div data-news-stats></div>
+          <div data-news-rest></div>
           </div>
         </section>
 
@@ -8675,7 +8674,7 @@
         "agency-code": { title: "대행사 연결은 도입 계정에서 합니다", lines: ["도입하면 담당자가 접속 코드를 발급합니다", "이미 코드를 받으셨다면 로그아웃 후 코드로 접속하세요"] },
         "my-calendar": { title: "내 캘린더는 도입 후 열립니다", lines: ["운영팀과 공유하는 일정·할 일", "구글 캘린더 연동"] },
         "schedule": { title: "일정표는 도입 후 열립니다", lines: ["운영팀과 공유하는 일정"] },
-        "news": { title: "뉴스 전체 보기·내 키워드 지표·내 순위 요약은 도입 후 열립니다", lines: ["최근 7일 플랫폼별 전체 기사(네이버·쿠팡·11번가·G마켓)", "내가 등록한 키워드와 겹치는 기사만 모아 보는 '내 키워드 뉴스'", "등록 키워드 월 검색수 TOP·내 순위 요약"] },
+        "news": { title: "내 키워드 지표·순위는 예시 자료입니다", lines: ["도입하면 내가 등록한 키워드와 순위로 채워집니다", "내가 등록한 키워드와 겹치는 기사만 모아 보는 '내 키워드 뉴스'", "등록 키워드 월 검색수 TOP·내 순위 요약"] },
         "quota": { title: "오늘 체험 조회 횟수를 모두 썼습니다", lines: ["체험 계정은 키워드 조회가 하루 5회입니다(자정 이후 다시 열림)", "도입하면 횟수 제한 없이 조회하고 30일 순위 추적까지 이용"] }
       };
 

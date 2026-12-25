@@ -6,6 +6,9 @@
   const form = get('form');
   const narrow = window.matchMedia('(max-width: 760px)');
   const headers = Array.from(document.querySelectorAll('.mo-kw-table th'));
+  const labels = Object.fromEntries(headers.map(th => [th.dataset.column, th.textContent.trim()]));
+  const tableKeys = Object.keys(labels);
+  const detailKeys = ['pcVolume', 'mobileVolume', 'clicks', 'ctr'];
   const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 3 });
   const clicks = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const ctr = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -130,7 +133,7 @@
   // 점과 축 글자를 피할 수 있는 가장 가까운 자리를 고른다. 빈자리가 없으면 아래 줄을 쓴다.
   function placeTip({ x, y }) {
     if (narrow.matches || touch) return;
-    const width = 148, height = 62;
+    const width = 168, height = 62;
     const right = plot.clientWidth - width, bottom = plot.clientHeight - 24 - height;
     const label = plot.querySelector('.mo-kw-tag')?.getBBox();
     const obstacles = points.map(p => {
@@ -222,7 +225,7 @@
     const size = row === exact ? 6 : 4.5;
     const level = ['낮음', '중간', '높음'].indexOf(row.competition);
     const shape = ['mo-kw-low', 'mo-kw-mid', 'mo-kw-high'][level] || '';
-    const description = '검색수 ' + display(row, 'volume') + ' · 클릭률 ' + display(row, 'ctr') + ' · 경쟁 ' + display(row, 'competition');
+    const description = '검색수 ' + display(row, 'volume') + ' · ' + labels.ctr + ' ' + display(row, 'ctr') + ' · 경쟁 ' + display(row, 'competition');
     const node = svg('g', {
       class: ('mo-kw-point ' + shape).trim(), transform: 'translate(' + x + ' ' + y + ')',
       role: 'button', tabindex: -1, 'aria-label': row.keyword + ', ' + description + (row === exact ? ', 조회 결과로 이동' : ', 표로 이동')
@@ -357,7 +360,7 @@
     const x = log => left + (right - left) * (log - lo) / (hi - lo);
     const y = value => bottom - value * (bottom - top) / (steps * step);
     const axes = svg('g', { 'aria-hidden': 'true' });
-    axes.append(svg('text', { x: 0, y: 12 }, '클릭률'));
+    axes.append(svg('text', { x: 0, y: 12 }, labels.ctr));
     for (let i = 0; i <= steps; i++) {
       const cy = y(step * i);
       axes.append(svg('line', { x1: left, x2: right, y1: cy, y2: cy }),
@@ -406,9 +409,9 @@
     const td = make('td');
     td.colSpan = 3;
     const list = make('dl');
-    for (const [key, name] of [['pcVolume', 'PC'], ['mobileVolume', '모바일'], ['clicks', '클릭수'], ['ctr', '클릭률']]) {
+    for (const key of detailKeys) {
       const group = make('div');
-      group.append(make('dt', name), make('dd', display(row, key)));
+      group.append(make('dt', labels[key]), make('dd', display(row, key)));
       list.append(group);
     }
     const button = make('button', seen ? '다시 보기' : '이 말로 조회 · 1번 사용');
@@ -421,6 +424,7 @@
   }
 
   const copy = get('copy');
+  const csv = get('csv');
   const copyLabel = copy.querySelector('span');
   const expand = get('expand');
   let copyTimer;
@@ -451,16 +455,35 @@
     clearTimeout(copyTimer);
     copyLabel.textContent = '표 복사';
     get('manual').hidden = true;
-    copy.disabled = !exact && !visibleRows.length;
+    copy.disabled = csv.disabled = !exact && !visibleRows.length;
   }
+
+  function exportRows(keys) {
+    const source = exact || { keyword: get('title').textContent };
+    const clean = value => String(value).replace(/[\r\n\t]+/g, ' ').replace(/^(\s*[=+@-])/, "'$1");
+    return [source, ...visibleRows].map(row => keys.map(key => {
+      const value = key === 'keyword' ? row.keyword : display(row, key);
+      return key === 'adDepth' && value === '–' ? '' : clean(value);
+    }));
+  }
+
+  csv.addEventListener('click', () => {
+    // 광고 노출 깊이는 요약에만 있으므로 CSV의 마지막 열에 덧붙인다.
+    const keys = [...tableKeys, 'adDepth'];
+    const head = ['조회일', ...tableKeys.map(key => labels[key]), get('adDepth').previousElementSibling.textContent];
+    const rows = exportRows(keys).map(values => [checkedDate, ...values]);
+    const quote = value => '"' + value.replace(/"/g, '""') + '"';
+    const content = [head, ...rows].map(values => values.map(quote).join(',')).join('\r\n');
+    const link = make('a');
+    link.href = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8' }));
+    link.download = '키워드-조회-' + (checkedDate || day()) + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
 
   copy.addEventListener('click', async () => {
     const rows = visibleRows;
-    const clean = value => String(value).replace(/[\r\n\t]+/g, ' ').replace(/^(\s*[=+@-])/, "'$1");
-    const source = exact || { keyword: get('title').textContent };
-    const cells = [source, ...rows].map(row => headers.map(({ dataset: { column } }) =>
-      clean(column === 'keyword' ? row.keyword : display(row, column))));
-    const tsv = [['조회일', checkedDate || '–'], headers.map(th => th.textContent.trim()), ...cells]
+    const tsv = [['조회일', checkedDate || '–'], tableKeys.map(key => labels[key]), ...exportRows(tableKeys)]
       .map(values => values.join('\t')).join('\r\n');
     resetCopy();
     try {
@@ -510,7 +533,7 @@
       volume.className = 'mo-kw-cell';
       tr.append(name, volume);
       if (!compact) {
-        for (const key of ['pcVolume', 'mobileVolume', 'clicks', 'ctr']) tr.append(make('td', display(row, key)));
+        for (const key of detailKeys) tr.append(make('td', display(row, key)));
       }
       tr.append(make('td', display(row, 'competition')));
       fragment.append(tr);

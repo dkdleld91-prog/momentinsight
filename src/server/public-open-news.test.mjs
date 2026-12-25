@@ -27,7 +27,7 @@ function fixture(byGroup = SAMPLE) {
     const target = new URL(url);
     assert.match(target.pathname, /\/search\/v1\/news$/u);
     assert.deepEqual(Object.keys(options.headers), ["X-NCP-APIGW-API-KEY-ID", "X-NCP-APIGW-API-KEY"]);
-    assert.equal(target.searchParams.get("display"), "30");
+    assert.equal(target.searchParams.get("display"), "100");
     const query = target.searchParams.get("query");
     state.queries.push(query);
     state.peak = Math.max(state.peak, ++state.active);
@@ -244,7 +244,7 @@ test("제목 비교 규칙은 home-feed 의 similarTitles 와 같다", () => {
 test("정상: 네 분류를 최신순으로 모으고 1시간 저장한다", async () => {
   const f = fixture();
   const { body, cacheControl } = await f.load();
-  assert.deepEqual(Object.keys(body), ["ok", "updatedAt", "articles"]);
+  assert.deepEqual(Object.keys(body), ["ok", "updatedAt", "asOf", "articles"]);
   assert.equal(body.ok, true);
   assert.equal(body.updatedAt, new Date(NOW).toISOString());
   assert.equal(cacheControl, "public, s-maxage=1800, stale-while-revalidate=3600");
@@ -254,7 +254,7 @@ test("정상: 네 분류를 최신순으로 모으고 1시간 저장한다", asy
   assert.equal(f.queries.length, TOTAL_QUERIES);
   assert.equal(f.peak, 4, "동시에 네 건까지만");
   f.now += HOUR - 1;
-  assert.deepEqual((await f.load()).body, body);
+  assert.deepEqual((await f.load()).body, { ...body, asOf: new Date(NOW + HOUR - 1).toISOString() });
   assert.equal(f.queries.length, TOTAL_QUERIES);
   f.now += 1;
   await f.load();
@@ -283,7 +283,7 @@ test("태그를 벗기고, 비슷한 제목은 하나만, http(s) 가 아닌 주
   const f = fixture({ ...SAMPLE, marketing: [
     news("<b>검색광고</b> &quot;자동 입찰&quot; 늘리는 광고주들", { originallink: "javascript:alert(1)", link: "https://n.news.naver.com/1" }),
     news("검색광고 자동 입찰 늘리는 광고주들 많아져"),
-    news("디지털 광고 업계 지난달 소식", { hours: 24 * 8 }),
+    news("디지털 광고 업계 지난달 소식", { hours: 24 * 15 }),
     news("디지털 광고 업계 내일 소식", { hours: -24 }),
     news("디지털 광고 기업 주가 급등"),
     news("온라인 광고 업계 주소 없는 소식", { link: "javascript:alert(1)" }),
@@ -302,32 +302,63 @@ function flood() {
   f.fetchImpl = async (url, options) => {
     await inner(url, options);
     const lead = LEAD[groupOf(new URL(url).searchParams.get("query"))];
-    return Response.json({ items: Array.from({ length: 30 }, () => { n += 1; return news(`${lead} 가${n}x 나${n}x 다${n}x 라${n}x 마${n}x`, { hours: n % 160 }); }) });
+    return Response.json({ items: Array.from({ length: 100 }, () => { n += 1; return news(`${lead} 가${n}x 나${n}x 다${n}x 라${n}x 마${n}x`, { hours: n % 330 }); }) });
   };
   f.load = createOpenNewsLoader({ env, fetchImpl: f.fetchImpl, now: () => f.now });
   return f;
 }
 
-test("서로 다른 기사 810건도 1초 안에 추리고, 120건을 넘으면 최신만 남기고 truncated 를 붙인다", async () => {
+test("서로 다른 기사 2,700건도 1초 안에 추리고, 300건을 넘으면 최신만 남기고 truncated 를 붙인다", async () => {
   const f = flood();
   const started = performance.now();
   const { body } = await f.load();
   const took = performance.now() - started;
   assert.ok(took < 1_000, `${Math.round(took)}ms`);
-  assert.equal(body.articles.length, 120);
+  assert.equal(body.articles.length, 300);
   assert.equal(body.truncated, true);
   const times = body.articles.map(({ publishedAt }) => Date.parse(publishedAt));
   assert.deepEqual(times, [...times].sort((a, b) => b - a));
   assert.equal(new Set(body.articles.map(({ group }) => group)).size, 4);
 });
 
-test("답하는 순간에 7일이 지난 기사는 뺀다", async () => {
-  const f = fixture({ ...SAMPLE, naver: [news("네이버 스마트스토어 정산 주기 개편 안내", { hours: 7 * 24 - 0.5 })] });
+test("앞 분류의 12일 전 기사가 뒤 분류의 오늘 기사를 밀어내지 않는다", async () => {
+  const title = "네이버 스마트스토어 판매자 대상 디지털 광고 지원 확대";
+  const f = fixture({ ...SAMPLE, naver: [news(title, { hours: 12 * 24 })], marketing: [news(title, { hours: 2 })] });
+  const same = (await f.load()).body.articles.filter((row) => row.title === title);
+  assert.equal(same.length, 1, "같은 이야기는 하나만");
+  assert.equal(same[0].publishedAt, new Date(NOW - 2 * HOUR).toISOString(), "새 기사를 남긴다");
+  // 뒤 분류가 한 시간 전 저장분이고 앞 분류만 방금 다시 모았어도 새 기사를 남긴다.
+  const g = fixture({ ...SAMPLE, marketing: [news(title, { hours: 2 })] });
+  await g.load();
+  g.now += HOUR;
+  g.byGroup.marketing = new Error("network");
+  g.byGroup.naver = [news(title, { hours: 12 * 24 })];
+  const mixed = (await quiet(g.load)).value.body.articles.filter((row) => row.title === title);
+  assert.deepEqual(mixed.map((row) => row.publishedAt), [new Date(NOW - 2 * HOUR).toISOString()]);
+  // 최근 7일은 화면과 같은 한국 날짜로 센다: 시간으로는 168시간 안이어도 여드레째 날짜면 오늘 기사가 먼저다.
+  g.now += HOUR;
+  g.byGroup.naver = [{ ...news(title), pubDate: new Date(g.now - 7 * 24 * HOUR + HOUR).toUTCString() }];
+  const edge = (await quiet(g.load)).value.body.articles.filter((row) => row.title === title);
+  assert.deepEqual(edge.map((row) => row.publishedAt), [new Date(NOW - 2 * HOUR).toISOString()]);
+});
+
+test("답하는 순간에 14일이 지난 기사는 뺀다", async () => {
+  const f = fixture({ ...SAMPLE, naver: [news("네이버 스마트스토어 정산 주기 개편 안내", { hours: 14 * 24 - 0.5 })] });
   assert.equal((await f.load()).body.articles.length, 4);
   f.now += 40 * MINUTE;
   const { body } = await f.load();
   assert.deepEqual(body.articles.map(({ group }) => group), ["marketing", "coupang", "openmarket"]);
   assert.equal(f.queries.length, TOTAL_QUERIES, "저장된 결과에서 뺀 것이다");
+});
+
+test("8~14일 전 기사도 같은 제목 규칙으로 남는다(지난 기사 자리에 쓴다)", async () => {
+  const f = fixture({ ...SAMPLE, naver: [
+    news("네이버 스마트스토어 정산 주기 개편 안내", { hours: 24 * 12 }),
+    news("네이버 웹툰 주말 추천작", { hours: 24 * 12 }), // 판매자 이야기가 아니다
+    news("네이버, 스마트스토어 판매자센터 운영 담당 모집…신입 지원 가능", { hours: 24 * 12 }), // 구인 글
+  ] });
+  const rows = (await f.load()).body.articles.filter(({ group }) => group === "naver");
+  assert.deepEqual(rows.map(({ title }) => title), ["네이버 스마트스토어 정산 주기 개편 안내"]);
 });
 
 test("429 를 받으면 남은 검색을 멈추고 10분 동안 다시 묻지 않는다", async () => {
@@ -387,14 +418,15 @@ test("실패한 분류는 이전 기사를 남기고, updatedAt 은 그 기사�
   const { value: { body, cacheControl } } = await quiet(f.load);
   assert.equal(body.articles.length, 4);
   assert.equal(body.updatedAt, new Date(NOW).toISOString());
+  assert.equal(body.asOf, new Date(NOW + HOUR).toISOString(), "날짜를 세는 기준은 답한 때다(이전 기사가 섞여도 오늘 기사가 빠지지 않는다)");
   assert.equal(cacheControl, OPEN_NEWS_CACHE.degraded);
   f.now += HOUR;
   f.byGroup.coupang = SAMPLE.coupang;
   assert.equal((await f.load()).body.updatedAt, new Date(NOW + 2 * HOUR).toISOString());
 });
 
-test("새 결과가 0건이어도 7일 안의 이전 기사는 남긴다: 모두 답했으면 온전한 결과로, 일부 실패·원자료 0건이면 장애로 본다", async () => {
-  const old = [news("디지털 광고 업계 지난달 소식", { hours: 24 * 9 })];
+test("새 결과가 0건이어도 14일 안의 이전 기사는 남긴다: 모두 답했으면 온전한 결과로, 일부 실패·원자료 0건이면 장애로 본다", async () => {
+  const old = [news("디지털 광고 업계 지난달 소식", { hours: 24 * 16 })];
   const groups = ({ body }) => body.articles.map(({ group }) => group);
   const zero = fixture();
   await zero.load();
@@ -417,7 +449,7 @@ test("새 결과가 0건이어도 7일 안의 이전 기사는 남긴다: 모두
   await stuck.load();
   assert.equal(stuck.queries.length, asked + TOTAL_QUERIES);
 
-  // 처음부터 모두 답했는데 7일 안 기사가 하나도 없으면: 빈 목록이지만 오래 저장하지 않고 10분 뒤 다시 묻는다.
+  // 처음부터 모두 답했는데 14일 안 기사가 하나도 없으면: 빈 목록이지만 오래 저장하지 않고 10분 뒤 다시 묻는다.
   const none = fixture(Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, old])));
   const empty = await none.load();
   assert.deepEqual([empty.body.ok, empty.body.articles.length, empty.cacheControl], [true, 0, OPEN_NEWS_CACHE.degraded]);
@@ -459,7 +491,7 @@ test("만드는 도중 오류가 나도 이전 결과가 남고, 2분 동안 다
   broken = true;
   f.now += HOUR;
   const { value, lines } = await quiet(load);
-  assert.deepEqual(value.body, first.body);
+  assert.deepEqual(value.body, { ...first.body, asOf: new Date(NOW + HOUR).toISOString() });
   assert.equal(value.cacheControl, OPEN_NEWS_CACHE.retrying);
   assert.deepEqual(lines, ['{"level":"warn","event":"open_news_build_failed"}']);
   assert.equal(sent, TOTAL_QUERIES * 2);
@@ -506,9 +538,9 @@ test("같은 분류에 같은 제목이 둘이면 먼저 받은 옛 기사가 �
   assert.deepEqual(body.articles.filter((article) => article.title === title).map((article) => article.link), ["https://news.example.com/new"]);
 });
 
-test("7일이 지난 이전 기사가 같은 제목의 새 기사를 밀어내지 않는다", async () => {
+test("14일이 지난 이전 기사가 같은 제목의 새 기사를 밀어내지 않는다", async () => {
   const title = "네이버 검색광고 입찰 방식 개편, 광고주 대응은";
-  const f = fixture({ ...SAMPLE, naver: [news(title, { hours: 24 * 6 })] });
+  const f = fixture({ ...SAMPLE, naver: [news(title, { hours: 24 * 13 })] });
   await f.load();
   f.now += 2 * DAY;
   f.byGroup = { ...SAMPLE, naver: new Error("network"), marketing: [news(title, { hours: -47 })] };
@@ -516,7 +548,7 @@ test("7일이 지난 이전 기사가 같은 제목의 새 기사를 밀어내�
   assert.ok(value.body.articles.some((article) => article.title === title), JSON.stringify(value.body.articles.map((article) => article.title)));
 });
 
-test("전부 실패: 이전 기사가 있으면 그 시각 그대로, 없거나 7일이 지났으면 ok:false — 2분은 다시 묻지 않는다", async () => {
+test("전부 실패: 이전 기사가 있으면 그 시각 그대로, 없거나 14일이 지났으면 ok:false — 2분은 다시 묻지 않는다", async () => {
   const down = Object.fromEntries(Object.keys(SAMPLE).map((group) => [group, new Error("hub-test-secret")]));
   const cold = fixture(down);
   const { value: failed, lines } = await quiet(cold.load);
@@ -536,7 +568,7 @@ test("전부 실패: 이전 기사가 있으면 그 시각 그대로, 없거나 
   assert.equal(stale.body.articles.length, 4);
   assert.equal(stale.body.updatedAt, new Date(NOW).toISOString());
   assert.equal(stale.cacheControl, OPEN_NEWS_CACHE.retrying);
-  warm.now += 8 * DAY;
+  warm.now += 15 * DAY;
   const { value: gone } = await quiet(warm.load);
   assert.deepEqual([gone.body.ok, gone.cacheControl], [false, OPEN_NEWS_CACHE.failed]);
 });

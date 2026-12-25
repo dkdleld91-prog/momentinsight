@@ -48,7 +48,7 @@ test("both pages fetch the notice once after the session is applied and honour h
 test("the client page has no editor and the admin page keeps the editor owner-only", () => {
   assert.equal(clientSource.includes("data-site-notice-editor"), false);
   assert.equal(clientSource.includes("loadSiteNoticeEditor"), false);
-  assert.match(adminSource, /<a href="#mi-admin-site-notice" data-mi-admin-screen="site-notice" data-owner-only>운영 공지<\/a>/u);
+  assert.match(adminSource, /<a href="#mi-admin-site-notice" data-mi-admin-screen="site-notice" data-owner-only>(?:<svg\b[\s\S]*?<\/svg>)?운영 공지<\/a>/u);
   assert.match(adminSource, /<section class="mi-view" data-mi-admin-view="site-notice" id="mi-admin-site-notice">/u);
   for (const marker of ["data-site-notice-title", "data-site-notice-body", "data-site-notice-start", "data-site-notice-end", "data-site-notice-enabled", "data-site-notice-save", "data-site-notice-preview", "data-site-notice-status"]) {
     assert.ok(adminSource.includes(marker), marker);

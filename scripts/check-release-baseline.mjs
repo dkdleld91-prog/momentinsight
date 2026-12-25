@@ -31,6 +31,11 @@ function orderedIncludes(source, values) {
   });
 }
 
+// 통일 디자인(대표 승인 2026-12-26): 메뉴에 아이콘(svg)이 붙고 이름·묶음이 로그인 전 화면과 같아졌다. 글자만 견주려고 아이콘과 좁은 화면용 묶음(span)을 걷어 낸다.
+function menuText(html) {
+  return html.replace(/<svg\b[\s\S]*?<\/svg>/gu, "").replace(/<span>키워드<span class="sk-long"> 조회<\/span><\/span>/gu, "키워드 조회");
+}
+
 function normalizeIdentityText(value) {
   return String(value || "")
     .normalize("NFKC")
@@ -434,18 +439,24 @@ const checks = {
   adminMenuCount: adminScreens.length === 18,
   adminMenuHasCore: ["home", "work", "my-calendar", "client-preview", "agency-code", "excel", "reports", "keyword", "seo-check", "naver-rank-tracking", "naver-place-rank-tracking", "coupang-rank-tracking", "meta-ads", "publish", "related-keywords"].every((screen) => adminScreens.includes(screen))
     && !adminScreens.includes("naver-rank"),
-  adminNavigationTaxonomy: orderedIncludes(adminSource, [
-    '<p class="mi-nav-title">운영</p>',
+  // 통일 디자인(2026-12-26): 로그인 전 화면과 같은 차례 — 뉴스·키워드 → 순위 추적 → 검색·AI → 업무 → 도구 → 실험실.
+  adminNavigationTaxonomy: orderedIncludes(menuText(adminSource), [
     'data-mi-admin-screen="home">뉴스</a>',
+    'data-mi-admin-screen="keyword">키워드 조회</a>',
+    'data-mi-admin-screen="related-keywords">연관 키워드 조회</a>',
+    'data-mi-admin-screen="search-trend">검색어 트렌드</a>',
+    '<p class="mi-nav-title">순위 추적</p>',
+    'data-mi-admin-screen="naver-rank-tracking">쇼핑 순위</a>',
+    'data-mi-admin-screen="naver-place-rank-tracking">플레이스 순위</a>',
+    'data-mi-admin-screen="coupang-rank-tracking" data-coupang-rank-nav hidden>쿠팡 순위</a>',
+    '<p class="mi-nav-title">검색·AI</p>',
+    'data-mi-admin-screen="site-visibility" data-site-visibility-nav hidden>검색·AI 노출</a>',
+    '<p class="mi-nav-title">업무</p>',
     'data-mi-admin-screen="work">업무 운영</a>',
     'data-mi-admin-screen="my-calendar">내 캘린더</a>',
     'data-mi-admin-screen="client-preview">광고주 미리보기</a>',
     'data-mi-admin-screen="agency-code">대행사 연결</a>',
-    '<p class="mi-nav-title">키워드·SEO</p>',
-    'data-mi-admin-screen="keyword">키워드 조회</a>',
-    '<p class="mi-nav-title">순위 조회·추적</p>',
-    'data-mi-admin-screen="naver-rank-tracking">N 30일 순위</a>',
-    'data-mi-admin-screen="naver-place-rank-tracking">N 플레이스 30일 순위</a>',
+    'data-mi-admin-screen="site-notice" data-owner-only>운영 공지</a>',
     // UI 고도화 4단계 §3: 개발 중 화면(SEO 확인 · 메타 광고 조사)은 상시 메뉴에서
     // 내려와 맨 아래 접힌 "실험실 · 개발 중" 그룹으로 모인다. 링크는 그대로 남는다.
     '<div class="mi-nav-group mi-nav-lab" data-mi-nav-lab>',
@@ -620,18 +631,18 @@ const checks = {
   rankTrackerListLimit500ForBothRoles: [adminSource, clientSource].every((source) =>
     source.includes('new URLSearchParams({ limit: "500" })')),
   clientLoginGate: clientSource.includes("data-mi-login-code") && clientSource.includes("data-mi-login-button"),
-  clientNavigationTaxonomy: orderedIncludes(clientSource, [
-    '<p class="mi-nav-title">운영</p>',
+  clientNavigationTaxonomy: orderedIncludes(menuText(clientSource), [
     // 대표 지시(2026-09-04): 광고주 첫 화면은 뉴스(기사·지표·키워드 뉴스). 대시보드(성과 공개)는 실험실로.
     'data-mi-screen="news">뉴스</a>',
+    'data-mi-screen="keyword-tool">키워드 조회</a>',
+    'data-mi-screen="related-keywords">연관 키워드 조회</a>',
+    '<p class="mi-nav-title">순위 추적</p>',
+    'data-mi-screen="naver-rank-tracking">쇼핑 순위</a>',
+    'data-mi-screen="naver-place-rank-tracking">플레이스 순위</a>',
+    '<p class="mi-nav-title">업무</p>',
     // 대표 결재(2026-08-25): 광고주의 "공개 일정" 메뉴는 개인 캘린더가 대체한다.
     'data-mi-screen="my-calendar">내 캘린더</a>',
     'data-mi-screen="agency-code">대행사 연결</a>',
-    '<p class="mi-nav-title">키워드·SEO</p>',
-    'data-mi-screen="keyword-tool">키워드 조회</a>',
-    '<p class="mi-nav-title">순위 조회·추적</p>',
-    'data-mi-screen="naver-rank-tracking">N 30일 순위</a>',
-    'data-mi-screen="naver-place-rank-tracking">N 플레이스 30일 순위</a>',
     // UI 고도화 4단계 §3: 광고주 화면도 같은 규칙으로 개발 중 화면을 아래로 모은다.
     '<div class="mi-nav-group mi-nav-lab" data-mi-nav-lab>',
     '실험실 · 개발 중',
@@ -898,9 +909,10 @@ const checks = {
     && homeSource.indexOf('class="mi-hp-lockbar"') < homeSource.indexOf('id="mi-home-trust"'),
   metaAdsMarkedInDevelopment: [adminSource, clientSource].every((source) => source.includes("메타 광고 조사 <small>(개발중)</small>")
     && source.includes('<span class="mi-badge warn">개발중</span>')),
-  placeRankReleased: [adminSource, clientSource].every((source) => source.includes("N 플레이스 30일 순위</a>")
+  placeRankReleased: [adminSource, clientSource].every((source) => menuText(source).includes(">플레이스 순위</a>")
     && source.includes("<h1>네이버 플레이스 30일 순위</h1>")
     && !source.includes("N 플레이스 30일 순위 <small>(개발중)</small>")
+    && !source.includes("플레이스 순위 <small>(개발중)</small>")
     && !source.includes('네이버 플레이스 30일 순위 <span class="mi-badge warn">개발중</span>')),
   rankTrackingFixedAt300: [adminSource, clientSource].every((source) => source.includes("data-rank-fixed-range")
     && source.includes("data-place-rank-fixed-range")
@@ -1044,10 +1056,12 @@ const checks = {
   adminHomePremiumOperatingFlow: adminSource.includes("mi-ops-home")
     && adminSource.includes("data-home-schedule-strip")
     && adminSource.includes("data-home-swing-strip")
-    && adminSource.includes("data-home-feed-news")
+    // 통일 디자인(2026-12-26): '온라인 기사' 판 자리에 로그인 전 화면과 같은 공용 뉴스 판(mi-news-board)이 들어온다.
+    && ["data-news-top", "data-news-stats", "data-news-rest"].every((hook) => adminSource.split(`<div ${hook}></div>`).length === 2)
+    && adminSource.includes('src="/mi-news-board.js')
+    && adminSource.includes('src="/mi-news-home.js')
     && adminSource.includes("data-home-feed-metrics")
     && adminSource.includes("data-home-feed-keyword-news")
-    && adminSource.includes("온라인 기사")
     && adminSource.includes("내 키워드 지표")
     && adminSource.includes("내 키워드 뉴스")
     && !adminSource.includes('class="mi-ops-status-board"')
@@ -1068,14 +1082,16 @@ const checks = {
     && !adminSource.includes("<strong>매출 입력 완료</strong>")
     && !adminSource.includes("<strong>보고서 제출 완료</strong>"),
   adminHomeStatusLeadsOperatingHierarchy: adminSource.indexOf("data-home-schedule-strip") < adminSource.indexOf("data-home-swing-strip")
-    && adminSource.indexOf("data-home-swing-strip") < adminSource.indexOf("data-home-feed-news")
-    && adminSource.indexOf("data-home-feed-news") < adminSource.indexOf("data-home-feed-metrics")
+    && adminSource.indexOf("data-home-swing-strip") < adminSource.indexOf("<div data-news-top>")
+    && adminSource.indexOf("<div data-news-top>") < adminSource.indexOf("data-home-feed-metrics")
     && adminSource.indexOf("data-home-feed-metrics") < adminSource.indexOf("data-home-feed-keyword-news")
+    && adminSource.indexOf("data-home-feed-keyword-news") < adminSource.indexOf("<div data-news-stats>")
+    && adminSource.indexOf("<div data-news-stats>") < adminSource.indexOf("<div data-news-rest>")
     && adminSource.includes("grid-template-columns: repeat(2, minmax(0, 1fr));"),
   // 3단계: 역할마다 "지금 상황"에서 시작하고, 대상 광고주는 한 번만 고른다.
   adminOwnerLandsInExecutiveRoom: adminSource.includes('if (!ownerLandingHash && ownerToolScreens.indexOf("owner-assistant") >= 0) {')
     && adminSource.includes('setScreen("owner-assistant", !restored);')
-    && adminSource.includes('data-mi-admin-screen="home">뉴스</a>'),
+    && menuText(adminSource).includes('data-mi-admin-screen="home">뉴스</a>'),
   adminTeamLandsOnStatusSummaryHome: adminSource.includes('setScreen(personalCalendarNoticePending() ? "my-calendar" : "home", !restored);')
     && !adminSource.includes('teamHasClient ? "agency-code" : "home"')
     && adminSource.includes("function renderOperationHomeClientStatus")
@@ -1368,10 +1384,10 @@ const checks = {
     && rankServer.includes('if (action === "create") return createTracker(request, ctx, body, access);')
     && placeRankServer.includes('if (action === "create") return createTracker(request, ctx, body, access);'),
   releasedToolButtonLabelsClean: [adminSource, clientSource].every((source) => source.includes(">순위 추적<")
-    && source.includes('>키워드 조회</a>')
-    && !source.includes('>키워드 조회 (개발중)</a>')
-    && source.includes('>SEO 확인 (개발중)</a>')
-    && !source.includes('>N 상품 순위 (개발중)</a>')
+    && menuText(source).includes('>키워드 조회</a>')
+    && !menuText(source).includes('>키워드 조회 (개발중)</a>')
+    && menuText(source).includes('>SEO 확인 (개발중)</a>')
+    && !menuText(source).includes('>N 상품 순위 (개발중)</a>')
     && !source.includes(">순위 1회 조회<")
     && !source.includes("<small>1회 조회</small>")
     && !source.includes('<span class="mi-badge">1회 조회</span>')
@@ -2639,11 +2655,11 @@ const checks = {
   // 대표 결재(2026-08-25): 광고주 화면의 "운영팀이 공개한 일정" 뷰는 개인 캘린더가 대체한다.
   // 업무 운영(admin)은 그대로다. 광고주 쪽은 이제 메뉴·화면이 개인 캘린더여야 하고,
   // 옛 공개 일정 뷰로 들어가는 경로가 남아 있으면 안 된다(마크업·데이터는 보존).
-  workOperationRoleUiReady: adminSource.includes('data-mi-admin-screen="work">업무 운영</a>')
+  workOperationRoleUiReady: menuText(adminSource).includes('data-mi-admin-screen="work">업무 운영</a>')
     && adminSource.includes('data-mi-admin-view="work"')
     && adminSource.includes("내부 메모 · 광고주 비공개")
     && adminSource.includes("loadWorkItems")
-    && clientSource.includes('data-mi-screen="my-calendar">내 캘린더</a>')
+    && menuText(clientSource).includes('data-mi-screen="my-calendar">내 캘린더</a>')
     && clientSource.includes('data-mi-view="my-calendar"')
     && clientSource.includes("data-mi-personal-calendar")
     && !/<a\b[^>]*data-mi-screen="schedule"/u.test(clientSource)

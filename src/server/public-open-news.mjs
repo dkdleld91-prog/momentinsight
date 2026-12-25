@@ -1,6 +1,6 @@
 // 공개 첫 화면 뉴스 — GET /api/public/open-news
 //
-// 네이버·쿠팡·11번가·G마켓은 home-feed 의 기사 규칙을 그대로 쓰고(7일 전체), 마케팅·광고 분류만 여기서 새로 거른다.
+// 네이버·쿠팡·11번가·G마켓은 home-feed 의 기사 규칙을 그대로 쓰고(최근 14일 전체), 마케팅·광고 분류만 여기서 새로 거른다.
 // 기사 제목·매체·날짜·주소만 내보낸다. 광고주·순위·데이터랩 자료는 읽지 않는다.
 //
 // ★ 마케팅 기사 규칙을 고칠 때: 아래 "마케팅·광고 규칙" 의 낱말 표만 바꾸고 public-open-news.test.mjs 의 제목 표에 예를 더한다.
@@ -11,9 +11,10 @@ import {
 } from "./handlers/home-feed.mjs";
 
 const DAY_MS = 24 * 60 * 60_000;
-const MAX_ARTICLES = 120; // 넘으면 최신 120건만 내보내고 truncated: true 를 붙인다
+const WINDOW_DAYS = 14; // 화면은 최근 7일을 앞에, 그 앞 7일을 '지난 기사'에 쓴다(대표 2026-12-25 "뉴스는 더 길게")
+const MAX_ARTICLES = 300; // 넘으면 최신 300건만 내보내고 truncated: true 를 붙인다(화면은 받은 첫날부터라고 적는다)
 const MAX_PER_SECTION = 200; // 제목 비교 상한: 분류마다 최신 200건
-const ITEMS_PER_QUERY = 30;
+const ITEMS_PER_QUERY = 100; // 네이버 뉴스 검색의 한 번 최대. 묻는 횟수는 그대로 두고 한 번에 더 받는다
 const CONCURRENCY = 4;
 const QUERY_TIMEOUT_MS = 4_000;
 const TOTAL_TIMEOUT_MS = 9_000; // 거르기까지 10초 안에 끝나게 검색은 9초에서 끊는다
@@ -175,14 +176,19 @@ const isWebLink = (link) => { try { return ["http:", "https:"].includes(new URL(
 function marketingArticle(item, nowMs) {
   const title = stripHtml(item.title);
   const publishedMs = Date.parse(item.pubDate || "");
-  if (!isWithinWindow(publishedMs, nowMs) || !passesMarketingTitleGate(title)) return undefined;
+  if (!isWithinWindow(publishedMs, nowMs, WINDOW_DAYS) || !passesMarketingTitleGate(title)) return undefined;
   return { title, link: item.originallink, source: sourceHost(item.originallink), publishedAt: new Date(publishedMs).toISOString(), topic: articleTopic(title) };
 }
 // home-feed 의 기사 규칙(날짜·제목·문맥)을 한 건씩 물어본다. 여러 건을 한꺼번에 넣으면 그 안의 제목 비교가 느리다.
 // 구인 글은 공개 첫 화면에서만 더 뺀다("판매자센터 운영 담당 모집…신입 지원 가능").
 // "신입점 판매자", "광고 도구인 AI" 같은 말은 구인 글이 아니다.
 const JOB_RE = /채용|(?<![가-힣])신입(?!점)|경력직|담당 ?모집|직원 ?모집|(?<![가-힣])구인/;
-const brandArticle = (brand) => (item, nowMs) => JOB_RE.test(stripHtml(item.title)) ? undefined : buildBrandSection(brand, [[item]], nowMs).all[0];
+// 기간은 여기서 먼저 본다(14일). home-feed 의 7일 규칙에는 "기사가 나온 순간"을 지금으로 건네 제목·문맥 규칙만 쓴다.
+const brandArticle = (brand) => (item, nowMs) => {
+  const publishedMs = Date.parse(item.pubDate || "");
+  if (!isWithinWindow(publishedMs, nowMs, WINDOW_DAYS) || JOB_RE.test(stripHtml(item.title))) return undefined;
+  return buildBrandSection(brand, [[item]], publishedMs).all[0];
+};
 
 // 앞에 있는 분류가 같은 기사를 먼저 갖는다. 그래서 marketing 이 맨 뒤다.
 const SECTIONS = [
@@ -283,18 +289,21 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
         const answers = results.get(section.group);
         const items = answers.flatMap((answer) => answer || []);
         const entries = sectionEntries(section, items, startedAt);
-        // 거른 기사가 있으면 바꾼다. 모든 검색이 답했는데 걸러 보니 0건이면 이전 기사(7일 안의 것만 보인다)를 그대로 둔다.
+        // 거른 기사가 있으면 바꾼다. 모든 검색이 답했는데 걸러 보니 0건이면 이전 기사(기간 안의 것만 보인다)를 그대로 둔다.
         // 원자료까지 0건이거나 답이 빠졌는데 0건이면 장애로 본다.
         fresh += entries.length;
         if (entries.length) next.set(section.group, { entries, at: startedAt });
         else if (!(items.length && answers.every(Boolean))) failed.push(section.group);
         else if (!next.has(section.group)) next.set(section.group, { entries, at: startedAt });
       }
-      // 7일이 지난 기사를 먼저 뺀다. 안 그러면 곧 사라질 옛 기사가 같은 제목의 새 기사를 밀어낸다.
-      // 같은 이야기는 이번에 새로 모은 분류 → 앞 분류 순으로 하나만 남긴다(marketing 이 맨 뒤인 까닭). 분류 안에서는 이미 최신 것을 남겼다.
+      // 기간이 지난 기사를 먼저 뺀다. 안 그러면 곧 사라질 옛 기사가 같은 제목의 새 기사를 밀어낸다.
+      // 같은 이야기는 최근 7일 → 이번에 새로 모은 분류 → 앞 분류 순으로 하나만 남긴다(marketing 이 맨 뒤인 까닭). 분류 안에서는 이미 최신 것을 남겼다.
+      // 최근 7일을 먼저 보지 않으면 앞 분류(또는 방금 다시 모은 분류)의 12일 전 기사가 다른 분류의 오늘 기사를 밀어낸다.
       const renewed = (entry) => next.get(entry.group).at === startedAt;
+      const kstDay = (ms) => Math.floor((ms + 9 * 60 * 60_000) / DAY_MS); // 화면의 '최근 7일'과 같은 한국 날짜 기준
+      const thisWeek = (entry) => kstDay(startedAt) - kstDay(entry.publishedMs) < 7;
       const rows = distinct(SECTIONS.flatMap(({ group }) => next.get(group)?.entries || [])
-        .sort((a, b) => Number(renewed(b)) - Number(renewed(a))).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt)))
+        .sort((a, b) => Number(thisWeek(b)) - Number(thisWeek(a)) || Number(renewed(b)) - Number(renewed(a))).filter(({ publishedMs }) => isWithinWindow(publishedMs, startedAt, WINDOW_DAYS)))
         .sort((a, b) => b.publishedMs - a.publishedMs);
       // 여기까지 오류 없이 끝났을 때만 한꺼번에 바꾼다.
       const failedQueries = [...results.values()].flat().filter((answer) => !answer).length;
@@ -316,7 +325,7 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
 
   function answer() {
     const nowMs = now();
-    const live = merged.filter(({ publishedMs }) => isWithinWindow(publishedMs, nowMs));
+    const live = merged.filter(({ publishedMs }) => isWithinWindow(publishedMs, nowMs, WINDOW_DAYS));
     if (!live.length && degraded) return { body: { ok: false, reason: "news_unavailable", articles: [] }, cacheControl: OPEN_NEWS_CACHE.failed };
     // 실제로 내보내는 기사의 분류 가운데 가장 먼저 모은 시각. 이전 기사가 섞였으면 그 기사를 모은 때를 말한다.
     const articles = live.slice(0, MAX_ARTICLES);
@@ -326,6 +335,7 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
       body: {
         ok: true,
         updatedAt: new Date(Math.min(...times)).toISOString(),
+        asOf: new Date(nowMs).toISOString(), // 화면이 오늘·최근 7일·14일을 세는 기준
         articles: articles.map(({ title, link, source, publishedAt, topic, group }) => ({ title, link, source, publishedAt, topic, group })),
         ...(live.length > MAX_ARTICLES ? { truncated: true } : {}),
       },

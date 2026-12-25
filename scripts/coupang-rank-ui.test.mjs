@@ -33,8 +33,10 @@ const cssSource = read("public/mi-coupang-rank.css");
 
 const HEX = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_-])/gu;
 // 대표 결정 2026-10-23: '순위 조회·추적' 묶음, '(개발중)' 표시 없음, 총관리자만(세션 전에는 hidden).
-const NAV_LINK = '<a href="#mi-admin-coupang-rank-tracking" data-mi-admin-screen="coupang-rank-tracking" data-coupang-rank-nav hidden>C 30일 순위</a>';
-const PLACE_LINK = '<a href="#mi-admin-naver-place-rank-tracking" data-mi-admin-screen="naver-place-rank-tracking">N 플레이스 30일 순위</a>';
+const NAV_LINK = '<a href="#mi-admin-coupang-rank-tracking" data-mi-admin-screen="coupang-rank-tracking" data-coupang-rank-nav hidden>쿠팡 순위</a>';
+const PLACE_LINK = '<a href="#mi-admin-naver-place-rank-tracking" data-mi-admin-screen="naver-place-rank-tracking">플레이스 순위</a>';
+// 통일 디자인(대표 승인 2026-12-26): 메뉴에 아이콘(svg)이 붙고 이름·묶음이 로그인 전 화면과 같아졌다. 글자만 견주려고 아이콘과 좁은 화면용 묶음(span)을 걷어 낸다.
+const menuText = (html) => html.replace(/<svg\b[\s\S]*?<\/svg>/gu, "").replace(/<span>키워드<span class="sk-long"> 조회<\/span><\/span>/gu, "키워드 조회");
 const SECTION_OPEN = '<section class="mi-view" data-mi-admin-view="coupang-rank-tracking" id="mi-admin-coupang-rank-tracking">';
 // 캐시 꼬리표: ① 지금 확인(spec-manual §7.9)으로 c30-v2 → c30-v3, 화면 디테일 고도화(대표 승인 2026-10-23)로 c30-v3 → c30-v4,
 // '전체 확인'(대표 승인 2026-10-24)으로 c30-v4 → c30-v5, N30 디자인 맞춤(대표 요청 2026-10-26)으로 c30-v5 → c30-v6.
@@ -112,15 +114,16 @@ const sectionSource = between(adminSource, SECTION_OPEN, "</section>");
 
 // ── admin.html 구조 ─────────────────────────────────────────────
 
-test("C30 메뉴는 '순위 조회·추적'의 N 플레이스 다음에 hidden 으로 하나만 있고, 실험실에는 없다(대표 결정 2026-10-23)", () => {
-  assert.equal(adminSource.split(NAV_LINK).length - 1, 1);
+test("C30 메뉴는 '순위 추적'의 플레이스 순위 다음에 hidden 으로 하나만 있고, 실험실에는 없다(대표 결정 2026-10-23)", () => {
+  const menu = menuText(adminSource);
+  assert.equal(menu.split(NAV_LINK).length - 1, 1);
   assert.equal((adminSource.match(/<a\b[^>]*\bdata-coupang-rank-nav(?:\s|>)/gu) || []).length, 1);
   const lab = between(adminSource, '<div class="mi-nav-lab-items" id="mi-admin-nav-lab">', "</div>");
   assert.doesNotMatch(lab, /coupang-rank-tracking|data-coupang-rank-nav/u);
   assert.ok(adminSource.includes('data-mi-nav-lab-toggle aria-expanded="false" aria-controls="mi-admin-nav-lab"'));
-  const rankGroup = adminSource.match(/<div class="mi-nav-group">\s*<p class="mi-nav-title">순위 조회·추적<\/p>([\s\S]*?)<\/div>/u)?.[1] || "";
+  const rankGroup = menu.match(/<div class="mi-nav-group sk-ranks">\s*<p class="mi-nav-title">순위 추적<\/p>([\s\S]*?)<\/div>/u)?.[1] || "";
   assert.deepEqual(rankGroup.match(/<a\b[^>]*>[\s\S]*?<\/a>/gu), [
-    '<a href="#mi-admin-naver-rank-tracking" data-mi-admin-screen="naver-rank-tracking">N 30일 순위</a>',
+    '<a href="#mi-admin-naver-rank-tracking" data-mi-admin-screen="naver-rank-tracking">쇼핑 순위</a>',
     PLACE_LINK,
     NAV_LINK
   ]);

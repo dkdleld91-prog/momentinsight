@@ -20,6 +20,10 @@ const sharedSource = fs.readFileSync(new URL("../public/mi-personal-calendar.js"
 const sharedStyle = fs.readFileSync(new URL("../public/mi-personal-calendar.css", import.meta.url), "utf8");
 const adminSource = fs.readFileSync(new URL("../src/pages/admin.html", import.meta.url), "utf8");
 const clientSource = fs.readFileSync(new URL("../src/pages/client.html", import.meta.url), "utf8");
+// 통일 디자인(대표 승인 2026-12-26): 메뉴에 아이콘(svg)이 붙고 이름·묶음이 로그인 전 화면과 같아졌다. 글자만 견주려고 아이콘과 좁은 화면용 묶음(span)을 걷어 낸다.
+const menuText = (html) => html.replace(/<svg\b[\s\S]*?<\/svg>/gu, "").replace(/<span>키워드<span class="sk-long"> 조회<\/span><\/span>/gu, "키워드 조회");
+const adminMenu = menuText(adminSource);
+const clientMenu = menuText(clientSource);
 const packageJson = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 // 공유 스크립트는 로드 시점에 window 에 붙는 것 말고는 아무 것도 하지 않는다.
@@ -333,10 +337,10 @@ test("shared stylesheet stays page-agnostic", () => {
 // ─────────────────────────────────────────────────────────────
 
 test("admin exposes 내 캘린더 as the 14th screen, right after 업무 운영", () => {
-  assert.ok(adminSource.includes('<a class="mi-nav-personal" hidden href="#mi-admin-my-calendar" data-mi-admin-screen="my-calendar">내 캘린더</a>'));
-  const workAt = adminSource.indexOf('data-mi-admin-screen="work">업무 운영</a>');
-  const personalAt = adminSource.indexOf('data-mi-admin-screen="my-calendar">내 캘린더</a>');
-  const previewAt = adminSource.indexOf('data-mi-admin-screen="client-preview">광고주 미리보기</a>');
+  assert.ok(adminMenu.includes('<a class="mi-nav-personal" hidden href="#mi-admin-my-calendar" data-mi-admin-screen="my-calendar">내 캘린더</a>'));
+  const workAt = adminMenu.indexOf('data-mi-admin-screen="work">업무 운영</a>');
+  const personalAt = adminMenu.indexOf('data-mi-admin-screen="my-calendar">내 캘린더</a>');
+  const previewAt = adminMenu.indexOf('data-mi-admin-screen="client-preview">광고주 미리보기</a>');
   assert.ok(workAt > -1 && personalAt > workAt && previewAt > personalAt, "메뉴 순서: 업무 운영 → 내 캘린더 → 광고주 미리보기");
   assert.ok(adminSource.includes('<section class="mi-view" data-mi-admin-view="my-calendar" id="mi-admin-my-calendar">'));
   // .mi-nav a 가 display:flex 라 [hidden] 만으로는 감춰지지 않는다.
@@ -411,14 +415,14 @@ test("the existing 업무 운영 screen is untouched by this component", () => {
 
 test("client exposes 내 캘린더 in both navs, in place of the retired 일정표 entry", () => {
   // 사이드바와 모바일 내비 두 곳 모두에 있어야 한다(client.html 은 메뉴가 두 벌이다).
-  const menus = [...clientSource.matchAll(/data-mi-screen="my-calendar">내 캘린더<\/a>/g)];
+  const menus = [...clientMenu.matchAll(/data-mi-screen="my-calendar">내 캘린더<\/a>/g)];
   assert.equal(menus.length, 2, "사이드바와 모바일 내비 두 곳에 있어야 합니다.");
-  assert.ok(clientSource.includes('<a class="mi-nav-personal" hidden href="#mi-my-calendar" data-mi-screen="my-calendar">내 캘린더</a>'));
+  assert.ok(clientMenu.includes('<a class="mi-nav-personal" hidden href="#mi-my-calendar" data-mi-screen="my-calendar">내 캘린더</a>'));
   // 대표 지시(2026-09-04): 매출 현황은 실험실로 내려갔다. 운영 그룹은 대시보드 → 내 캘린더 → 대행사 연결.
-  const newsAt = clientSource.indexOf('data-mi-screen="news">뉴스</a>');
-  const personalAt = clientSource.indexOf('data-mi-screen="my-calendar">내 캘린더</a>');
-  const agencyAt = clientSource.indexOf('data-mi-screen="agency-code">대행사 연결</a>');
-  const salesAt = clientSource.indexOf('data-mi-screen="sales">매출 현황 <small>(개발중)</small></a>');
+  const newsAt = clientMenu.indexOf('data-mi-screen="news">뉴스</a>');
+  const personalAt = clientMenu.indexOf('data-mi-screen="my-calendar">내 캘린더</a>');
+  const agencyAt = clientMenu.indexOf('data-mi-screen="agency-code">대행사 연결</a>');
+  const salesAt = clientMenu.indexOf('data-mi-screen="sales">매출 현황 <small>(개발중)</small></a>');
   assert.ok(newsAt > -1 && personalAt > newsAt && agencyAt > personalAt, "메뉴 순서: 뉴스 → 내 캘린더 → 대행사 연결");
   assert.ok(salesAt > agencyAt, "매출 현황은 실험실 그룹(대행사 연결 아래)에 있어야 합니다.");
   assert.ok(clientSource.includes('<section class="mi-view" data-mi-view="my-calendar" id="mi-my-calendar">'));
@@ -1668,7 +1672,7 @@ test("the rail stays on screen when google is not connected, in both states", ()
 
 test("the 업무 운영 menu is hidden for team sessions and its hash routes to 내 캘린더", () => {
   // 마크업은 그대로 둔다 — check-release-baseline 이 소스의 링크 문자열을 센다.
-  assert.ok(adminSource.includes('<a href="#mi-admin-work" data-mi-admin-screen="work">업무 운영</a>'));
+  assert.ok(adminMenu.includes('<a href="#mi-admin-work" data-mi-admin-screen="work">업무 운영</a>'));
   const screens = [...new Set([...adminSource.matchAll(/data-mi-admin-screen="([^"]+)"/g)].map((entry) => entry[1]))];
   // 2026-09-18: 총관리자 전용 "운영 공지" 화면이 더해져 15개다.
   // 2026-10-16: C 30일 순위(쿠팡, 대표 승인) 화면이 더해져 16개다.

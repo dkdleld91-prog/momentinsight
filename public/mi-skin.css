@@ -1,0 +1,2049 @@
+/* 로그인 뒤 셸. 기존 --mi-* 값은 해당 도구 안에서만 바꾼다.
+   순위 세 화면, 기사 판, 대표실 조직도는 원래의 변수와 글꼴을 상속한다. */
+body:has(> :is(#mi-admin,#mi-clean).is-authed) { margin: 0; background: #f7f8fa; }
+html:has(:is(#mi-admin,#mi-clean).is-authed) {
+  scroll-padding-top: 86px;
+  @media (max-width: 1099px) { scroll-padding-top: 128px; }
+  @media (max-width: 680px) { scroll-padding-top: 118px; }
+}
+:is(#mi-admin,#mi-clean):not(.is-locked) > .mi-kakao-floating { display: none; }
+section:is(#mi-admin,#mi-clean) > .mi-app {
+  --sk-font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Segoe UI", sans-serif;
+  --sk-bg: #f7f8fa;
+  --sk-ink: #171c25;
+  --sk-muted: #586375;
+  --sk-line: #e0e5ec;
+  --sk-border: #c9d1df;
+  --sk-blue: #2056d8;
+  --sk-soft: #edf3ff;
+  --sk-up: #087354;
+  --sk-down: #b82b30;
+  --sk-rail: 232px;
+  --sk-bar: 72px;
+  --sk-gutter: clamp(28px, 2.8vw, 48px);
+  --sk-inset: max(var(--sk-gutter), (100% - 1220px) / 2);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--sk-bar) 1fr;
+  padding-left: var(--sk-rail);
+  background: var(--sk-bg);
+  @media (min-width: 1100px) and (max-width: 1279px) {
+    --sk-rail: 216px;
+    --sk-gutter: 24px;
+  }
+}
+:is(#mi-admin,#mi-clean) .mi-app > .mi-main {
+  min-width: 0;
+  padding: 22px var(--sk-gutter) 64px;
+}
+:is(#mi-admin,#mi-clean) .mi-main > .mi-wrap { width: min(100%, 1220px); }
+:is(#mi-admin,#mi-clean) .mi-app > .mi-side {
+  display: contents;
+  color: var(--sk-ink);
+  font: 400 14px/1.55 var(--sk-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.015em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+
+  & svg { display: block; flex: none; }
+  & :is(a, button, select) { cursor: pointer; touch-action: manipulation; letter-spacing: inherit; }
+  & :is(button, input, select, a):focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 2px; }
+  & .sk-rail {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 41;
+    width: var(--sk-rail);
+    gap: 16px;
+    padding: 0 16px 14px;
+    border-right: 1px solid var(--sk-line);
+    background: #fff;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  @media (min-width: 1100px) {
+    & .sk-rail {
+      --sk-fade: 30px;
+      /* 로고 80 + 여백 8 + 흐림 + 초점 테두리 4 */
+      scroll-padding-block: calc(92px + var(--sk-fade)) calc(4px + var(--sk-fade));
+    }
+    & .sk-rail.sk-more-above .sk-identity::after {
+      content: "";
+      position: absolute;
+      inset: 100% -16px auto;
+      height: calc(8px + var(--sk-fade));
+      background: linear-gradient(#fff 8px, transparent);
+      pointer-events: none;
+    }
+    & .sk-rail.sk-more-below::after {
+      content: "";
+      position: fixed;
+      inset: auto auto 0 0;
+      width: calc(var(--sk-rail) - 1px);
+      height: var(--sk-fade);
+      background: linear-gradient(transparent, #fff);
+      pointer-events: none;
+    }
+  }
+  & .sk-identity { padding: 16px 9px 0; }
+  & .mi-brand {
+    display: inline-flex;
+    gap: 9px;
+    min-height: 40px;
+    padding: 0;
+    margin: 0;
+    font-weight: 700;
+    letter-spacing: -.04em;
+    white-space: nowrap;
+    color: var(--sk-ink);
+  }
+  & .mi-brand > span:last-child { font-size: 15px; }
+  & .mi-brand .mi-mark {
+    width: 31px;
+    height: 31px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--sk-ink);
+    box-shadow: none;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -.025em;
+  }
+  & .sk-role { margin-top: 5px; color: var(--sk-muted); font-size: 12px; }
+  & .sk-navigation { min-width: 0; }
+  & .mi-nav, & .mi-mobile-nav, & .mi-nav-group, & .mi-nav-lab-items {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    gap: 3px;
+    max-width: none;
+    overflow: visible;
+  }
+  & .mi-mobile-nav, & .sk-more, & .sk-ai:not(:has(a:not([hidden]))),
+  & .mi-nav-lab:not(.is-open) .mi-nav-lab-items { display: none; }
+  & :where(#sk-other) { display: contents; }
+  & .mi-nav-title {
+    display: block;
+    padding: 19px 11px 3px;
+    margin: 0;
+    font: 600 12px/1.55 var(--sk-font);
+    color: var(--sk-muted);
+    letter-spacing: inherit;
+  }
+  & .sk-navigation :is(a, .mi-nav-lab-toggle, .sk-more) {
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    min-height: 44px;
+    border-radius: 8px;
+    border: 0;
+    padding: 0 11px;
+    font: 600 14px/1.5 var(--sk-font);
+    background: transparent;
+    color: #394353;
+    box-shadow: none;
+    transform: none;
+    transition: color .12s, background-color .12s;
+  }
+  & .sk-navigation :is(a, button):hover { background: var(--sk-bg); color: var(--sk-ink); }
+  & .sk-navigation a:is(.is-active, [aria-current="page"]) {
+    font-weight: 700;
+    color: var(--sk-ink);
+    background: var(--sk-soft);
+    box-shadow: none;
+  }
+  & .sk-navigation a.is-active svg { color: var(--sk-blue); }
+  & .sk-tools a svg:last-child { width: 15px; margin-left: auto; color: var(--sk-muted); }
+  & .sk-navigation a small {
+    display: inline-block;
+    margin-left: auto;
+    color: var(--sk-muted);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -.025em;
+  }
+  & .sk-navigation .mi-nav-lab-toggle {
+    display: flex;
+    margin-top: 12px;
+    color: var(--sk-muted);
+    font-size: 13px;
+  }
+  & .mi-nav-lab-toggle span { margin-left: auto; }
+  & .mi-nav-lab-toggle span svg { width: 15px; }
+  & .mi-nav-lab-toggle[aria-expanded=true] span { transform: rotate(180deg); }
+}
+
+:is(#mi-admin,#mi-clean) .mi-app .sk-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin-top: auto;
+  padding: 8px 10px 0;
+  color: var(--sk-muted);
+  font: 400 12px/1.55 var(--sk-font);
+  border-top: 1px solid var(--sk-line);
+  & a { display: inline-flex; align-items: center; min-height: 40px; white-space: nowrap; }
+  & a:focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 2px; }
+  & .sk-contact {
+    flex-basis: 100%;
+    gap: 8px;
+    color: var(--sk-ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  & .sk-contact svg:last-child { width: 15px; color: var(--sk-muted); }
+  & a:hover { color: var(--sk-blue); }
+}
+
+/* 세션 코드의 권한 상태만 따른다. 동적으로 추가된 링크도 같은 줄에 정렬한다. */
+#mi-admin:not(.is-owner-agency-mode) .mi-side .sk-owner,
+#mi-admin:not(.is-owner-agency-mode) .mi-app .mi-side .sk-navigation :is([data-owner-only], [data-owner-tool-menu-root]),
+#mi-admin.is-owner-agency-mode .mi-side .sk-team { display: none; }
+#mi-admin .mi-app .mi-side .sk-navigation a[data-mi-admin-screen^="owner-"] small,
+#mi-clean.is-trial .mi-side .sk-navigation a.is-trial-nav-locked::after {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  width: auto;
+  margin-left: auto;
+  color: #536076;
+  background: #eff2f6;
+  font: 400 12px/20px var(--sk-font);
+  border: 0;
+  border-radius: 5px;
+  padding: 0 6px;
+  box-shadow: none;
+}
+#mi-admin .mi-side .sk-navigation [data-owner-tool-menu-root].mi-nav-group {
+  border: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  &::before, &::after, & > .mi-nav-title::before, & > .mi-nav-title::after { content: none; }
+  & > .mi-nav-title { background: none; border: 0; box-shadow: none; }
+  & > a[data-mi-admin-screen] { gap: 4px; padding-inline: 5px; font-size: 13px; }
+}
+#mi-admin .mi-side .sk-navigation a[data-mi-admin-screen^="owner-"] {
+  gap: 7px;
+  white-space: nowrap;
+  --sk-symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-width='1.7' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'/%3E%3C/svg%3E");
+  &::before {
+    content: "";
+    flex: none;
+    width: 18px;
+    height: 18px;
+    background: currentColor;
+    mask: var(--sk-symbol) center / contain no-repeat;
+  }
+  &.is-active::before { background: var(--sk-blue); }
+  &[data-mi-admin-screen="owner-assistant"] {
+    --sk-symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-width='1.7' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M4 21V5l11-2v18m0-13h5v13M2 21h20M8 9h3m-3 4h3m-3 4h3'/%3E%3C/svg%3E");
+  }
+  &[data-mi-admin-screen="owner-development"] {
+    --sk-symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-width='1.7' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 4h18v12H3zM8 20h8m-4-4v4M6 10h3l2-3 3 6 2-3h2'/%3E%3C/svg%3E");
+  }
+}
+
+/* 화면 이름과 계정. 선택·직접 입력은 기존의 단일 컨트롤을 사용한다. */
+:is(#mi-admin,#mi-clean) .mi-side .sk-top {
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 42;
+  min-width: 0;
+  padding: 0 var(--sk-inset);
+  gap: 16px;
+  height: var(--sk-bar);
+  border-bottom: 1px solid var(--sk-line);
+  background: #fff;
+  & .sk-title {
+    margin-right: auto;
+    font: 700 22px/1.4 var(--sk-font);
+    letter-spacing: -.035em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  & .mi-target-picker {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  & .mi-target-picker > span {
+    font: 500 12px/1.45 var(--sk-font);
+    color: var(--sk-muted);
+    white-space: nowrap;
+  }
+  & .mi-target-picker .mi-input {
+    min-width: 0;
+    width: auto;
+    max-width: min(22vw, 280px);
+    height: 40px;
+    min-height: 40px;
+    padding: 6px 10px;
+    font: 500 13px/1.45 var(--sk-font);
+    letter-spacing: inherit;
+    color: var(--sk-ink);
+    border: 1px solid var(--sk-border);
+    border-radius: 8px;
+    background-color: #fff;
+    box-shadow: none;
+    text-overflow: ellipsis;
+  }
+  & .mi-target-picker input.mi-input { width: 175px; }
+  & .mi-target-picker select:disabled { background: var(--sk-bg); color: var(--sk-muted); cursor: default; opacity: 1; }
+  & .mi-target-picker .mi-input:focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 1px; }
+  & .sk-account { position: relative; flex: none; }
+  & .sk-account-toggle, & .mi-auth-panel button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 6px 12px;
+    min-height: 40px;
+    font: 600 14px/1.45 var(--sk-font);
+    color: var(--sk-ink);
+    background: #fff;
+    border: 1px solid var(--sk-border);
+    border-radius: 8px;
+    white-space: nowrap;
+    box-shadow: none;
+    transform: none;
+  }
+  & .sk-account-toggle svg:last-child { width: 15px; color: var(--sk-muted); }
+  & .sk-account-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+  & .sk-account button:hover { background: var(--sk-bg); }
+  & .sk-account-toggle[aria-expanded=true] { color: var(--sk-blue); border-color: var(--sk-blue); }
+  & .sk-account button:focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 2px; }
+  & .mi-auth-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(310px, 100vw - 2 * var(--sk-gutter));
+    max-height: calc(100dvh - var(--sk-bar) - 12px);
+    overflow-y: auto;
+    margin: 0;
+    padding: 18px;
+    gap: 5px;
+    border: 1px solid var(--sk-border);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: none;
+  }
+  & .mi-auth-panel span { color: var(--sk-muted); letter-spacing: inherit; font: 500 12px/1.55 var(--sk-font); }
+  & .mi-auth-panel strong { font: 700 15px/1.45 var(--sk-font); color: var(--sk-ink); word-break: keep-all; }
+  & .mi-auth-panel button { margin-top: 10px; font-size: 13px; }
+  & .mi-auth-panel .mi-trial-chip { background: var(--sk-soft); color: var(--sk-blue); justify-self: start; padding: 2px 8px; }
+  & .mi-auth-panel .mi-plan-line:is(.is-danger, .is-warn) { color: var(--sk-down); }
+  & .mi-mode-strip, & .sk-permission {
+    padding: 0 0 12px;
+    margin: 0 0 8px;
+    border: 0;
+    border-bottom: 1px solid var(--sk-line);
+    border-radius: 0;
+    background: none;
+  }
+  & .mi-mode-strip { grid-template-columns: 1fr auto; align-items: start; gap: 8px; }
+  & .mi-mode-pill { min-width: 0; padding: 2px 8px; color: var(--sk-blue); background: var(--sk-soft); font: 600 12px/1.5 var(--sk-font); }
+}
+
+/* 긴 상호만 줄이고 이용 기간과 오늘의 조회 횟수는 끝까지 보여 준다. */
+#mi-clean .mi-side .sk-account {
+  display: flex;
+  align-items: center;
+  max-width: min(48vw, 480px);
+  gap: 12px;
+  & .sk-usage:not([hidden]) {
+    display: flex;
+    min-width: 0;
+    color: var(--sk-muted);
+    font: 600 12px/1.5 var(--sk-font);
+    white-space: nowrap;
+  }
+  & .sk-usage-name { overflow: hidden; text-overflow: ellipsis; }
+  & .sk-usage-value { flex: none; white-space: pre; }
+  @media (min-width: 380px) {
+    & .sk-usage-name:not(:empty) + .sk-usage-value:not(:empty)::before { content: " · "; }
+  }
+  & .sk-usage.is-warn .sk-usage-value { color: var(--sk-down); }
+  & .sk-account-toggle { flex: none; }
+}
+
+/* 좁은 창에서는 공개 화면처럼 로고와 계정 아래에 가로 메뉴, 본문 위에 제목을 둔다. */
+@media (max-width: 1099px) {
+  section:is(#mi-admin,#mi-clean) > .mi-app {
+    --sk-rail: 0px;
+    --sk-gutter: 24px;
+    --sk-bar: 64px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: var(--sk-bar) 49px auto 1fr auto;
+    & .mi-side :is(.sk-rail, .sk-top) { display: contents; }
+    & .mi-side .sk-identity, & .mi-side .sk-account, & .mi-side .mi-target-picker {
+      position: sticky;
+      top: 0;
+      z-index: 42;
+      grid-area: 1 / 1 / 2 / -1;
+      height: var(--sk-bar);
+      align-items: center;
+    }
+    & .mi-side .sk-identity {
+      display: flex;
+      gap: 12px;
+      padding: 0 var(--sk-gutter);
+      background: #fff;
+      border-bottom: 1px solid var(--sk-line);
+    }
+    & .mi-side .sk-role { margin-top: 0; }
+    & .mi-side .sk-account { display: flex; justify-self: end; margin-right: var(--sk-gutter); z-index: 43; }
+    & .mi-side .mi-target-picker {
+      justify-self: end;
+      margin-right: calc(var(--sk-gutter) + 130px);
+      max-width: calc(100% - 410px);
+    }
+    & .mi-side .mi-target-picker .mi-input { max-width: 26vw; font-size: 17px; }
+    & .mi-side .sk-navigation {
+      position: sticky;
+      top: var(--sk-bar);
+      grid-area: 2 / 1 / 3 / -1;
+      background: #fff;
+      border-bottom: 1px solid var(--sk-line);
+      z-index: 40;
+    }
+    & .mi-side .sk-title {
+      grid-area: 3 / 1 / 4 / 2;
+      margin: 20px var(--sk-gutter) 0;
+      align-self: center;
+    }
+    & > .mi-main { grid-area: 4 / 1 / 5 / -1; padding-block: 14px 36px; }
+    & > .sk-foot { grid-area: -2 / 1 / -1 / -1; background: #fff; padding: 10px var(--sk-gutter) 16px; justify-content: center; }
+    & > .sk-foot .sk-contact { flex-basis: auto; }
+  }
+}
+@media (min-width: 761px) and (max-width: 1099px) {
+  :is(#mi-admin,#mi-clean) .mi-app > .mi-side .sk-navigation {
+    & .mi-nav {
+      flex-direction: row;
+      width: 100%;
+      gap: 22px;
+      padding: 0 var(--sk-gutter);
+      overflow-x: auto;
+      scrollbar-width: none;
+      overscroll-behavior-x: contain;
+    }
+    & .mi-nav::-webkit-scrollbar { display: none; }
+    & .mi-nav-group, & .mi-nav-lab .mi-nav-lab-items { display: contents; }
+    & .mi-nav-title, & .mi-nav-lab-toggle { display: none; }
+    & .mi-nav a, & .mi-nav a[data-mi-admin-screen^="owner-"] {
+      flex: none;
+      min-height: 48px;
+      font-size: 13px;
+      border-radius: 0;
+      padding: 0;
+      gap: 6px;
+      white-space: nowrap;
+      outline-offset: -3px;
+    }
+    & .mi-nav a.is-active { color: var(--sk-blue); background: #fff; box-shadow: inset 0 -2px currentColor; }
+  }
+}
+@media (max-width: 760px) {
+  section:is(#mi-admin,#mi-clean) > .mi-app {
+    grid-template-rows: var(--sk-bar) 53px auto auto 1fr auto;
+    & .mi-side .sk-title { grid-column: 1; margin-top: 16px; }
+    & .mi-side .sk-long { display: none; }
+    & > .mi-main { grid-row: 5; }
+    & > .sk-foot { background: var(--sk-bg); }
+    & .mi-side .sk-top .mi-target-picker {
+      position: static;
+      display: grid;
+      grid-template-columns: max-content minmax(0, 1fr);
+      grid-area: 4 / 1 / 5 / -1;
+      justify-self: stretch;
+      margin: 12px var(--sk-gutter) 0;
+      align-self: center;
+      height: auto;
+      max-width: none;
+      z-index: auto;
+    }
+    & .mi-side .sk-top .mi-target-picker .mi-input { grid-column: 2; width: 100%; max-width: 100%; padding-inline: 7px; }
+    & .mi-side .sk-navigation { height: 53px; }
+    & .mi-side .sk-navigation :is(.mi-nav, .mi-mobile-nav) {
+      display: block;
+      width: 100%;
+      max-height: calc(100dvh - var(--sk-bar));
+      overflow-y: auto;
+      scroll-padding-top: 58px;
+      overscroll-behavior: contain;
+      background: #fff;
+      border-bottom: 1px solid var(--sk-line);
+      scrollbar-width: thin;
+    }
+    & .mi-side .sk-navigation nav:not(.sk-expanded) > :is(#sk-other, [data-owner-tool-menu-root]) { display: none; }
+    & .mi-side .sk-navigation nav.sk-expanded > :not(.sk-primary) {
+      padding: 6px var(--sk-gutter) 12px;
+    }
+    & .mi-side .sk-navigation nav.sk-expanded #sk-other { display: flex; flex-direction: column; gap: 3px; }
+    & .mi-side .sk-navigation nav.sk-expanded.sk-more-below {
+      mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+    }
+    & .mi-side .sk-navigation .mi-nav-title:not(button) { padding-top: 10px; }
+    & .mi-side .sk-navigation .sk-primary {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: #fff;
+      display: grid;
+      gap: 0;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    & .mi-side .sk-navigation .sk-primary:has([data-owner-tool-menu-root]) {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    & .mi-side .sk-navigation .sk-primary .sk-more { display: flex; }
+    & .mi-side .sk-navigation .sk-primary :is(a, button) {
+      justify-content: center;
+      flex-direction: column;
+      text-align: center;
+      font-size: 12px;
+      min-height: 52px;
+      line-height: 1.35;
+      padding: 0;
+      gap: 3px;
+      border-radius: 0;
+      white-space: normal;
+      background: #fff;
+      outline-offset: -3px;
+    }
+    & .mi-side .sk-navigation .sk-primary :is(a.is-active, .sk-more[aria-expanded=true]),
+    & .mi-side .sk-navigation nav:has(> :not(.sk-primary) a.is-active) .sk-more {
+      color: var(--sk-blue);
+      background: var(--sk-soft);
+      font-weight: 700;
+      box-shadow: inset 0 -2px currentColor;
+    }
+    & .mi-side .sk-navigation .sk-primary a small, & .mi-side .sk-navigation .sk-primary a.is-trial-nav-locked::after { display: none; }
+    & .mi-side .sk-navigation .mi-nav-lab:not(.is-open) .mi-nav-lab-items { display: none; }
+  }
+  #mi-clean .mi-app > .mi-side .sk-navigation nav.mi-nav:first-child { display: none; }
+}
+@media (max-width: 680px) {
+  section:is(#mi-admin,#mi-clean) > .mi-app {
+    --sk-bar: 58px;
+    --sk-gutter: 14px;
+    & .mi-side .sk-identity { gap: 8px; }
+    & .mi-side .sk-role { flex: none; white-space: nowrap; }
+    & .mi-side .mi-brand { gap: 6px; }
+    & .mi-side .mi-brand .mi-mark { width: 27px; height: 27px; font-size: 13px; }
+    & .mi-side .sk-account-toggle { gap: 5px; padding: 6px 9px; font-size: 13px; }
+    & .mi-side .sk-title { font-size: 19px; margin-right: 10px; }
+    & > .sk-foot .sk-contact { flex-basis: 100%; justify-content: center; }
+  }
+}
+@media (max-width: 410px) {
+  section#mi-clean > .mi-app .mi-side .sk-account {
+    max-width: calc(100% - 2 * var(--sk-gutter) - 172px);
+    gap: 6px;
+    & .sk-account-toggle { padding-inline: 6px; }
+  }
+}
+@media (max-width: 430px) {
+  /* 남은 기간이 급하거나 끝났으면 그 말을 다 보이게 하고 상호는 내 계정에서 본다. */
+  section#mi-clean > .mi-app .mi-side .sk-account .sk-usage.is-warn .sk-usage-name:has(+ .sk-usage-value:not(:empty)) {
+    display: none;
+    & + .sk-usage-value::before { content: none; }
+  }
+}
+@media (max-width: 379px) {
+  section#mi-clean > .mi-app .mi-side .sk-account {
+    & .sk-usage-name:has(+ .sk-usage-value:not(:empty)) { display: none; }
+  }
+}
+@media (max-width: 359px) {
+  section:is(#mi-admin,#mi-clean) > .mi-app .mi-side {
+    & .sk-identity { gap: 5px; }
+    & .mi-brand > span:last-child { font-size: 14px; }
+    & .sk-account-toggle { padding-inline: 5px; gap: 4px; font-size: 12px; }
+    & .sk-account-toggle svg:first-child { width: 16px; }
+    & .sk-account-toggle svg:last-child { display: none; }
+  }
+}
+
+/* 체험 안내의 원문은 제목을 눌러 펼친다. */
+#mi-clean.is-trial .mi-app .mi-view > .mi-trial-bar[data-trial-bar] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid var(--sk-line);
+  border-radius: 14px;
+  background: #fff;
+  font: 400 12px/1.5 var(--sk-font);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  & .mi-trial-bar-kicker {
+    justify-self: start;
+    background: var(--sk-soft);
+    color: var(--sk-blue);
+    font: 600 12px/1.5 var(--sk-font);
+  }
+  & details { min-width: 0; }
+  & summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    cursor: pointer;
+  }
+  & summary::-webkit-details-marker { display: none; }
+  & summary::after {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border: solid var(--sk-muted);
+    border-width: 0 1px 1px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  & details[open] summary { margin-bottom: 4px; }
+  & details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+  & strong { color: var(--sk-ink); font-size: 13px; min-width: 0; }
+  & details:not([open]) strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  & .mi-trial-bar-desc { display: block; color: var(--sk-muted); padding-bottom: 6px; }
+  & :is(summary, a):focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 2px; }
+  & a.mi-button {
+    grid-area: 1 / 3;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    justify-self: end;
+    min-height: 40px;
+    padding: 7px 14px;
+    border-radius: 8px;
+    border: 1px solid #091d3e;
+    background: #091d3e;
+    color: #fff;
+    font: 600 14px/1.5 var(--sk-font);
+    box-shadow: none;
+    transform: none;
+    &:hover:not(:disabled) { background: #163664; border-color: #163664; filter: none; }
+  }
+  @media (max-width: 760px) {
+    padding: 8px 10px;
+    gap: 4px 8px;
+    & details:not([open]) strong { white-space: normal; overflow: visible; }
+    & a.mi-button { padding-inline: 9px; font-size: 13px; }
+    & details[open] { grid-area: 2 / 1 / 3 / -1; }
+  }
+  @media (max-width: 520px) {
+    grid-template-columns: auto minmax(0, 1fr);
+    & details, & details[open] { grid-area: 1 / 2; }
+    & .mi-trial-bar-kicker { align-self: start; margin-top: 7px; }
+    & strong { font-size: 12px; line-height: 1.5; }
+    & a.mi-button { grid-area: 2 / 1 / 3 / -1; }
+  }
+}
+
+/* 기존 각 화면의 첫 머리말만 낮춘다. 원래 제목은 읽기 프로그램에 남긴다. */
+:is(#mi-admin,#mi-clean) .mi-wrap :is(.mi-view, .mi-work-shell, #mi-admin-search-trend, .sa-page):where(:not([data-mi-admin-view="owner-development"])) > :is(.mi-head, .mi-screen-head),
+#mi-admin .mi-side .sk-top > .mi-ops-home-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row;
+  gap: 10px 16px;
+  padding: 0;
+  margin: 0 0 16px;
+  min-height: 24px;
+  border-radius: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+  color: var(--sk-ink);
+  font: 400 14px/1.55 var(--sk-font);
+  & > div:first-child {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+  }
+  & :is(h1, .mi-kicker) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 0;
+    margin: -1px;
+    border: 0;
+  }
+  & p:not([hidden]) {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+    color: var(--sk-muted);
+    font: 400 13px/1.55 var(--sk-font);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  & :is(.mi-badge, .mi-period, .mi-target-echo) {
+    flex: none;
+    max-width: 100%;
+    margin: 0;
+    padding: 3px 10px;
+    background: #fff;
+    border: 1px solid var(--sk-line);
+    border-radius: 999px;
+    font: 500 12px/1.45 var(--sk-font);
+    color: var(--sk-muted);
+    overflow-wrap: anywhere;
+  }
+  & .mi-target-echo { flex-shrink: 1; min-width: min(150px, 100%); }
+  & .mi-work-head-actions {
+    display: flex;
+    width: auto;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  & .mi-work-owner-scope { min-width: 0; max-width: 100%; gap: 3px; }
+  & .mi-work-owner-scope span { font-size: 12px; color: var(--sk-muted); font-weight: 500; }
+  & :is(.mi-link-button, .mi-work-gcal-drawer, .mi-input) {
+    width: auto;
+    min-height: 40px;
+    max-width: 100%;
+    color: var(--sk-ink);
+    border: 1px solid var(--sk-border);
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 7px 14px;
+    font: 600 13px/1.45 var(--sk-font);
+    cursor: pointer;
+    white-space: nowrap;
+    transform: none;
+  }
+  & .mi-input { cursor: text; font-weight: 400; }
+  & :is(.mi-link-button, .mi-work-gcal-drawer):hover { background: var(--sk-bg); }
+  &:where(.mi-head, .mi-screen-head) .mi-link-button.is-primary {
+    background: var(--sk-blue);
+    border-color: var(--sk-blue);
+    color: #fff;
+    &:hover { filter: brightness(.93); }
+  }
+  & :is(button, input, a):focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 2px; }
+  @media (max-width: 760px) {
+    &:is(.mi-head, .mi-screen-head) { flex-wrap: wrap; margin-bottom: 14px; }
+    & > div:first-child { flex-wrap: wrap; }
+    & .mi-input { font-size: 17px; }
+    & .mi-work-head-actions { justify-content: flex-start; }
+    & :is(.mi-link-button, .mi-work-gcal-drawer) { padding-inline: 11px; }
+  }
+}
+/* N 쇼핑 수집 운영은 머리말까지 서버가 내려준 색과 바탕을 함께 유지한다. */
+#mi-admin .mi-wrap [data-owner-tool-view-root]:is([data-mi-admin-view="owner-assistant"], [data-mi-admin-view="owner-utility"]) > :is(.mi-assistant-hero, .mi-owner-hero, header:first-child) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  margin: 0 0 16px;
+  background: none;
+  box-shadow: none;
+  &::after { content: none; }
+  & h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  & p { color: var(--sk-muted); font: 400 13px/1.55 var(--sk-font); margin: 0; }
+}
+
+/* 뉴스의 개인화 영역만 지정한다. 온라인 기사 판은 독립적으로 그린다. */
+#mi-admin #mi-admin-home.mi-view > .mi-head,
+#mi-clean #mi-news.mi-view > .mi-screen-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#mi-admin .mi-app .sk-top > .mi-ops-home-actions {
+  display: none;
+  margin: 0;
+  gap: 8px;
+  flex: none;
+  flex-wrap: nowrap;
+  width: auto;
+  @media (max-width: 1099px) {
+    grid-area: 3 / 2;
+    margin: 20px var(--sk-gutter) 0 0;
+    align-self: center;
+    justify-self: end;
+  }
+  @media (max-width: 760px) {
+    margin-top: 4px;
+    gap: 6px;
+    & .mi-link-button { min-height: 40px; font-size: 12px; padding-inline: 8px; }
+  }
+}
+#mi-admin:has(#mi-admin-home.is-active) .mi-side .sk-top > .mi-ops-home-actions { display: flex; }
+#mi-admin:has(#mi-admin-home.is-active) .mi-app .mi-side .sk-top > .mi-ops-home-actions .mi-link-button { border-color: var(--sk-line); }
+/* 위 띠의 단추·고르기 칸 테두리는 어느 화면·신분이나 같다. */
+:is(#mi-admin, #mi-clean) .mi-app .mi-side :is(.sk-top :is(.mi-link-button, .mi-target-picker .mi-input), .sk-account-toggle[aria-expanded="false"]) { border-color: var(--sk-line); }
+@media (max-width: 760px) {
+  #mi-admin:has(#mi-admin-home.is-active) .mi-app {
+    & .mi-side .sk-title { margin-top: 4px; }
+    & .mi-side .sk-top .mi-target-picker { margin-top: 4px; }
+    & > .mi-main { padding-top: 6px; }
+    & .sk-home-strips { gap: 6px; }
+  }
+}
+#mi-admin-home .sk-home-strips {
+  container: home-strips / inline-size;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 422px), 1fr));
+  gap: 16px;
+}
+:is(#mi-admin-home, #mi-news).mi-view :is(.mi-home-strip, [data-home-feed-metrics], [data-home-feed-keyword-news]) {
+  min-width: 0;
+  border: 1px solid var(--sk-line);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: none;
+  color: var(--sk-ink);
+  font-family: var(--sk-font);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* 일정이 길어도 제목과 상세 화면 링크는 제자리에 둔다. */
+:is(#mi-admin-home, #mi-news).mi-view .mi-home-strip {
+  display: grid;
+  grid-template-columns: auto 1px minmax(0, 1fr) auto;
+  gap: 14px;
+  min-height: 54px;
+  margin: 0;
+  padding: 9px 20px;
+  overflow: visible;
+}
+#mi-admin-home .sk-strip-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#mi-admin-home .mi-home-strip .sk-strip-line .mi-home-ditem {
+  flex: 1;
+  gap: 0 10px;
+  line-height: 24px;
+  padding-block: 0;
+  overflow: hidden;
+  & > span { flex: none; }
+  & > .mi-home-pill { padding: 1px 8px; line-height: 18px; justify-content: flex-end; }
+  & > .mi-home-who:only-child { flex: auto; }
+  & > :is(.sk-omitted, .mi-home-sep) { display: none; }
+  &.sk-clip { flex-wrap: nowrap; }
+  &.sk-clip > span:not([class]) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 종일·오전·오후를 같은 열에 둔다. 시각이나 광고주가 없는 행도 칸을 유지한다. */
+  &.sk-clip {
+    display: grid;
+    & > span { grid-row: 1; font-weight: 400; }
+    & > .mi-home-sep ~ span { grid-row: 2; }
+    & > .mi-home-time { grid-column: 1; }
+    & > span:not([class]) { grid-column: 2; font-weight: 700; }
+  }
+  /* 일정에만 상호 폭을 제한한다. 외 N건이 붙은 좁은 줄도 업무명 자리를 남긴다. */
+  &[data-home-schedule-items].sk-clip {
+    grid-template-columns: minmax(126px, max-content) minmax(0, 1fr) fit-content(clamp(54px, 100% - 208px, 32%));
+    & > .mi-home-who {
+      grid-column: 3;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      text-align: right;
+    }
+  }
+  /* 변동 폭은 맨 오른쪽. 순위와 코드는 각자 필요한 폭을 보장한다. */
+  &.sk-wide-pair, &[data-home-swing-items].sk-clip {
+    /* 키워드가 아무리 길어도 순위(약 6em)와 ▲▼는 줄지 않는다. 키워드(5em 까지) → 코드 순으로 줄인다. */
+    grid-template-columns: minmax(11.5em, 1fr) minmax(0, max-content) max-content;
+    & > .mi-home-pill { grid-column: 3; font-weight: 600; }
+    & > .mi-home-who { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    & > span:not([class]) {
+      grid-column: 1;
+      display: flex;
+      align-items: baseline;
+      font-weight: 400;
+      & strong { flex: 1; min-width: 5em; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+      & span { flex: none; white-space: pre; }
+    }
+  }
+  @media (max-width: 760px) {
+    column-gap: 6px;
+    font-size: 12px;
+    line-height: 22px;
+    & > .mi-home-pill { line-height: 17px; }
+  }
+  @media (max-width: 379px) { column-gap: 4px; }
+}
+#mi-admin-home .sk-remainder, #mi-news .sk-rank-empty {
+  flex: none;
+  color: var(--sk-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#mi-news .mi-home-strip:has(.sk-rank-empty:not([hidden])) :is([data-home-rank-count], [data-home-rank-items]) { display: none; }
+@container home-strips (min-width: 860px) {
+  #mi-admin-home.mi-view .mi-home-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    gap: 2px 8px;
+    padding: 8px 16px 10px;
+  }
+  #mi-admin-home .mi-home-strip > .mi-home-sep { display: none; }
+  #mi-admin-home.mi-view .mi-home-strip .mi-home-more { grid-area: 1 / 2; padding-block: 3px; }
+  #mi-admin-home .sk-strip-line { grid-column: 1 / -1; }
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-strip-label {
+  color: var(--sk-ink);
+  font-size: 14px;
+  letter-spacing: -.02em;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-strip-label span,
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-ditem :is(.mi-home-time, .mi-home-who) {
+  color: var(--sk-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-sep {
+  height: 18px;
+  background: var(--sk-line);
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-ditem {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sk-border) transparent;
+  font-size: 13px;
+  padding-block: 2px;
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-who:only-child {
+  white-space: normal;
+  font-size: 13px;
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-more {
+  color: var(--sk-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding-block: 6px;
+}
+:is(#mi-admin-home, #mi-news).mi-view :is(.mi-home-strip, [data-home-feed-metrics], [data-home-feed-keyword-news]) .mi-home-pill {
+  padding: 3px 9px;
+  background: var(--sk-bg);
+  color: var(--sk-muted);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-pill.is-ok {
+  color: var(--sk-up);
+  background: rgba(8, 115, 84, .08);
+}
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-pill.is-bad {
+  color: var(--sk-down);
+  background: rgba(184, 43, 48, .08);
+}
+#mi-news .mi-home-strip .mi-home-pill.is-warn {
+  color: var(--sk-ink);
+  border: 1px solid var(--sk-border);
+}
+:is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news]) .mi-home-pill:is(.is-info, .is-ok) {
+  color: var(--sk-blue);
+  background: var(--sk-soft);
+  max-width: 100%;
+  white-space: normal;
+}
+
+/* 내 키워드 지표와 뉴스 */
+:is(#mi-admin-home, #mi-news).mi-view :is([data-home-feed-metrics], [data-home-feed-keyword-news]) {
+  margin-top: 16px;
+  padding: 20px;
+}
+:is(#mi-admin-home, #mi-news).mi-view [data-home-feed-metrics] { margin-top: 32px; }
+:is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news]) .mi-home-bhead {
+  gap: 6px 10px;
+  margin-bottom: 12px;
+}
+:is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news]) .mi-home-bhead > strong {
+  color: var(--sk-ink);
+  font-size: 17px;
+  letter-spacing: -.035em;
+}
+:is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news])
+  :is(.mi-home-lead-note, .mi-home-empty-detail, .mi-home-scope, .mi-home-rt, .mi-home-sub, .mi-home-meta, .mi-home-src) {
+  color: var(--sk-muted);
+  font: 400 12px/1.5 var(--sk-font);
+}
+:is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news]) .mi-home-live {
+  flex: none;
+  background: var(--sk-up);
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-scope {
+  margin-bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--sk-bg);
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-m3 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+:is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news]) :is(.mi-home-mbox, .mi-home-empty) {
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-mbox h4 {
+  color: var(--sk-ink);
+  font-size: 15px;
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-vrow {
+  display: grid;
+  grid-template-columns: minmax(100px, 22%) minmax(0, 1fr) 84px;
+  gap: 12px;
+  padding-block: 9px;
+}
+#mi-admin-home [data-home-feed-metrics] .mi-home-vrow {
+  grid-template-columns: minmax(100px, 22%) minmax(0, 1fr) 76px 84px;
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] :is(.mi-home-kw, .mi-home-vol, .mi-home-pc) {
+  width: auto;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-vol { color: var(--sk-ink); }
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sk-bg);
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-bar i {
+  border-radius: 999px;
+  background: var(--sk-blue);
+}
+#mi-admin-home [data-home-feed-metrics] .mi-home-vrow.is-up .mi-home-bar i { background: var(--sk-up); }
+#mi-admin-home [data-home-feed-metrics] .mi-home-vrow.is-down .mi-home-bar i { background: var(--sk-down); }
+#mi-admin-home [data-home-feed-metrics] .mi-home-vrow.is-up .mi-home-pc { color: var(--sk-up); }
+#mi-admin-home [data-home-feed-metrics] .mi-home-vrow.is-down .mi-home-pc { color: var(--sk-down); }
+
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] .mi-home-kn {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 276px), 1fr));
+  gap: 12px;
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] .mi-home-kncard {
+  min-width: 0;
+  border: 0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--sk-bg);
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] .mi-home-kncard .mi-home-meta:last-child { margin-top: auto; }
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] .mi-home-kncard .mi-home-h {
+  color: var(--sk-ink);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] a:is(:hover, :focus-visible) .mi-home-h,
+:is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-more:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--sk-blue);
+}
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] .mi-home-empty-title { color: var(--sk-ink); }
+
+@media (max-width: 760px) {
+  :is(#mi-admin-home, #mi-news).mi-view .mi-home-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding: 4px 12px 10px;
+  }
+  #mi-admin-home.mi-view .mi-home-strip { padding-block: 0 4px; }
+  :is(#mi-admin-home, #mi-news) .mi-home-strip > .mi-home-sep { display: none; }
+  :is(#mi-admin-home, #mi-news) .mi-home-strip .mi-home-more {
+    grid-area: 1 / 2;
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+  :is(#mi-admin-home, #mi-news) .mi-home-strip > :is(.sk-strip-line, .mi-home-ditem, .sk-rank-empty) { grid-column: 1 / -1; }
+  #mi-news .mi-home-strip [data-home-rank-items] { flex-wrap: wrap; }
+  #mi-news [data-home-rank-items] .mi-home-sep { flex-basis: 100%; height: 1px; }
+  :is(#mi-admin-home, #mi-news).mi-view :is([data-home-feed-metrics], [data-home-feed-keyword-news]) { padding: 16px; }
+  :is(#mi-admin-home, #mi-news) :is([data-home-feed-metrics], [data-home-feed-keyword-news]) .mi-home-rt {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+@media (max-width: 540px) {
+  :is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-vrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+  #mi-admin-home [data-home-feed-metrics] .mi-home-vrow { grid-template-columns: minmax(0, 1fr) auto auto; }
+  :is(#mi-admin-home, #mi-news) [data-home-feed-metrics] .mi-home-bar {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+/* 키워드 조회 전용. 기존 섹션 순서와 데이터랩 공개 조건은 각 화면에서 관리한다. */
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) {
+  --mi-navy:var(--sk-ink);
+  --mi-muted:var(--sk-muted);
+  --mi-line:var(--sk-line);
+  --mi-grey-50:var(--sk-bg);
+  --mi-blue:var(--sk-blue);
+  --mi-green:var(--sk-up);
+  --kw-pad:22px;
+  font:400 14px/1.55 var(--sk-font);
+  /* html2canvas는 고정폭 숫자와 일반 숫자의 폭을 다르게 계산한다. */
+  font-variant-numeric:normal;
+  & * { font-variant-numeric:normal; }
+  color:var(--sk-ink);
+  word-break:keep-all;
+  overflow-wrap:anywhere;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-card {
+  background:#fff;
+  border:1px solid var(--sk-line);
+  border-radius:14px;
+  box-shadow:none;
+  min-width:0;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-card-pad,.mi-keyword-market,.mi-keyword-main) { padding:var(--kw-pad) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-card h2,.mi-kw-sec h2,.mi-ratio-title) {
+  font-size:17px;
+  font-weight:700;
+  line-height:1.4;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-card h3,.mi-profile-title) { font-size:15px; font-weight:700; flex-wrap:wrap }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-card-head,.mi-kw-summary-head,.mi-market-eyebrow,.mi-related-head) { flex-wrap:wrap; row-gap:6px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-kw-sec p,.mi-card-head p,.mi-kw-summary-head p,.mi-kw-why,.mi-compare-note,.mi-market-title p,.mi-kin-list a,.mi-ratio-note) {
+  font-size:13px;
+  font-weight:400;
+  line-height:1.55;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-kw-chart,.mi-bid,.mi-profile-card,.mi-market-title) {
+  border-radius:12px;
+  background:#fff;
+  min-width:0;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-card .mi-badge,.mi-card .mi-period,.mi-market-chip,.mi-market-eyebrow .mi-kicker) {
+  min-height:26px;
+  padding:3px 10px;
+  font-size:12px;
+  font-weight:600;
+  background:var(--sk-bg);
+  color:var(--sk-muted);
+  border:0;
+  border-radius:999px;
+  white-space:normal;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-rq-handoff,.mi-market-eyebrow .mi-kicker,.mi-kw-sec .n,.mi-card .mi-badge) {
+  background:var(--sk-soft);
+  color:var(--sk-blue);
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-rq-handoff { border-color:var(--sk-line); border-left-color:var(--sk-blue); border-radius:14px; margin-bottom:16px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-rq-handoff :is(p,details,summary) { font-size:13px; color:var(--sk-muted); border-color:var(--sk-line) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-rq-handoff strong { color:var(--sk-ink) }
+
+/* 조회 · 조사 노트 */
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-tool { margin:0; gap:0; grid-template-columns:minmax(0,1fr) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-form-row { grid-template-columns:minmax(0,1fr) 112px; gap:10px; margin:0 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-input {
+  min-height:54px;
+  min-width:0;
+  padding:8px 16px;
+  border:1px solid var(--sk-border);
+  border-radius:8px;
+  box-shadow:none;
+  background:#fff;
+  color:var(--sk-ink);
+  font-size:17px;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-input::placeholder { color:var(--sk-muted); opacity:1 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-input:focus { border-color:var(--sk-blue); outline:2px solid var(--sk-blue); outline-offset:-2px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(button,.mi-related-more) {
+  min-height:36px;
+  padding:6px 12px;
+  background:#fff;
+  border:1px solid var(--sk-border);
+  border-radius:8px;
+  color:var(--sk-ink);
+  font:600 13px/1.45 var(--sk-font);
+  transform:none;
+  box-shadow:none;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(button:enabled,.mi-related-more):hover { background:var(--sk-bg); border-color:var(--sk-muted) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-form-row button {
+  background:var(--sk-blue);
+  color:#fff;
+  border-color:var(--sk-blue);
+  font-size:15px;
+  font-weight:700;
+  padding-inline:6px;
+  &:enabled:hover { background:var(--sk-blue); border-color:var(--sk-blue); filter:brightness(.92) }
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) button.is-active { color:var(--sk-blue); background:var(--sk-soft); border-color:var(--sk-blue) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) button:disabled { opacity:1; background:var(--sk-bg); color:var(--sk-muted); border-color:var(--sk-line); cursor:default }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(button,a):focus-visible { outline:2px solid var(--sk-blue); outline-offset:2px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-kw-notes-bar { gap:8px; margin-top:12px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-kw-notes-bar,.mi-kw-save) button { border-color:var(--sk-line) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-note { margin-top:16px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-code-status {
+  background:var(--sk-bg);
+  border-color:var(--sk-line);
+  font-size:13px;
+  font-weight:500;
+  color:var(--sk-muted);
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) [data-keyword-note-status] { background:none; border:0; min-height:0; padding:0 2px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is([data-keyword-note-status], .mi-note, :where(.mi-card:has(> .mi-form-row)) > .mi-card-head p) {
+  color:var(--sk-muted);
+  font:400 12px/1.5 var(--sk-font);
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is([data-admin-keyword-status],[data-mi-keyword-status]) {
+  display:block;
+  min-height:0;
+  padding:0;
+  margin-bottom:0;
+  background:none;
+  border:0;
+  line-height:1.5;
+  &:is(.is-ok,.is-warn) { font-weight:600 }
+}
+@media (min-width:761px) {
+  /* 설명과 조회 결과만 같은 줄을 공유하고, 두 문장이 다 들어가지 않으면 결과를 내린다. */
+  #mi-admin #mi-admin-keyword .mi-tool {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    column-gap:16px;
+    & > :is(.mi-form-row,.mi-kw-notes-bar,.mi-kw-notes) { flex:0 0 100%; min-width:0 }
+  }
+  /* 원래 인라인 위 여백 10px을 설명 바로 다음의 결과 줄에서만 줄인다. */
+  #mi-admin #mi-admin-keyword .mi-note + [data-admin-keyword-status] { margin-top:4px !important; }
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-code-status.is-ok { color:var(--sk-up) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-code-status.is-warn,button.is-danger) { color:var(--sk-down) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-kw-summary-rows { gap:0 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-kw-summary-row {
+  min-width:0;
+  min-height:40px;
+  padding:9px 6px;
+  border:0;
+  border-radius:0;
+  font-weight:400;
+  & + .mi-kw-summary-row { border-top:1px solid var(--sk-line) }
+  & i { color:var(--sk-blue); font-weight:700 }
+  & b { color:var(--sk-ink); font-weight:700 }
+  &:is(:hover,:focus-visible) { background:var(--sk-soft) }
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-kw-sec { margin:20px 0 10px; gap:10px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-kw-sec .n { border-radius:8px; font-weight:700 }
+
+/* 시장 · 추이 · 클릭 비중 · 입찰가 */
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-title:has(+ [data-keyword-kpis][hidden]) { grid-column:1/-1 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-title h3 { font-size:22px; margin:12px 0 4px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-chip { max-width:100%; overflow:visible }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-market-value strong,.mi-kw-chart .mi-research-big) { font-size:28px; font-weight:700; line-height:1.25 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-status { white-space:normal; font-size:13px; font-weight:600 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-status.sk-down { color:var(--sk-down) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-basis { border-color:var(--sk-line); flex-wrap:wrap; row-gap:2px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-market-basis,.mi-market-kpi span,.mi-yoy-item span,.mi-kw-tile span,.mi-bid span,.mi-profile-title small,.mi-profile-meta,.mi-ratio-help,.mi-y-axis span,.mi-months,.mi-ratio-axis span,.mi-ratio-column b,.mi-season-row.is-head span) {
+  font-size:12px;
+  color:var(--sk-muted);
+  font-weight:600;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-market-kpi em,.mi-yoy-item em,.mi-kw-tile em) { font-size:12px; font-weight:400; line-height:1.5 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-market-kpi,.mi-yoy-item,.mi-kw-tile) { min-width:0; padding:12px 14px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-kpi b { font-size:19px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-bid b { font-size:17px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-keyword-main { min-width:0; border:0 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-chart-top { margin-bottom:12px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-hover-point { filter:none }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-chart-tooltip,.mi-ratio-pop) { background:var(--sk-ink); box-shadow:none; font-size:12px; font-weight:500 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-pop::after { background:var(--sk-ink) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-chart-tooltip { max-width:180px; white-space:normal }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-chart-tooltip b { font-size:13px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-chart-tooltip .mi-dot { background:var(--keyword-color,var(--sk-blue)) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-months:has(span:nth-child(13)) { height:40px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-months span:last-child:nth-child(13) { top:18px; transform:translateX(-75%) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-kw-two,.mi-kw-who) { gap:16px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-card { border-radius:14px; min-width:0; }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-title { margin-bottom:4px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-note { margin:0 0 12px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-axis span { white-space:nowrap }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-column b { width:max-content; max-width:calc(100% + 5px); word-break:normal }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-column i { background:var(--sk-blue); opacity:.45 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-column:is(.is-peak,.is-hover,:hover) i { opacity:1 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-column:nth-last-child(-n+3) .mi-ratio-pop { left:auto; right:0; transform:none }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-column:nth-last-child(-n+3) .mi-ratio-pop::after { left:auto; right:8px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-profile-bar { height:24px; background:var(--sk-bg); border-color:var(--sk-line) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-profile-segment { padding:0; background:var(--sk-blue) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-profile-segment + .mi-profile-segment { background:var(--sk-muted) }
+
+/* 비교 · 연관 · 콘텐츠 · 시즌. 넘치는 표는 마지막 열에 닿으면 흐림을 걷는다. */
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-compare-wrap,.mi-related-table,.mi-season) { min-width:0; overflow-x:auto }
+:is(#mi-admin,#mi-clean):not(.is-capturing) :is(.mi-compare-wrap,.mi-related-table,[data-related-query] .mi-rq-scroll).sk-scroll-right {
+  box-shadow: inset -18px 0 18px -19px rgba(9,29,62,.38);
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-compare th,.mi-compare td,.mi-related-table > div) {
+  border-bottom:1px solid var(--sk-line);
+  padding:11px 10px;
+  font-size:13px;
+  font-weight:500;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-related-table > div {
+  grid-template-columns:minmax(0,1fr) 84px 72px 72px 103px 88px;
+  gap:10px;
+  min-width:0;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-compare th,.mi-related-table > div:first-child) { color:var(--sk-muted); background:var(--sk-bg); font-size:12px; font-weight:600 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-compare :is(th,td),.mi-related-table > div > span):not(:first-child) { text-align:right }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-related-table > div > span { min-width:0; white-space:normal; overflow-wrap:anywhere }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-related-table > div > span:first-child { font-weight:600; overflow:visible; white-space:normal }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-related-table > div:not(:first-child) > span:not(:first-child) {
+  white-space: nowrap;
+  min-width: min-content;
+}
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-compare tbody > tr,.mi-related-table > div:not(:first-child)):hover { background:var(--sk-bg) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-related-table .is-sorted,.mi-kin-list a:hover) { color:var(--sk-blue) }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-compare td.mi-compare-note { white-space:normal; color:var(--sk-muted); font-weight:400 }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-season-cell { background:var(--sk-blue); font-size:12px }
+:is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-season-kw { white-space:normal; overflow:visible }
+
+/* 캡처 도중에는 가로 스크롤 영역 밖의 셀도 이미지 너비 안으로 재배치한다. */
+:is(#mi-admin.is-capturing #mi-admin-keyword, #mi-clean.is-capturing #mi-keyword-tool) {
+  & :is(.mi-compare-wrap, .mi-season) { overflow:visible }
+  & .mi-compare { width:100%; table-layout:auto }
+  & .mi-compare th { white-space:normal; word-break:keep-all; overflow-wrap:normal }
+  & .mi-compare tbody td:first-child { white-space:normal; overflow-wrap:anywhere }
+  & .mi-compare tbody td:not(:first-child) { white-space:nowrap; overflow-wrap:normal }
+}
+
+@media (max-width:900px) {
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) { --kw-pad:16px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-market-head { grid-template-columns:minmax(0,1fr) }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-yoy { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media (max-width:760px) {
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) { --kw-pad:14px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-related-table {
+    /* 각 열에서 가장 긴 숫자만큼 자리를 먼저 확보하고 나머지를 나눈다. */
+    margin-inline:-8px;
+    grid-template-columns:minmax(42px,1.5fr) repeat(5,minmax(min-content,1fr));
+    column-gap:4px;
+    @media (max-width:379px) { margin-inline:-10px; column-gap:3px }
+    & > div:first-child > span { overflow-wrap:normal }
+    & > div {
+      grid-column:1/-1;
+      grid-template-columns:subgrid;
+      column-gap:inherit;
+      padding:9px 0;
+      font-size:12px;
+      line-height:1.4;
+    }
+  }
+  :is(#mi-admin.is-capturing #mi-admin-keyword, #mi-clean.is-capturing #mi-keyword-tool) {
+    /* 관리자 8열·광고주 7열의 실제 최소 폭이 클 때는 캡처 대상 전체를 함께 넓힌다. */
+    &:has([data-keyword-compare-card]:not([hidden]) .mi-compare thead) { min-width:min-content }
+    & :is(.mi-compare-wrap, .mi-season) { margin-inline:-8px }
+    & .mi-related-table { margin-inline:-10px; column-gap:3px }
+    & .mi-compare :is(th,td) { font-size:12px; line-height:1.4; padding:7px 2px }
+    & .mi-compare th:first-child { min-width:4.5em }
+    /* 관리자 클릭률·주 연령·피크 달, 광고주 클릭률·경쟁 정도는 내용 폭으로 좁힌다. */
+    & .mi-compare th:is(:nth-child(5), :nth-child(6)) { width:1% }
+    &#mi-admin-keyword .mi-compare th:nth-child(4) { width:1% }
+    & .mi-season-row { grid-template-columns:repeat(12,minmax(0,1fr)); gap:2px }
+    & .mi-season-row > span:first-child { grid-column:1/-1 }
+    & .mi-season-row > span { min-width:0; word-break:normal; overflow-wrap:anywhere }
+    & .mi-season-cell { height:auto; min-height:30px }
+  }
+  :is(#mi-admin:not(.is-capturing) #mi-admin-keyword, #mi-clean:not(.is-capturing) #mi-keyword-tool) {
+    & .mi-compare { border-collapse: separate; border-spacing: 0; }
+    & .mi-compare :is(th,td):where(:not(.mi-compare-note)):first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: #fff;
+      border-right: 1px solid var(--sk-line);
+      min-width: 96px;
+      max-width: 34vw;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    & .mi-compare th:first-child { background: var(--sk-bg); }
+  }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) {
+    & .mi-form-row { grid-template-columns:minmax(0,1fr); gap:8px }
+    & :is([data-admin-keyword-status],[data-mi-keyword-status]) { font-size:12px; text-wrap:pretty }
+    /* 두 단추 묶음을 한 그리드에 놓고, 안내 두 줄은 단추들 다음에 원래 순서로 둔다. */
+    & :is(.mi-tool,.mi-card):has(> .mi-kw-notes-bar) {
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      column-gap:8px;
+      & > * { grid-column:1/-1 }
+      & > :is(.mi-card-head,.mi-form-row) { order:-1 }
+      & > :is(.mi-kw-notes-bar,.mi-kw-save):not([hidden]) {
+        display:contents;
+        & > button { order:-1; margin-top:8px }
+        & > span { grid-column:1/-1; margin-top:8px; padding:0 }
+        & > span:empty { display:none }
+      }
+    }
+    & :is(.mi-form-row,.mi-kw-notes-bar,.mi-kw-save) button {
+      width:100%;
+      min-width:0;
+      min-height:40px;
+      padding-inline:4px;
+      white-space:nowrap;
+    }
+    & :is(.mi-kw-notes-bar,.mi-kw-save) button {
+      border-color:color-mix(in srgb, var(--sk-line) 70%, #fff);
+      font-weight:400;
+    }
+    & .mi-input { min-height:44px; padding:6px 8px }
+    & .mi-input::placeholder { font-size:13px }
+    & .mi-form-row button { min-height:44px; font-size:14px }
+  }
+  @media (max-width:379px) {
+    #mi-clean.is-trial #mi-keyword-tool .mi-input::placeholder { font-size:12px }
+  }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-kw-chart,.mi-market-title,.mi-profile-card) { padding:12px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-market-kpi,.mi-yoy-item,.mi-kw-tile,.mi-bid) { padding:10px 8px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) :is(.mi-market-kpi b,.mi-bid b) { font-size:15px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-kw-summary-row { grid-template-columns:30px minmax(0,1fr); font-size:13px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-ratio-bars { gap:3px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-months { height:60px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-months span:nth-child(even) { top:20px }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) .mi-months span:last-child { transform:translateX(-62%); width:36px; white-space:normal }
+}
+/* 막대와 축은 유지하고 아래 34px 안에서 달 이름의 세로 간격만 벌린다. */
+@media (max-width: 460px) {
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) [data-keyword-ratio-chart="month"] .mi-ratio-column b {
+    min-height:0;
+    max-width:none;
+    white-space:nowrap;
+    line-height:14px;
+  }
+  :is(#mi-admin #mi-admin-keyword, #mi-clean #mi-keyword-tool) [data-keyword-ratio-chart="month"] .mi-ratio-column:nth-child(odd) b { bottom:16px }
+}
+
+/* 업무와 분석 도구. 공용 클래스도 이 화면 안에서만 재정의한다.
+   대표실에 편입되는 업무 영역은 원래의 data-mi-admin-view를 유지한다. */
+:is(#mi-admin, #mi-clean) :is(.mi-view, .mi-work-shell):is(
+  [data-mi-admin-view="work"], [data-mi-admin-view="client-preview"],
+  [data-mi-admin-view="owner-utility"],
+  [data-mi-admin-view="agency-code"], [data-mi-admin-view="site-notice"],
+  [data-mi-admin-view="excel"], [data-mi-admin-view="reports"], [data-mi-admin-view="publish"],
+  [data-mi-admin-view="seo-check"], [data-mi-admin-view="meta-ads"], [data-mi-admin-view="related-keywords"],
+  [data-mi-view="dashboard"], [data-mi-view="sales"], [data-mi-view="schedule"],
+  [data-mi-view="agency-code"], [data-mi-view="seo-check"], [data-mi-view="meta-ads"], [data-mi-view="related-keywords"]
+) {
+  --mi-bg: var(--sk-bg);
+  --mi-grey-50: var(--sk-bg);
+  --mi-ink: var(--sk-ink);
+  --mi-navy: var(--sk-ink);
+  --mi-muted: var(--sk-muted);
+  --mi-line: var(--sk-line);
+  --mi-blue: var(--sk-blue);
+  --mi-gold-soft: var(--sk-soft);
+  --mi-green: var(--sk-up);
+  --mi-danger: var(--sk-down);
+  --mi-shadow: none;
+  --mi-font-label: 12px;
+  --navy: var(--sk-ink);
+  --line: var(--sk-line);
+  --muted: var(--sk-muted);
+  min-width: 0;
+  color: var(--sk-ink);
+  font: 14px/1.5 var(--sk-font);
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--sk-blue);
+
+  & :is(.mi-card, .mi-client-view, .mi-report-command, .mi-operation-card, .mi-source-upload.is-compact) {
+    border: 1px solid var(--sk-line);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: none;
+  }
+  & .mi-card-pad { padding: 22px; }
+  & :is(.mi-card, .mi-client-view) .mi-card-head { gap: 12px; }
+  & :is(.mi-card, .mi-client-view) h2 { font-size: 17px; line-height: 1.4; letter-spacing: -.025em; }
+  & :is(.mi-card, .mi-client-view) h3 { font-size: 15px; line-height: 1.4; }
+  & .mi-card .mi-card-head p { font-size: 13px; color: var(--sk-muted); }
+  & :is(.mi-report-item, .mi-task, .mi-status-item, .mi-market-kpi, .mi-account-slot, .mi-owner-tool, .mi-owner-hint, .mi-account-root-line) {
+    min-width: 0;
+    border-color: var(--sk-line);
+    border-radius: 12px;
+    background: var(--sk-bg);
+    box-shadow: none;
+  }
+  & :is(.mi-badge, .mi-kicker, .mi-status-pill, .mi-period) { border-radius: 999px; font-size: 12px; font-weight: 650; }
+  & :is(.mi-table, .mi-row, table) { border-color: var(--sk-line); font: 13px/1.55 var(--sk-font); font-variant-numeric: tabular-nums; }
+  & :is(.mi-row, td) { overflow-wrap: anywhere; }
+  & th { color: var(--sk-muted); background: var(--sk-bg); font-size: 12px; font-weight: 650; }
+  & :is(.mi-input, .mi-select, .mi-textarea, .mi-rq-controls select) {
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid var(--sk-border);
+    border-radius: 8px;
+    background-color: #fff;
+    color: var(--sk-ink);
+    font: 14px/1.5 var(--sk-font);
+    box-shadow: none;
+  }
+  & :is(.mi-input, .mi-textarea)::placeholder { color: var(--sk-muted); }
+  & :is(.mi-button, .mi-link-button, .mi-source-picker, .mi-screen-link, [data-related-query-copy], [data-related-query-analyze]) {
+    max-width: 100%;
+    border: 1px solid var(--sk-border);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--sk-ink);
+    font-size: 13px;
+    font-weight: 650;
+    box-shadow: none;
+    transform: none;
+  }
+  & :is(.mi-button.is-ghost, .mi-link-button, .mi-screen-link, [data-related-query-copy]):hover:not(:disabled) {
+    border-color: var(--sk-blue);
+    color: var(--sk-blue);
+    background: var(--sk-soft);
+    box-shadow: none;
+  }
+  & :is(.mi-button:not(.is-ghost, .mi-button-danger), .mi-link-button.is-primary, .mi-source-picker, [data-related-query-analyze]) {
+    border-color: var(--sk-blue);
+    background: var(--sk-blue);
+    color: #fff;
+    box-shadow: none;
+  }
+  & :is(.mi-button:not(.is-ghost, .mi-button-danger), .mi-link-button.is-primary, .mi-source-picker, [data-related-query-analyze]):hover:not(:disabled) {
+    border-color: var(--sk-blue);
+    background: var(--sk-blue);
+    color: #fff;
+    filter: brightness(.93);
+    box-shadow: none;
+    transform: none;
+  }
+  & :is(.mi-button-danger, .mi-link-button.is-danger, .mi-button.mi-site-notice-clear) { color: var(--sk-down); border-color: currentColor; background: #fff; }
+  & :is(.mi-button-danger, .mi-link-button.is-danger, .mi-button.mi-site-notice-clear):hover:not(:disabled) { background: var(--sk-down); color: #fff; }
+  & :is(.mi-input, .mi-textarea, .mi-select, select, button, a, summary):focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 2px; box-shadow: none; }
+  & .mi-site-notice-template { min-width: 0; }
+  & .mi-site-notice-template span { font-size: 13px; }
+  & .mi-site-notice-template:hover { border-color: var(--sk-blue); box-shadow: none; transform: none; }
+  & .mi-progress i { background: var(--sk-blue); }
+
+  @media (max-width: 900px) {
+    & :is(.mi-input, .mi-textarea, .mi-select, .mi-rq-form .mi-input, .mi-rq-controls select) { font-size: 17px; }
+    & :is(.mi-split, .mi-card-head, .mi-hero, .mi-form-row:not(.mi-owner-create-row)) { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 760px) {
+    & :is(.mi-card-pad, .mi-client-view) { padding: 16px; }
+    & .mi-site-notice-editor-actions .mi-button { flex: 1 1 auto; padding-inline: 10px; }
+  }
+}
+
+/* 광고주 화면과 관리자 미리보기는 같은 카드와 빈 값 표기를 쓴다. */
+:is(#mi-admin .mi-view[data-mi-admin-view="client-preview"], #mi-clean .mi-view[data-mi-view="dashboard"]) {
+  & .mi-client-sync-note:not(.is-warn) { color: var(--sk-ink); border-color: var(--sk-line); background: var(--sk-soft); font-weight: 500; }
+  & .mi-summary {
+    min-width: 0;
+    min-height: 0;
+    padding: 22px;
+    border: 1px solid var(--sk-line);
+    border-radius: 14px;
+    background: #fff;
+    color: var(--sk-ink);
+    overflow-wrap: anywhere;
+  }
+  & .mi-summary h2 { color: var(--sk-ink); font-size: 22px; line-height: 1.4; }
+  & .mi-summary :is(.mi-summary-box, .mi-action-chip, .mi-judgement-item) { border-color: var(--sk-line); border-radius: 12px; background: var(--sk-bg); }
+  & .mi-summary :is(.mi-summary-box, .mi-action-chip, .mi-judgement-item) strong { color: var(--sk-ink); }
+  & .mi-summary :is(p, .mi-summary-box span, .mi-action-chip span, .mi-judgement-item span, small[data-mi-public-kpi], small[data-admin-preview-kpi], .is-empty),
+  & .mi-summary :is(.mi-summary-box, .mi-action-chip, .mi-judgement-item) strong.is-empty { color: var(--sk-muted); font-weight: 500; }
+  @media (max-width: 1100px) { & .mi-hero { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 760px) { & .mi-summary { padding: 16px; } }
+}
+
+/* 계정 전체보기와 광고주 미리보기 안의 중간 제목은 보이는 카드로 둔다. */
+#mi-admin .mi-wrap :is(.mi-owner-account-full > .mi-head, .mi-client-view > .mi-screen-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 22px;
+  border: 1px solid var(--sk-line);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: none;
+  & h1 { color: var(--sk-ink); font-size: 17px; line-height: 1.4; }
+  & p { color: var(--sk-muted); font-size: 13px; }
+  & > div { min-width: 0; overflow-wrap: anywhere; }
+  @media (max-width: 760px) { & { padding: 16px; } }
+}
+
+/* 연결 절차와 계정 목록 */
+#mi-admin [data-mi-admin-view="agency-code"] {
+  & .mi-owner-flow { border-radius: 12px; background: var(--sk-soft); color: var(--sk-ink); box-shadow: none; }
+  & .mi-owner-flow strong { font-size: 13px; color: var(--sk-ink); }
+  & .mi-owner-flow-step { border-color: var(--sk-border); }
+  & .mi-owner-flow-step > span { border-radius: 999px; font-size: 12px; color: var(--sk-blue); background: #fff; }
+  & :is(.mi-owner-hint, .mi-owner-hint strong, .mi-owner-security-copy strong, .mi-owner-security-copy small, .mi-owner-security .mi-status-pill,
+      .mi-owner-field-label, .mi-owner-create-heading p, .mi-market-kpi span, .mi-site-kpis .mi-market-kpi em) { font-size: 12px; line-height: 1.5; }
+  & .mi-owner-create-row button.mi-owner-create-action { font-size: 13px; }
+  & .mi-owner-account-full { gap: 16px; }
+  & .mi-owner-account-full > .mi-head { margin-bottom: 0; }
+  & .mi-account-root-line { flex-wrap: wrap; overflow-wrap: anywhere; }
+  & .mi-account-root-line strong { font-size: 17px; }
+  & .mi-account-slot-main strong { font-size: 15px; }
+  @media (max-width: 760px) {
+    & .mi-site-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    & .mi-owner-security-copy { flex-wrap: wrap; }
+  }
+}
+
+/* 연관 키워드의 넓은 표는 카드 안에서만 가로로 이동한다. */
+:is(#mi-admin, #mi-clean) .mi-view[data-related-query] {
+  --rq-navy: var(--sk-ink);
+  --rq-text: var(--sk-ink);
+  --rq-line: var(--sk-line);
+  --rq-muted: var(--sk-muted);
+  & .mi-rq-form { margin: 0; gap: 10px; }
+  & .mi-rq-form :is(.mi-input, .mi-button) { min-height: 54px; }
+  & .mi-rq-form .mi-input { background: #fff; color: var(--sk-ink); border-color: var(--sk-border); box-shadow: none; font-size: 17px; }
+  & .mi-rq-results { margin-top: 16px; }
+  & :is(.mi-rq-controls, .mi-rq-scroll) { min-width: 0; max-width: 100%; border-radius: 12px; border-color: var(--sk-line); }
+  & .mi-rq-controls { background: var(--sk-bg); }
+  & :is(.mi-rq-controls label, .mi-rq-eyebrow, .mi-rq-badge, .mi-rq-filter-note, .mi-rq-result-meta, .mi-rq-category,
+      .mi-rq-category summary, .mi-rq-category .mi-rq-reason, .mi-rq-help, .mi-rq-help summary, .mi-rq-help p, .mi-rq-table th) {
+    color: var(--sk-muted);
+    font-size: 12px;
+  }
+  & .mi-rq-badge { border-radius: 999px; }
+  & .mi-rq-scroll { container-type: inline-size; }
+  & .mi-rq-table th { background: var(--sk-bg); }
+  & .mi-rq-table td { border-color: var(--sk-line); }
+  & .mi-rq-table td:nth-child(-n+2) { color: var(--sk-ink); }
+  & .mi-rq-table td:not(:first-child) { white-space: nowrap; overflow-wrap: normal; }
+  @container (max-width: 960px) {
+    /* 기존 960px 하한 대신 숫자와 활용 단추의 실제 너비를 쓴다. */
+    & .mi-rq-table { min-width: 0; }
+    & .mi-rq-table :is(th,td) { padding-inline: 6px; }
+    & .mi-rq-table th:first-child { min-width: 114px; }
+    & .mi-rq-table th:nth-child(2) { min-width: 112px; }
+    & .mi-rq-table th:last-child { min-width: 0; }
+    & .mi-rq-table [data-related-query-sort-key] { gap: 3px; padding-inline: 1px; }
+    & .mi-rq-actions button { flex: none; padding-inline: 8px; font-size: 12px; }
+  }
+  @container (max-width: 460px) {
+    /* 첫 화면의 PC 숫자 뒤에 흐림이 오도록 첫 세 열을 맞춘다. */
+    & .mi-rq-table th:first-child { min-width: calc(100cqi - 112px - 94px); }
+    & .mi-rq-table th:nth-child(3) { min-width: 94px; }
+    & .mi-rq-table :is(th,td):nth-child(3) { padding-right: 24px; }
+    & .mi-rq-table .mi-rq-badge { white-space: normal; }
+  }
+  & th:is([aria-sort="ascending"], [aria-sort="descending"]) :is([data-related-query-sort-key], [data-related-query-sort-arrow]) { color: var(--sk-blue); }
+  @media (max-width: 520px) { & .mi-rq-controls { grid-template-columns: minmax(0, 1fr); } }
+}
+
+/* 검색 도구의 계열색과 필터 상태는 유지한다. */
+:is(#mi-admin [data-mi-admin-view="search-trend"], #mi-clean [data-mi-view="search-trend"]) .mi-trend-root {
+  --mi-navy: var(--sk-ink);
+  --mi-line: var(--sk-line);
+  --mi-bg: var(--sk-bg);
+  --mi-gold-soft: var(--sk-bg);
+  --mi-shadow: none;
+  --muted-trend: var(--sk-muted);
+  --trend-blue: var(--sk-blue);
+  --trend-soft: var(--sk-soft);
+  font-family: var(--sk-font);
+  & .mi-trend-result { border-radius: 14px; box-shadow: none; }
+  & .mi-trend-pop { border-radius: 12px; border-color: var(--sk-border); box-shadow: none; }
+  & :is(.mi-trend-row, .mi-trend-trigger, .mi-trend-save) { border-color: var(--sk-border); box-shadow: none; }
+  & :is(.mi-trend-run, .mi-trend-apply, .mi-trend-retry):not(:disabled, [aria-disabled="true"]) { color: #fff; background: var(--sk-blue); box-shadow: none; }
+  & .mi-trend-actions .mi-trend-choices .is-active { color: var(--sk-blue); background: var(--sk-soft); box-shadow: none; }
+  & .mi-trend-card-value strong { font-size: 28px; }
+  & .mi-trend-card-value strong.is-capped { font-size: 19px; }
+  @container mi-trend-stat (max-width: 215px) {
+    & .mi-trend-card-value strong { font-size: 22px; }
+    & .mi-trend-card-value strong.is-capped { font-size: 15px; }
+  }
+  @media (max-width: 760px) { & input { font-size: 17px; } }
+}
+#mi-admin [data-mi-admin-view="site-visibility"] .mi-site-visibility {
+  --sa-bg: var(--sk-bg);
+  --sa-ink: var(--sk-ink);
+  --sa-text: var(--sk-ink);
+  --sa-muted: var(--sk-muted);
+  --sa-rule: var(--sk-line);
+  --sa-edge: var(--sk-border);
+  --sa-blue: var(--sk-blue);
+  --sa-wash: var(--sk-soft);
+  --sa-radius: 14px;
+  padding-bottom: 0;
+  font-family: var(--sk-font);
+  & .sa-button.mi-button { --mi-navy: var(--sk-blue); --mi-navy-2: var(--sk-blue); }
+  & :is(.sa-page, dialog) h2 { font-size: 17px; }
+  & .sa-number .sa-value { font-size: 28px; }
+  & :is(.sa-site-row strong, .sa-sentence, .sa-included strong) { font-size: 15px; }
+  @media (max-width: 900px) { & .sa-number .sa-value { font-size: 22px; } }
+  @media (max-width: 600px) { & .sa-number .sa-value { font-size: 19px; } }
+}
+
+/* 대표실은 로그인 후 삽입된다. 운영실 외곽만 맞추고 조직도에는 변수를 상속하지 않는다. */
+#mi-admin .mi-wrap [data-owner-tool-view-root][data-mi-admin-view="owner-assistant"] {
+  &.is-active {
+    --sk-assistant-gap: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sk-assistant-gap);
+  }
+  & > :is(.mi-assistant-hero, .mi-owner-hero, header:first-child) {
+    margin: 0;
+    gap: 8px 24px;
+    & :is(p, small, span) {
+      color: var(--sk-muted);
+      font: 400 12px/1.5 var(--sk-font);
+      letter-spacing: normal;
+    }
+    & > :has([data-owner-assistant-scope]):not([hidden]) {
+      display: grid;
+      justify-items: end;
+      justify-self: end;
+      text-align: right;
+      margin-inline-start: auto;
+      gap: 1px;
+      min-width: 0;
+      max-width: 100%;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      overflow: visible;
+      overflow-wrap: anywhere;
+      & > * { margin: 0; text-align: right; }
+    }
+    & [data-owner-assistant-scope] { color: var(--sk-ink); font: 600 13px/1.45 var(--sk-font); }
+  }
+  & :is([data-owner-gcal-banner], [data-owner-glogin-banner], [data-owner-assistant-organization],
+         .mi-assistant-panel, .mi-assistant-summary, .mi-assistant-voice):not([data-owner-assistant-office], [data-owner-assistant-office] *),
+  & > :has(> * > [data-owner-assistant-metric]),
+  & > :has(> [data-owner-assistant-office]),
+  & .mi-assistant-grid > :has([data-owner-assistant-input]) {
+    min-width: 0;
+    border: 1px solid var(--sk-line);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: none;
+  }
+  & :is([data-owner-gcal-banner], [data-owner-glogin-banner]) {
+    display: flex;
+    flex-flow: row nowrap;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0;
+    min-height: 46px;
+    padding: 7px 16px;
+    gap: 12px;
+    & > :first-child { min-width: 0; margin-right: auto; text-align: left; }
+    @media (min-width: 761px) {
+      & > :first-child:has(> :is([data-owner-gcal-status], [data-owner-glogin-status])):not([hidden]) {
+        display: grid;
+        grid-template-columns: 96px minmax(0, 1fr);
+        align-items: center;
+        gap: 2px 12px;
+        & > :is([data-owner-gcal-status], [data-owner-glogin-status], [data-owner-gcal-last]) {
+          grid-column: 2;
+          margin: 0;
+        }
+      }
+    }
+    & > :is(div,span):last-child:not(:first-child) {
+      min-width: 0;
+      max-width: 55%;
+      width: auto;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      text-align: right;
+    }
+    & strong { font: 600 13px/1.4 var(--sk-font); color: var(--sk-ink); }
+    & :is(small, [data-owner-gcal-status], [data-owner-glogin-status]) {
+      color: var(--sk-muted);
+      font: 400 12px/1.45 var(--sk-font);
+      overflow-wrap: anywhere;
+    }
+    & :is([data-owner-gcal-badge], [data-owner-glogin-badge], .is-linked) { color: var(--sk-up); font-size: 12px; }
+    & button { box-shadow: none; border-radius: 8px; font-size: 13px; }
+  }
+  /* 두 연동을 하나의 설정 카드로 잇는다. */
+  & > [data-owner-gcal-banner]:has(+ [data-owner-glogin-banner]) {
+    border-radius: 14px 14px 0 0;
+    border-bottom: 0;
+  }
+  & > [data-owner-gcal-banner] + [data-owner-glogin-banner] {
+    margin-top: calc(-1 * var(--sk-assistant-gap));
+    border-radius: 0 0 14px 14px;
+  }
+  & :is([data-owner-gcal-connect], [data-owner-glogin-link], [data-owner-gcal-sync], [data-owner-assistant-draft]) {
+    background: var(--sk-blue);
+    border-color: var(--sk-blue);
+    border-radius: 8px;
+    box-shadow: none;
+    color: #fff;
+    font-size: 13px;
+  }
+  & :is([data-owner-assistant-organization], .mi-assistant-panel, .mi-assistant-grid, .mi-assistant-panel-head) {
+    & h2:not([data-owner-assistant-office] *) { color: var(--sk-ink); font-size: 17px; }
+    & h2:not([data-owner-assistant-office] *)::before { background: var(--sk-blue); }
+    & h2 + p:not([data-owner-assistant-office] *) { color: var(--sk-muted); font-size: 13px; font-weight: 400; }
+  }
+  & .mi-assistant-grid { gap: 16px; }
+  & .mi-assistant-panel-head { flex-wrap: wrap; }
+  /* 조직도 내부는 제외하고 아래 안내와 초안 공개 범위만 조정한다. */
+  & [data-owner-assistant-office] + *,
+  & [data-owner-assistant-office] + * :is(p, small, span, strong, em, b, [data-owner-assistant-office-activity]),
+  & :has(> [data-owner-assistant-draft]) > :is(small, p, span, div, label),
+  & .mi-assistant-actions small {
+    color: var(--sk-muted);
+    font-size: 12px;
+    line-height: 1.5;
+    opacity: 1;
+  }
+  & [data-owner-assistant-metric] { color: var(--sk-ink); font-size: 28px; }
+  & .mi-assistant-metric span:not([data-owner-assistant-metric]) { color: var(--sk-muted); font-size: 12px; letter-spacing: normal; }
+  & :is(.mi-assistant-agenda-day, .mi-assistant-chat-question, .mi-assistant-empty, .mi-assistant-voice-status) {
+    color: var(--sk-muted);
+    font-size: 12px;
+  }
+  /* 실장 명령·대화에만 내 캘린더의 예시·음성·상태·입력 규격을 적용한다. */
+  & :is(.mi-assistant-panel:has([data-owner-assistant-input]) .mi-badge,
+      [data-owner-assistant-example], [data-owner-assistant-mic], [data-owner-assistant-wake],
+      [data-owner-assistant-read], [data-owner-assistant-voice-status], [data-owner-assistant-status],
+      .mi-assistant-draft-copy span, .mi-assistant-unresolved strong, .mi-assistant-unresolved span) { font-size: 12px; }
+  & :is(.mi-assistant-chat-reply, .mi-assistant-draft-copy strong) { font-size: 13px; }
+  & :is([data-owner-assistant-refresh], [data-owner-assistant-results] .mi-link-button, [data-owner-assistant-input]) {
+    border-color: var(--sk-border);
+    border-radius: 8px;
+    font-size: 13px;
+    box-shadow: none;
+  }
+  & [data-owner-assistant-input] {
+    width: 100%;
+    min-height: 150px;
+    resize: vertical;
+    padding: 8px 10px;
+    color: var(--sk-ink);
+    background: #fff;
+    &:focus-visible { outline: 2px solid var(--sk-blue); outline-offset: 1px; }
+    @media (max-width: 900px) { font-size: 17px; }
+  }
+  & > .mi-work-shell.is-embedded { margin-top: 0; padding-top: 16px; }
+  @media (max-width: 760px) {
+    & :is([data-owner-assistant-organization], .mi-assistant-panel):not([data-owner-assistant-office], [data-owner-assistant-office] *) { padding: 16px; }
+    /* 연결된 상태의 단추 두 개는 자리가 없으면 글 아래 줄로 내린다. 단추 글자는 쪼개지 않는다. */
+    & :is([data-owner-gcal-banner], [data-owner-glogin-banner]) {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-inline: 12px;
+      & > .mi-assistant-gcal-copy { flex: 1 1 200px; }
+      & > .mi-assistant-gcal-actions:last-child:not(:first-child) { flex: 0 1 auto; max-width: 100%; margin-left: auto; }
+      & button { flex: none; white-space: nowrap; }
+    }
+    & [data-owner-assistant-office] + * { flex-wrap: wrap; }
+  }
+}
+#mi-admin .mi-view[data-mi-admin-view="agency-code"] [data-owner-code-status] {
+  font-size: 12px;
+  &:not(.is-ok, .is-warn) { color: var(--sk-muted); }
+}
+
+/* 업무 운영과 내 캘린더. 조직도 내부와 일정별 색 표시는 별도로 유지한다. */
+:is(#mi-admin, #mi-clean) :is([data-mi-admin-view="my-calendar"], [data-mi-view="my-calendar"]) .mi-cal-shell {
+  --mi-cal-bg: var(--sk-bg);
+  --mi-cal-ink: var(--sk-ink);
+  --mi-cal-accent: var(--sk-ink);
+  --mi-cal-muted: var(--sk-muted);
+  --mi-cal-line: var(--sk-line);
+  --mi-cal-soft: var(--sk-soft);
+  --mi-cal-ok: var(--sk-up);
+  --mi-cal-danger: var(--sk-down);
+  --mi-cal-shadow: none;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  font: 14px/1.5 var(--sk-font);
+  & .mi-cal-work { min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 16px; }
+  & :is(.mi-cal-hero, .mi-cal-work-head) { align-items: center; gap: 12px; margin: 0; border: 0; border-radius: 0; overflow: visible; padding: 0; background: transparent; box-shadow: none; }
+  & .mi-cal-hero::after { content: none; }
+  & :is(.mi-cal-hero-copy h1, .mi-cal-hero-copy small, .mi-cal-work-head h1, .mi-cal-work-head .mi-cal-kicker) {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  & :is(.mi-cal-hero-copy, .mi-cal-work-head, .mi-cal-panel-head) p { color: var(--sk-muted); font-size: 13px; font-weight: 400; }
+  & .mi-cal-hero-scope { min-width: 0; max-width: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; overflow: visible; }
+  & :is(.mi-cal-hero-scope span, .mi-cal-hero-scope small, .mi-cal-banner-copy small) { font-size: 12px; color: var(--sk-muted); letter-spacing: normal; }
+  & :is(.mi-cal-summary, .mi-cal-panel-card, .mi-cal-banner, .mi-cal-assistant-voice) { min-width: 0; border-color: var(--sk-line); border-radius: 14px; background: #fff; box-shadow: none; }
+  & .mi-cal-panel-head { flex-wrap: wrap; }
+  & .mi-cal-panel-head h2 { font-size: 17px; }
+  & .mi-cal-panel-head h2::before { background: var(--sk-blue); }
+  & .mi-cal-banner-copy strong { font-size: 13px; }
+  & .mi-cal-metric strong { font-size: 28px; }
+  & .mi-cal-metric span { letter-spacing: normal; color: var(--sk-muted); font-size: 12px; }
+  & .mi-cal-metric:is(:hover, [aria-pressed="true"], .is-active) { background: var(--sk-soft); box-shadow: none; }
+  & .mi-cal-metric:is([aria-pressed="true"], .is-active) strong { color: var(--sk-blue); }
+  & :is(.mi-cal-badge, .mi-cal-assistant-day, .mi-cal-assistant-agenda-item time, .mi-cal-assistant-agenda-item strong,
+      .mi-cal-assistant-complete, .mi-cal-assistant-empty, .mi-cal-assistant-chip, .mi-cal-assistant-voice-button,
+      .mi-cal-assistant-voice-status, .mi-cal-assistant-actions small, .mi-cal-assistant-status, .mi-cal-assistant-chat-question,
+      .mi-cal-assistant-draft-copy span, .mi-cal-assistant-unresolved strong, .mi-cal-assistant-unresolved span) { font-size: 12px; }
+  & :is(.mi-cal-input, .mi-cal-select, .mi-cal-textarea, .mi-cal-button, .mi-cal-link-button) { border-color: var(--sk-border); border-radius: 8px; font-size: 13px; box-shadow: none; }
+  & :is(.mi-cal-button, .mi-cal-link-button).is-primary { color: #fff; border-color: var(--sk-blue); background: var(--sk-blue); }
+  & .mi-cal-work-head-actions .mi-cal-button { width: auto; min-height: 40px; }
+  @media (max-width: 900px) {
+    & :is(.mi-cal-input, .mi-cal-select, .mi-cal-textarea) { font-size: 17px; }
+    & .mi-cal-work-head-actions { justify-content: flex-start; }
+  }
+  @media (max-width: 760px) {
+    & .mi-cal-panel-card { padding: 16px; }
+    & .mi-cal-hero { align-items: flex-start; }
+  }
+}
+:is(#mi-admin, #mi-clean) :is(section.mi-work-shell[data-mi-admin-view="work"], .mi-cal-shell .mi-cal-work) {
+  min-width: 0;
+  gap: 16px;
+  & :is(.mi-work-slot, .mi-work-summary-button, .mi-work-agenda-card, .mi-work-calendar-card, .mi-work-gcal-rail,
+      .mi-cal-agenda-card, .mi-cal-calendar-card, .mi-cal-rail, .mi-cal-month-picker, .mi-work-month-picker) {
+    min-width: 0;
+    border-radius: 14px;
+    border-color: var(--sk-line);
+    background: #fff;
+    box-shadow: none;
+  }
+  & :is(.mi-work-summary-button:hover, .mi-work-summary-button.is-active) { border-color: var(--sk-blue); background: var(--sk-soft); transform: none; }
+  & .mi-work-summary-button strong { font-size: 22px; }
+  & :is(.mi-work-calendar-card, .mi-cal-calendar-card) { overflow-x: auto; }
+  & :is(.mi-work-weekdays, .mi-cal-weekdays) span { color: var(--sk-muted); }
+  & :is(.mi-work-month-choice, .mi-cal-month-choice)[aria-current="date"],
+  & :is(.mi-work-day, .mi-cal-day).is-today :is(.mi-work-day-head, .mi-cal-day-head) button,
+  & :is(.mi-work-gcal-panel-actions, .mi-cal-panel-actions) button.is-primary { color: #fff; border-color: var(--sk-blue); background: var(--sk-blue); }
+  & :is(.mi-work-weekdays, .mi-cal-weekdays, .mi-work-field, .mi-work-agenda-edit, .mi-cal-agenda-edit) span,
+  & :is(.mi-work-month-trigger, .mi-cal-month-trigger) small,
+  & :is(.mi-work-day-item, .mi-cal-day-item, .mi-work-visibility, .mi-cal-tag, .mi-work-date-overflow, .mi-cal-date-overflow,
+      .mi-work-drag-note, .mi-cal-drag-note, .mi-work-agenda-meta, .mi-cal-agenda-meta, .mi-work-filter-clear, .mi-cal-chip,
+      .mi-work-gcal-tag, .mi-cal-rail-tag, .mi-work-gcal-note, .mi-cal-rail-note, .mi-work-gcal-refresh, .mi-cal-rail-refresh,
+      .mi-work-kind-note, .mi-cal-kind-note, .mi-work-repeat-note, .mi-cal-repeat-note, .mi-cal-field, .mi-cal-dialog-eyebrow, .mi-work-dialog-eyebrow) { font-size: 12px; }
+  & :is(.mi-work-dialog-head, .mi-work-dialog-actions, .mi-work-public-toggle) { background: #fff; box-shadow: none; }
+  & :is(.mi-work-kind-tab, .mi-cal-kind-tab).is-active { color: var(--sk-blue); background: var(--sk-soft); box-shadow: none; }
+  @media (min-width: 1181px) {
+    & .mi-work-body.has-gcal-rail > .mi-work-side,
+    & .mi-cal-body.has-rail > .mi-cal-side { top: 88px; max-height: calc(100vh - 104px); }
+  }
+}
+
+/* 세션 및 화면 코드가 붙인 hidden을 지킨다. 인라인 display만 별도로 처리한다. */
+:is(#mi-admin,#mi-clean) .mi-app [hidden],
+:is(#mi-admin,#mi-clean) .mi-app :is(.mi-side, #sk-other, .mi-main, #sk-account-info) [hidden] { display: none; }
+:is(#mi-admin,#mi-clean) .mi-app [hidden][style*="display" i] { display: none !important; }
+/* 구글 연결 두 줄은 상태를 읽기 전이나 못 읽은 때에도 예전처럼 `상태 확인 중…`으로 남는다. */
+#mi-admin#mi-admin .mi-app .mi-assistant-gcal[hidden] { display: flex; }
+
+/* ── 로그인 뒤 뉴스 화면에 놓인 공용 뉴스 판의 자리 ── */
+:is(#mi-admin, #mi-clean) :is([data-news-top], [data-news-rest], [data-news-stats]) { margin-top: 16px; }
+/* 메뉴가 길어 내려가도 로고와 신분은 제자리에 둔다. */
+@media (min-width: 1100px) {
+  :is(#mi-admin, #mi-clean) .mi-side .sk-identity { position: sticky; top: 0; z-index: 2; flex: none; background: #fff; }
+}
+
+/* 이용 기간 띠: 연장 문의 글자를 단추 가운데에, 딱지는 12px. */
+#mi-clean .mi-app [data-plan-bar] {
+  & a:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; }
+  & .mi-plan-bar-kicker { font-size: 12px; }
+}
+@media (max-width: 379px) {
+  /* 가장 좁은 폭에서만 `이용 기간 종료`를 두 줄로 접어 내 계정과 떼어 놓는다. */
+  section#mi-clean > .mi-app .mi-side .sk-account .sk-usage.is-warn .sk-usage-value { white-space: normal; max-width: 4.7em; line-height: 1.25; text-align: right; word-break: keep-all; overflow-wrap: normal; }
+}
+
+/* 운영팀·광고주 `내 캘린더`의 위쪽도 대표실과 같은 모양: 범위 정보는 오른쪽, 구글 연결은 카드 한 장에 두 줄. */
+:is(#mi-admin, #mi-clean) .mi-app .mi-cal-shell {
+  & .mi-cal-hero-scope {
+    display: grid;
+    justify-items: end;
+    margin-inline-start: auto;
+    gap: 1px;
+    text-align: right;
+    & :is(span, small) { color: var(--sk-muted); font: 400 12px/1.5 var(--sk-font); letter-spacing: normal; }
+    & strong { color: var(--sk-ink); font: 600 13px/1.45 var(--sk-font); }
+  }
+  & .mi-cal-banner {
+    min-height: 46px;
+    padding: 7px 16px;
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 8px 12px;
+    & > .mi-cal-banner-copy { flex: 1 1 200px; min-width: 0; text-align: left; }
+    & > .mi-cal-banner-actions { flex: 0 1 auto; max-width: 100%; margin-left: auto; }
+    & strong { font: 600 13px/1.4 var(--sk-font); color: var(--sk-ink); }
+    & small { color: var(--sk-muted); font: 400 12px/1.45 var(--sk-font); overflow-wrap: anywhere; }
+    & button { flex: none; white-space: nowrap; }
+    &:has(+ .mi-cal-banner:not([hidden])) { border-radius: 14px 14px 0 0; border-bottom: 0; margin-bottom: 0; }
+    &:not([hidden]) + .mi-cal-banner { border-radius: 0 0 14px 14px; margin-top: -16px; }
+  }
+  @media (min-width: 761px) {
+    & .mi-cal-banner-copy { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 2px 12px; }
+    & .mi-cal-banner-copy > small { grid-column: 2; margin: 0; }
+  }
+  @media (max-width: 760px) {
+    & .mi-cal-hero-scope { justify-items: start; margin-inline-start: 0; text-align: left; }
+    & .mi-cal-banner { padding-inline: 12px; }
+  }
+}
+@media (max-width: 760px) {
+  /* 휴대폰 대표실의 범위 정보는 본문과 같은 왼쪽 선에 둔다. */
+  #mi-admin .mi-wrap [data-owner-tool-view-root][data-mi-admin-view="owner-assistant"] > :is(.mi-assistant-hero, .mi-owner-hero, header:first-child) > :has([data-owner-assistant-scope]):not([hidden]) {
+    justify-items: start;
+    justify-self: start;
+    margin-inline-start: 0;
+    text-align: left;
+    & > * { text-align: left; }
+  }
+}
+/* 순위를 아직 모르는 꼬리표도 회색 카드 위에서 꼬리표로 보이게. */
+:is(#mi-admin-home, #mi-news) [data-home-feed-keyword-news] .mi-home-kncard .mi-home-pill:not([class*="is-"]) { background: #fff; }
+
+/* 체험 메뉴의 실험실 이름은 길다. `도입 후`를 이름 아래 줄로 내려 잘리지 않게 한다. */
+@media (min-width: 1100px) {
+  #mi-clean.is-trial .mi-app .mi-side .sk-navigation .mi-nav-lab-items a.is-trial-nav-locked {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 0;
+    padding-block: 5px;
+    &::after { box-sizing: border-box; flex: 0 0 100%; margin: 0; padding: 0 0 0 28px; background: none; line-height: 18px; }
+  }
+}

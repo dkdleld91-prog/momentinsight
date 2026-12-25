@@ -49,17 +49,19 @@ export function faq(questions) {
   </section>`
 }
 
-const tools = [
+const primary = [
   ['news', '뉴스', 'news'],
   ['keyword', '키워드 조회', 'search', '하루 3번', '', '키워드'],
-  ['calculator', '광고 계산기', 'calculator', '', '', '계산기'],
 ]
 const samples = [
   ['shopping-rank', '쇼핑 순위', 'shopping', '예시', '순위 추적'],
   ['place-rank', '플레이스 순위', 'place', '예시'],
   ['ai-visibility', '검색·AI 노출', 'ai', '예시', '검색·AI'],
 ]
-const guide = ['guide', '마케팅 가이드', 'book', '', '배우기', '가이드']
+const tools = [
+  ['calculator', '광고 계산기', 'calculator', '', '도구', '계산기'],
+  ['guide', '마케팅 가이드', 'book', '', '', '가이드'],
+]
 function navigation(slug) {
   const link = ([name, label, svg, tag, group, short]) => {
     const text = short ? `<span class="mo-nav-full">${label}</span><span class="mo-nav-short">${short}</span>` : label
@@ -69,12 +71,12 @@ function navigation(slug) {
   // 한 벌의 링크를 넓은 화면에선 펼쳐 두고 휴대폰에선 details의 열림 상태로 제어한다.
   const current = samples.some(([name]) => name === slug)
   return `<nav class="mo-nav" aria-label="서비스 메뉴">
-    ${tools.map(link).join('')}
+    ${primary.map(link).join('')}
     <details class="mo-nav-more"${current ? ' data-current' : ''}>
       <summary aria-controls="mo-nav-samples"${current ? ' aria-current="true"' : ''}>${icon('chart')}<span>순위·AI${icon('chevron')}</span></summary>
     </details>
     <div id="mo-nav-samples">${samples.map(link).join('')}</div>
-    ${link(guide)}
+    ${tools.map(link).join('')}
   </nav>`
 }
 const logo = '<a class="mo-brand" href="/"><span>MI</span>모먼트 인사이트</a>'
@@ -86,7 +88,7 @@ const footer = `<footer class="mo-foot">
 </footer>`
 
 // body와 head는 신뢰하는 서버 템플릿 조각이다. 다른 텍스트 인자는 여기서 이스케이프한다.
-export function renderPage({ slug, path, title, description, h1, badge, body, scripts = [], index = true, head = [], analytics = false }) {
+export function renderPage({ slug, path, title, description, h1, h1Prefix, badge, body, scripts = [], index = true, head = [], analytics = false }) {
   const canonical = 'https://insight.momentlabs.co.kr' + path
   const article = path.startsWith('/guide/')
   const og = {
@@ -96,7 +98,8 @@ export function renderPage({ slug, path, title, description, h1, badge, body, sc
   }
   const tags = Array.isArray(badge) ? badge : [badge]
   const includes = new Set(['shell', ...scripts])
-  const heading = `<div class="mo-heading"><h1>${escapeHtml(h1)}</h1>${tags.filter(Boolean).map(t =>
+  const prefix = h1Prefix ? `<span class="mo-sr">${escapeHtml(h1Prefix)}</span>` : ''
+  const heading = `<div class="mo-heading"><h1>${prefix}${escapeHtml(h1)}</h1>${tags.filter(Boolean).map(t =>
     `<span class="${t === '예시' ? 'mo-chip' : 'mo-note'}">${escapeHtml(t)}</span>`).join('')}</div>`
   return `<!doctype html>
 <html lang="ko">
@@ -114,7 +117,7 @@ ${Object.entries(og).map(([key, val]) => `<meta property="og:${key}" content="${
 <link rel="stylesheet" href="/mi-open.css">
 ${Array.from(includes, s => {
     const src = s.startsWith('/') ? s : '/mi-open-' + s + '.js'
-    if (!/^\/mi-open-[a-z-]+\.js$/.test(src)) throw new Error('스크립트 경로 확인 필요')
+    if (src !== '/mi-news-board.js' && !/^\/mi-open-[a-z-]+\.js$/.test(src)) throw new Error('스크립트 경로 확인 필요')
     return `<script src="${src}" defer></script>`
   }).concat(head, analytics ? ['<script src="/mi-analytics.js?v=site-v2-20260907" defer></script>'] : []).join('\n')}
 </head>

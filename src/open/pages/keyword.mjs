@@ -3,11 +3,12 @@ import { escapeHtml, icon, faq } from '../shell.mjs';
 const examples = ['캠핑 의자', '차량용 거치대', '필라테스', '단백질 쉐이크'];
 const metrics = [
   ['volume', '월 검색수', '48,200', "최근 한 달 동안 네이버에서 이 말을 검색한 횟수입니다. 10 미만은 '< 10'으로 나옵니다. PC·모바일이 각각 10 미만이면 합도 '< 20'으로 나옵니다.", '한 달 동안 검색한 횟수'],
-  ['clicks', '월 클릭수', '168.7', '검색광고(파워링크)가 한 달 평균 받은 클릭수입니다. 블로그·쇼핑 클릭은 들어 있지 않습니다.', '광고가 받은 클릭'],
-  ['ctr', '클릭률', '0.35%', '광고가 보인 횟수 가운데 클릭된 비율입니다.', '광고를 보고 누른 비율'],
+  ['clicks', '광고 평균 클릭', '168.7', '검색광고(파워링크)가 한 달 평균 받은 클릭수입니다. 블로그·쇼핑 클릭은 들어 있지 않습니다.', '광고가 한 달 평균 받은 클릭수'],
+  ['ctr', '광고 클릭률', '0.35%', '광고가 보인 횟수 가운데 클릭된 비율입니다.', '광고를 보고 누른 비율'],
   ['competition', '경쟁 정도', '높음', '광고 경쟁의 세기를 높음·중간·낮음으로 나눈 값입니다. 검색 상위 노출의 난이도가 아닙니다.', '광고 경쟁의 세기'],
-  ['adDepth', '노출 광고 수', '10', '이 말을 검색했을 때 한 달 평균 함께 보인 광고의 수입니다.', '함께 보인 광고 수'],
+  ['adDepth', '광고 노출 깊이', '10', '이 말을 검색했을 때 한 달 평균 함께 보인 광고의 수입니다.', '한 달 평균 함께 보인 광고 수'],
 ];
+const labels = Object.fromEntries(metrics.map(([key, name]) => [key, name]));
 const questions = [
   ['로그인 없이 몇 번 조회할 수 있나요?', '하루 3번입니다. 같은 날 같은 검색어를 다시 보는 것은 세지 않습니다. 무료로 가입하면 하루 5번 조회할 수 있습니다.'],
   ['검색수는 어디에서 온 숫자인가요?', '네이버 검색광고의 키워드 도구가 제공하는 숫자입니다. 네이버 안에서 검색한 횟수만 들어 있고 구글 검색은 들어 있지 않습니다.'],
@@ -16,7 +17,7 @@ const questions = [
 ];
 const columns = [
   ['keyword', '키워드'], ['volume', '검색수'], ['pcVolume', 'PC'], ['mobileVolume', '모바일'],
-  ['clicks', '클릭수'], ['ctr', '클릭률'], ['competition', '경쟁'],
+  ['clicks', labels.clicks], ['ctr', labels.ctr], ['competition', '경쟁'],
 ];
 
 function deviceShare() {
@@ -47,7 +48,10 @@ function results() {
             <p class="mo-muted" id="mo-kw-hint">새 키워드를 조회하면 1번 씁니다.</p>
           </div>
           <label class="mo-kw-input">${icon('search')}<input id="mo-kw-filter" type="search" class="mo-field" aria-label="키워드 필터" placeholder="키워드 필터"></label>
-          <button class="mo-btn" id="mo-kw-copy" type="button">${icon('copy')}<span aria-live="polite">표 복사</span></button>
+          <div class="mo-kw-actions">
+            <button class="mo-btn" id="mo-kw-copy" type="button">${icon('copy')}<span aria-live="polite">표 복사</span></button>
+            <button class="mo-btn" id="mo-kw-csv" type="button" aria-label="CSV 내려받기" title="CSV 내려받기">CSV</button>
+          </div>
         </div>
         <label id="mo-kw-manual" hidden>자동 복사를 사용할 수 없습니다. 아래 내용을 복사해 주세요.
           <textarea class="mo-field" id="mo-kw-tsv" rows="3" readonly></textarea>
@@ -64,14 +68,14 @@ function results() {
       </section>
       <section class="mo-card mo-pad mo-kw-chart" id="mo-kw-chart">
         <div class="mo-kw-chart-top">
-          <h2>검색수와 클릭률</h2>
+          <h2>검색수와 ${labels.ctr}</h2>
           <div class="mo-kw-legend">경쟁
             <span class="mo-kw-low">낮음</span><span class="mo-kw-mid">중간</span><span class="mo-kw-high">높음</span>
           </div>
         </div>
         <div class="mo-kw-plot">
           <span class="mo-sr" id="mo-kw-plot-help">좌우 화살표로 검색수 순서대로 이동하고 Enter로 해당 키워드를 확인하세요.</span>
-          <svg id="mo-kw-plot" width="100%" height="100%" aria-label="월 검색수와 클릭률에 따른 키워드, 가로축 로그 눈금" aria-describedby="mo-kw-plot-help" role="group"></svg>
+          <svg id="mo-kw-plot" width="100%" height="100%" aria-label="월 검색수와 ${labels.ctr}에 따른 키워드, 가로축 로그 눈금" aria-describedby="mo-kw-plot-help" role="group"></svg>
         </div>
         <div class="mo-kw-axis mo-muted"><span id="mo-kw-missing"></span>월 검색수</div>
         <div id="mo-kw-tip-row">

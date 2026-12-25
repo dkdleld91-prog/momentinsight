@@ -1,0 +1,498 @@
+/* 세 마운트 지점의 너비와 글꼴을 각각 독립시킨다. */
+:is(#mi-admin,#mi-clean,body) .mnb-root {
+  --mnb-ink:#171c25;
+  --mnb-muted:#586375;
+  --mnb-line:#e0e5ec;
+  --mnb-edge:#c9d1df;
+  --mnb-blue:#2056d8;
+  --mnb-wash:#edf3ff;
+  --mnb-bg:#f7f8fa;
+  container:mnb / inline-size;
+  display:block;
+  min-width:0;
+  width:100%;
+  color:var(--mnb-ink);
+  font:400 14px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","맑은 고딕","Segoe UI",sans-serif;
+  font-variant-numeric:tabular-nums;
+  letter-spacing:-.015em;
+  text-align:left;
+  white-space:normal;
+  word-break:normal;
+  overflow-wrap:anywhere;
+  color-scheme:light;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root,
+:is(#mi-admin,#mi-clean,body) .mnb-root * {
+  box-sizing:border-box; margin:0; padding:0; min-width:0;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(h2,h3,p,a,button,span,time,b,strong) {
+  color:inherit; font:inherit; font-variant-numeric:tabular-nums; letter-spacing:inherit;
+  text-align:inherit; text-transform:none; text-decoration:none; white-space:inherit;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(a,button) {
+  appearance:none; width:auto; height:auto; min-height:0; background:none; border:0; border-radius:8px;
+  box-shadow:none; cursor:pointer; touch-action:manipulation; scroll-margin-block:12px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root [hidden] { display:none !important }
+:is(#mi-admin,#mi-clean,body) .mnb-root :focus-visible { outline:2px solid var(--mnb-blue); outline-offset:2px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-sr {
+  position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden;
+  white-space:nowrap; margin:-1px; padding:0; border:none;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-icon {
+  display:block; width:18px; height:18px; flex:none; fill:none; stroke:currentColor;
+  stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-naver { --mnb-tone:#03c75a; --mnb-glow:rgba(3,199,90,.18) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-coupang { --mnb-tone:#4a9ed2; --mnb-glow:rgba(74,158,210,.26) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-openmarket { --mnb-tone:#a75f16; --mnb-glow:rgba(167,95,22,.07) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing { --mnb-tone:#5b4bd6; --mnb-glow:rgba(91,75,214,.14) }
+
+/* 제목과 갱신 상태 */
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-period {
+  display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:0 10px;
+  color:var(--mnb-muted); font-size:13px; min-height:40px; margin-bottom:8px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-range { font-weight:600; color:var(--mnb-ink) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-update { text-align:right; word-break:keep-all }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-refresh {
+  display:grid; place-items:center; height:40px; width:40px;
+  background:white; border:1px solid var(--mnb-line);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-refresh:hover { color:var(--mnb-blue); border-color:var(--mnb-edge) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-refresh[aria-disabled="true"] { cursor:wait }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jumps { display:none }
+
+/* 첫 세 판과 마케팅 판 */
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-front,.mnb-topics,.mnb-stats) {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:16px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-front { gap:14px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-panel {
+  --mnb-pad:clamp(14px,1.7cqi,20px);
+  background:white; border:1px solid var(--mnb-line); border-radius:14px;
+  padding:var(--mnb-pad); min-width:0;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel {
+  border-top:3px solid var(--mnb-tone);
+  background:radial-gradient(ellipse 95% 310px at 94% -32px,var(--mnb-glow),transparent 94%),white;
+  box-shadow:0 10px 26px -10px rgba(6,26,58,.13);
+  padding-top:7px; padding-bottom:6px; scroll-margin-top:10px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel.mnb-openmarket {
+  border-top:1px solid var(--mnb-line); padding-top:9px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-heading {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-heading-text {
+  font-size:17px; font-weight:700; letter-spacing:-.035em; line-height:1.4;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-label { display:inline-flex; align-items:center; gap:8px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-label::before {
+  content:""; flex:none; width:8px; height:8px; background:var(--mnb-tone); border-radius:50%;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-count {
+  font-size:12px; font-weight:600; color:var(--mnb-muted); white-space:nowrap;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root button.mnb-count {
+  display:inline-flex; flex:none; align-items:center; justify-content:center;
+  gap:4px; min-height:40px; padding-left:5px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-count .mnb-icon { width:14px; height:14px }
+:is(#mi-admin,#mi-clean,body) .mnb-root button.mnb-count:is(:hover,:focus-visible) {
+  color:var(--mnb-blue); background:rgba(255,255,255,.82);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel .mnb-heading {
+  border-bottom:1px solid var(--mnb-line);
+  min-height:46px; padding-bottom:5px; margin-bottom:12px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-openmarket) .mnb-heading {
+  border-bottom-color:color-mix(in srgb,var(--mnb-tone) 30%,var(--mnb-line));
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-heading { margin-bottom:14px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-story {
+  position:relative; display:grid; align-content:center; color:var(--mnb-ink);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel .mnb-heading-text,
+:is(#mi-admin,#mi-clean,body) .mnb-root :where(.mnb-channel,.mnb-topic,.mnb-archive) .mnb-title {
+  color:#061a3a;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-title {
+  display:block; font-size:14px; font-weight:500; line-height:1.5;
+  letter-spacing:-.022em; word-break:normal; overflow-wrap:anywhere;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-lead {
+  padding:15px; margin-bottom:4px; border-radius:12px; border:1px solid var(--mnb-line);
+  background:white; box-shadow:0 6px 18px rgba(6,26,58,.06); row-gap:10px;
+  display:flex; flex-direction:column; justify-content:space-between;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-lead .mnb-title {
+  font-weight:700; font-size:19px; letter-spacing:-.035em; line-height:1.38;
+  flex:none; min-height:2.76em; word-break:keep-all; text-wrap:balance;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-lead {
+  padding:17px 16px; margin-bottom:5px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root :where(.mnb-channel) .mnb-row .mnb-title {
+  color:color-mix(in srgb,#061a3a 60%,var(--mnb-muted));
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-meta {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 9px; min-height:22px;
+  font-size:12px; color:var(--mnb-muted);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-source { font-size:12px; color:var(--mnb-muted); font-weight:500 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-tag {
+  display:inline-flex; padding:1px 8px; font-size:12px; font-weight:500;
+  color:var(--mnb-muted); border:1px solid var(--mnb-line); background:white; border-radius:999px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-date {
+  font-size:12px; letter-spacing:0; color:var(--mnb-muted); white-space:nowrap;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-row {
+  grid-template-columns:38px minmax(0,1fr); gap:4px 9px;
+  padding:11px 0; border-radius:0; border-bottom:1px solid var(--mnb-line);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-row:last-child { border-bottom:0 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-row .mnb-date { grid-area:1/1; align-self:start; padding-top:2px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-row :is(.mnb-title,.mnb-meta) { grid-column:2 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-row .mnb-title { word-break:keep-all; text-wrap:balance }
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-lead,.mnb-row) .mnb-title {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-lead .mnb-title { -webkit-line-clamp:3 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel .mnb-row { min-height:91px; align-content:center }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-ghost.mnb-row .mnb-title { min-height:3em }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-story:is(:hover,:focus-visible) .mnb-title { color:var(--mnb-blue) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-lead:is(:hover,:focus-visible) { border-color:var(--mnb-edge) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-solo { padding-bottom:14px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing.mnb-panel {
+  grid-column:1/-1;
+  background:radial-gradient(ellipse 470px 300px at 5% -40px,var(--mnb-glow),transparent 95%),white;
+}
+
+/* 통계와 주제, 지난 기사는 앞쪽 채널 판보다 옅은 테두리만 남긴다. */
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-panel:not(.mnb-channel) {
+  border-color:color-mix(in srgb,var(--mnb-line) 60%,white);
+}
+/* 두 마운트 사이의 기본 간격 16px에 통계 앞뒤로 16px씩 더한다. */
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-stats { padding-block:16px }
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-stats,.mnb-archive) .mnb-heading-text { font-size:18px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-total { font-size:15px; color:var(--mnb-blue); font-weight:700 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-chart {
+  display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); margin:16px -5px 14px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-column {
+  display:grid; justify-items:center; gap:6px; font-size:12px; border-radius:8px; padding-block:2px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-column:is(:hover,:focus) { background:var(--mnb-bg) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-value { font-weight:600; color:var(--mnb-ink) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-bars {
+  width:100%; height:94px; display:flex; justify-content:center; border-bottom:1px solid var(--mnb-line);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-bars svg { width:min(52%,36px); height:100%; display:block }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-bars rect { fill:var(--mnb-tone) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 20px; font-size:12px;
+  padding-top:6px; color:var(--mnb-muted);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend .mnb-value { margin-left:auto }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-words {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto repeat(4,1fr);
+  gap:4px clamp(8px,2cqi,26px); align-content:start;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-words .mnb-heading-text { grid-column:1/-1; margin-bottom:8px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-word-range { margin-left:8px; color:#586375; font-size:12px; font-weight:500 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-word {
+  display:grid; align-content:center; align-items:center; grid-template-columns:1fr auto;
+  min-height:50px; gap:7px 4px; padding:7px 6px; text-align:left; font-weight:600;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-word .mnb-value { font-size:12px; color:var(--mnb-muted); font-weight:500 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-progress {
+  display:block; grid-column:1/-1; appearance:none; border:0; overflow:hidden; border-radius:999px;
+  width:100%; height:4px; background:transparent; color:var(--mnb-blue);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-progress::-webkit-progress-bar { background:transparent }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-progress::-webkit-progress-value { background:currentColor; border-radius:999px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-progress::-moz-progress-bar { background:currentColor; border-radius:999px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-word:hover { background:var(--mnb-bg) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-word[aria-pressed="true"] { color:var(--mnb-blue); background:var(--mnb-wash) }
+
+/* 주제와 날짜별 목록 */
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topics:empty { display:none }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topics:not(:empty) { margin-bottom:32px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topic { padding-bottom:6px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topic .mnb-heading { padding-bottom:6px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topic .mnb-row { border-bottom:0 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-archive { padding:0; scroll-margin-top:16px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-archive-head {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; padding:14px var(--mnb-pad);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-span { font-size:13px; color:var(--mnb-muted); white-space:nowrap }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-span:empty { display:none }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filters { display:flex; gap:6px; margin-left:auto; flex-wrap:wrap }
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-filter,.mnb-clear,.mnb-more,.mnb-retry) {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  padding:6px 12px; min-height:40px; font-size:13px; font-weight:600;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filter {
+  min-width:40px; padding-inline:10px; gap:5px; border:1px solid var(--mnb-line);
+  background:white; color:var(--mnb-muted); white-space:nowrap;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filter:hover { color:var(--mnb-ink); background:var(--mnb-bg); border-color:var(--mnb-edge) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-number { font-size:12px; font-weight:500 }
+:is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-filter[aria-pressed="true"],.mnb-clear) {
+  background:var(--mnb-wash); color:var(--mnb-blue); border-color:var(--mnb-blue);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-clear .mnb-icon { width:15px; height:15px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-day-title {
+  display:flex; align-items:center; font-size:14px; font-weight:700;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line {
+  align-items:center; min-height:40px; border-radius:0; outline-offset:-3px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line :is(.mnb-title,.mnb-source) {
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line + .mnb-line { border-top:1px solid color-mix(in srgb,var(--mnb-line) 55%,white) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line:hover { background:var(--mnb-bg) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-label { font-size:12px; color:var(--mnb-muted); white-space:nowrap }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-label::before { width:7px; height:7px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-more {
+  display:flex; width:100%; min-height:52px; color:var(--mnb-blue); border-radius:0 0 14px 14px;
+  border-top:1px solid var(--mnb-line); outline-offset:-3px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-more:hover { background:var(--mnb-wash) }
+
+/* 대기·오류·빈 결과 */
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-notice {
+  display:grid; grid-column:1/-1; place-content:center; justify-items:center;
+  min-height:260px; gap:14px; color:var(--mnb-muted);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-retry { border:1px solid var(--mnb-edge); color:var(--mnb-ink) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-retry:hover { background:var(--mnb-bg) }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-empty {
+  grid-column:1/-1; text-align:center; color:var(--mnb-muted); padding:32px 8px 44px; font-size:13px;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-words .mnb-empty { grid-row:2/-1; align-self:center }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-period:empty {
+  background:linear-gradient(var(--mnb-line),var(--mnb-line)) left center / 138px 13px no-repeat,
+    linear-gradient(var(--mnb-line),var(--mnb-line)) right center / 40px 40px no-repeat;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel.mnb-placeholder {
+  --mnb-tone:var(--mnb-line); --mnb-glow:transparent;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-placeholder .mnb-heading::before,
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-placeholder .mnb-heading::after {
+  content:""; width:27%; height:15px; border-radius:8px; background:var(--mnb-line);
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-placeholder .mnb-heading::after { width:54px; height:11px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-ghost .mnb-title {
+  background:linear-gradient(var(--mnb-line),var(--mnb-line)) 0 5px / 94% 13px no-repeat,
+    linear-gradient(var(--mnb-line),var(--mnb-line)) 0 28px / 68% 13px no-repeat;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-ghost .mnb-meta {
+  background:linear-gradient(var(--mnb-line),var(--mnb-line)) left center / 36% 10px no-repeat;
+}
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-loading {
+  min-height:calc(250px + 2 * var(--mnb-pad));
+  background:repeating-linear-gradient(var(--mnb-line) 0 12px,transparent 12px 54px)
+    left var(--mnb-pad) top 24px / 76% calc(100% - 48px) no-repeat,white;
+}
+/* 두 주제와 날짜별 목록은 예시 카드 위에서 자료를 기다린다. */
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topics:has(> .mnb-loading) { margin-bottom:0 }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topics > .mnb-loading { min-height:410px }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topics > .mnb-loading:last-child {
+  grid-column:1/-1; min-height:980px;
+}
+@keyframes mnb-pulse { to { opacity:.4 } }
+@keyframes mnb-turn { to { transform:rotate(360deg) } }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-ghost i { animation:mnb-pulse 1.2s ease-in-out infinite alternate }
+:is(#mi-admin,#mi-clean,body) .mnb-root .mnb-refresh[aria-disabled="true"] svg { animation:mnb-turn 1s linear infinite }
+:is(#mi-admin,#mi-clean,body) .mnb-root a.mnb-lead { transition:border-color .16s,transform .16s }
+@media (hover:hover) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root a.mnb-lead:hover { transform:translateY(-1px) }
+}
+@media (prefers-reduced-motion:reduce) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root * { animation:none !important; transition:none !important; transform:none !important }
+}
+
+/* 각 영역의 실제 폭을 기준으로, 두 칸일 때 세 번째 판도 남는 칸 없이 펼친다. */
+@container mnb (min-width:560px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-front,.mnb-topics,.mnb-stats) {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topic:only-child { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-marketing.mnb-panel,.mnb-topic:only-child) .mnb-stories {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing.mnb-panel .mnb-row:nth-last-child(2):nth-child(odd) { border-bottom:0 }
+  /* 홀수 건이면 마지막 행만 두 칸을 쓰고 매체는 제목 밑에 그대로 둔다. */
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topic:only-child .mnb-row:last-child:nth-child(odd) {
+    grid-column:1/-1;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) {
+    display:grid; grid-row:span 3; grid-template-rows:subgrid; row-gap:0;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel .mnb-stories { align-self:start }
+}
+@container mnb (560px <= width < 860px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-front .mnb-channel.mnb-openmarket { display:block; grid-column:1/-1; grid-row:auto }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-openmarket .mnb-stories {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-openmarket .mnb-row:nth-last-child(2):nth-child(odd) { border-bottom:0 }
+  :is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-openmarket,.mnb-marketing) .mnb-lead .mnb-title { min-height:1lh }
+}
+@container mnb (min-width:860px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-front,.mnb-topics) {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) { --mnb-pad:clamp(14px,1.5cqi,16px) }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-row {
+    padding-block:13px; min-height:95px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-topics:has(> :nth-child(2):last-child,> .mnb-loading) {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing.mnb-channel {
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); column-gap:26px;
+    padding-bottom:var(--mnb-pad);
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing .mnb-heading { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing .mnb-lead {
+    padding:clamp(18px,2cqi,24px); margin:0; justify-content:center; row-gap:20px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing.mnb-solo .mnb-lead { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing .mnb-lead .mnb-title { font-size:22px; line-height:1.45 }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing .mnb-stories { margin-block:-8px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-bars { height:112px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend .mnb-label { gap:6px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend .mnb-value { margin-left:1px }
+
+  /* 날짜가 바뀌어도 매체·분류의 시작점은 목록에서 가장 긴 제목을 기준으로 맞춘다. */
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-rows {
+    display:grid; margin-inline:var(--mnb-pad);
+    grid-template-columns:120px fit-content(500px) minmax(142px,18%) minmax(106px,1fr);
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-day {
+    display:grid; grid-column:1/-1; grid-template-columns:subgrid; padding-block:8px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-day + .mnb-day { border-top:2px solid var(--mnb-line) }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line { grid-column:2/-1; grid-template-columns:subgrid }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-title { margin-right:18px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-source { margin-right:16px; font-size:13px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-label { font-size:13px }
+}
+/* 간격 14px을 뺀 플랫폼 한 칸 폭이 320 / 350px을 넘을 때 18 → 19 → 20px. */
+@container mnb (width < 320px) or (860px <= width < 988px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-lead { padding:16px 14px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-lead .mnb-title { font-size:18px }
+}
+/* 중간 폭에서 1210px 창은 본문 946px, 한 칸 306px이다. */
+@media (1100px <= width < 1280px) {
+  @container mnb (min-width:560px) {
+    :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) { --mnb-pad:16px }
+  }
+  @container mnb (min-width:930px) {
+    :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-lead .mnb-title {
+      text-wrap:wrap; letter-spacing:-.045em; -webkit-line-clamp:2;
+    }
+  }
+}
+@container mnb (860px <= width < 930px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-lead .mnb-title { font-size:17px; text-wrap:wrap; -webkit-line-clamp:2 }
+}
+@container mnb (560px <= width < 654px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:is(.mnb-naver,.mnb-coupang) .mnb-lead { padding:16px 14px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root :is(.mnb-naver,.mnb-coupang) .mnb-lead .mnb-title { font-size:18px }
+}
+@container mnb (350px <= width < 560px) or (714px <= width < 860px) or (width >= 1078px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel:not(.mnb-marketing) .mnb-lead .mnb-title { font-size:20px }
+}
+@container mnb (860px <= width < 1000px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel.mnb-marketing { --mnb-pad:10px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel.mnb-marketing .mnb-lead { padding:12px 14px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-channel .mnb-row { column-gap:5px }
+}
+@container mnb (min-width:1000px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing .mnb-lead .mnb-title { font-size:28px; line-height:1.38 }
+}
+@container mnb (max-width:900px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filters { width:100%; margin:0 }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filter { flex:auto; padding-inline:6px; gap:4px }
+}
+@container mnb (width < 860px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-day + .mnb-day { margin-top:clamp(14px,2.2cqi,24px) }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-day-title {
+    padding:8px var(--mnb-pad); background:color-mix(in srgb,var(--mnb-bg) 65%,white);
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line {
+    grid-template-columns:fit-content(60%) minmax(92px,1fr); gap:5px 12px;
+    min-height:44px; padding:9px var(--mnb-pad);
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-title {
+    grid-column:1/-1; white-space:normal; word-break:keep-all;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-line .mnb-label { gap:5px }
+}
+@container mnb (width < 620px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filters {
+    display:grid; grid-template-columns:1fr 1fr 1.32fr;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filter { font-size:12px; padding-inline:2px }
+}
+@container mnb (width < 560px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-panel { --mnb-pad:16px }
+  /* 공통 판 간격 16px 중 6px을 되돌린다. 위 카드와 10px 은 떨어져 보인다. */
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-period {
+    min-height:44px; grid-template-columns:1fr auto; font-size:12px; line-height:18px;
+    gap:0 6px; margin-block:-6px 0;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-period:empty { background-size:138px 13px,36px 36px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-range { font-size:13px; align-self:end }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-update { grid-column:1; align-self:start; text-align:left }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-refresh {
+    grid-area:1/2/3/3; height:44px; width:44px; border:4px solid transparent;
+    background-clip:padding-box; border-radius:12px; box-shadow:inset 0 0 0 1px var(--mnb-line);
+    outline-offset:-2px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-refresh:hover {
+    border-color:transparent; box-shadow:inset 0 0 0 1px var(--mnb-edge);
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jumps {
+    display:flex; justify-content:space-between; min-height:40px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jumps:empty {
+    background:repeating-linear-gradient(to right,var(--mnb-line) 0 21%,transparent 21% 26%) left center / 100% 12px no-repeat;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jump {
+    display:flex; justify-content:center; align-items:center; min-height:40px; min-width:40px;
+    font-size:13px; font-weight:600; white-space:nowrap; outline-offset:-2px;
+  }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jump:is(:hover,:focus-visible) { color:var(--mnb-blue) }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jump .mnb-label { gap:5px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jump .mnb-label::before { width:7px; height:7px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-archive-head { gap:10px; padding-block:12px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-span { font-size:12px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-clear { font-size:12px; gap:4px; padding-inline:7px; margin-left:auto }
+}
+@container mnb (max-width:430px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-word { font-size:13px; padding-inline:3px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend { column-gap:12px }
+}
+@container mnb (max-width:340px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-panel { --mnb-pad:12px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jump { font-size:12px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-marketing .mnb-lead { padding-block:12px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend .mnb-label { gap:4px }
+}
+@container mnb (max-width:295px) {
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-legend { grid-template-columns:1fr }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-chart .mnb-date { white-space:normal; text-align:center }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-filters { grid-template-columns:1fr 1fr }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jumps { overflow-x:auto; gap:10px }
+  :is(#mi-admin,#mi-clean,body) .mnb-root .mnb-jump { flex:none }
+}

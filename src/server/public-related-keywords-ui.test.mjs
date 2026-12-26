@@ -48,7 +48,7 @@ const privateBaseline = Object.freeze({
   // 2026-12-26 네이버 API HUB 검색 한도 변경 대응(네이버 클라우드 공지 2366, 대표 승인 "추천대로 배포"): 키워드 조회 콘텐츠 칸이
   // 총 건수 '200건 이상'·'검색 상위 N개 중 최근 30일'·'관련 질문 없음'을 적게 되어 인라인 스크립트가 바뀌었다.
   // 이전 값 76fcbbbbaa77af1f71df61c564ea32b3d4b541b9e9384bc080be1312b028f5b3.
-  clientInline: ["cf6083091bc3c45f7a8c3942e9dde3fc456974d295ce6773873b6631997c6f25"],
+  clientInline: ["3273ffd485964a479ec3cabe8bb3f4c5a34995f7104f1aeb6bc20e0fa04a0341"],
   clientRelatedView: "5091beda36875524aab52f97eeac425fe7bc60530eb84b572983974e31f89822",
 });
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");

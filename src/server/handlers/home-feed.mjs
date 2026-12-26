@@ -34,7 +34,9 @@ const HANDLER_BUDGET_MS = 15000; // 화면 miFetch 기본 타임아웃(20초)보
 const VOLUME_KEYWORD_LIMIT = 20; // 비용 보호: 검색량 조회는 최대 20개
 const KEYWORD_NEWS_LIMIT = 6;
 const NEWS_ITEMS_PER_QUERY = 30; // 2027-01-25 부터는 naver-search-limits 가 20 으로 줄여 보낸다(네이버 공지 2366)
-const NEWS_CONCURRENCY = 4; // 검색 API 초당 20건 상한 아래로. 묻는 횟수는 그대로다
+const NEWS_CONCURRENCY = 6; // 17개를 한꺼번에 보내지 않는다(초당 상한은 naver-search-limits 가 따로 지킨다). 묻는 횟수는 그대로다
+const NEWS_BATCH_BUDGET_MS = 8000; // 이 시간이 지나면 아직 안 보낸 검색은 보내지 않는다(네이버가 느려도 화면 15초 안에 끝나게)
+const NEWS_RETRY_HOLD_MS = 10 * 60 * 1000; // 기사를 못 모았으면 10분은 다시 묻지 않는다(화면을 열 때마다 17건씩 나가지 않게)
 const DATALAB_GROUP_LIMIT = 5; // 데이터랩은 keywordGroups 5개를 넘기면 400
 const SEARCHAD_CONCURRENCY = 2;
 const SEARCHAD_GAP_MS = 120;
@@ -79,6 +81,7 @@ const LIST_ITEM_LIMIT = 3;
 // 모듈 스코프 메모리 캐시. 마이그레이션·캐시 테이블 없이 인스턴스 수명 동안만 산다.
 const TRIAL_SAMPLE_METRICS_SCOPE = "trial-sample";
 const newsCache = new Map();
+let newsRetryAt = 0;
 const metricCache = new Map();
 
 function cacheRead(store, key, ttlMs, nowMs) {
@@ -96,6 +99,7 @@ function cacheWrite(store, key, value, nowMs) {
 export function resetHomeFeedCaches() {
   newsCache.clear();
   metricCache.clear();
+  newsRetryAt = 0;
 }
 
 // ── 순수 함수: 문자열·기사 ────────────────────────────────────────
@@ -467,12 +471,16 @@ async function loadNewsSection(config, nowMs) {
   const cacheKey = "market-news";
   const cached = cacheRead(newsCache, cacheKey, NEWS_CACHE_TTL_MS, nowMs);
   if (cached.fresh) return cached.fresh;
+  if (nowMs < newsRetryAt) return cached.stale || { ok: false, reason: "news_retry_wait" };
   try {
-    // 17개를 한꺼번에 보내지 않고 4개씩 보낸다(초당 20건 상한). 결과 순서는 질의 순서 그대로다.
+    // 17개를 한꺼번에 보내지 않고 6개씩 보낸다. 결과 순서는 질의 순서 그대로다.
+    const batchStartedAt = Date.now();
     const groups = [NAVER_NEWS_QUERIES, COUPANG_NEWS_QUERIES, ELEVENST_NEWS_QUERIES, GMARKET_NEWS_QUERIES];
     const jobs = groups.flatMap((queries, group) => queries.map((query) => ({ group, query })));
     const answers = await mapWithLimit(jobs, NEWS_CONCURRENCY, ({ query }) => (
-      searchNews(config, query, NEWS_ITEMS_PER_QUERY, nowMs).catch(() => [])
+      Date.now() - batchStartedAt > NEWS_BATCH_BUDGET_MS
+        ? []
+        : searchNews(config, query, NEWS_ITEMS_PER_QUERY, nowMs).catch(() => [])
     ));
     const [naverGroups, coupangGroups, elevenstGroups, gmarketGroups] = groups.map((_, group) => (
       answers.filter((_, index) => jobs[index].group === group)
@@ -483,7 +491,10 @@ async function loadNewsSection(config, nowMs) {
     const gmarket = buildBrandSection("gmarket", gmarketGroups, nowMs);
     // 합본(11번가 · G마켓): 홈 패널·로그인 화면 칸용. 추가 호출 없이 같은 결과를 다시 거른다.
     const openmarket = buildBrandSection("openmarket", [...elevenstGroups, ...gmarketGroups], nowMs);
-    if (!naver.count7d && !coupang.count7d && !openmarket.count7d && cached.stale) return cached.stale;
+    if (!naver.count7d && !coupang.count7d && !openmarket.count7d) {
+      newsRetryAt = nowMs + NEWS_RETRY_HOLD_MS;
+      if (cached.stale) return cached.stale;
+    }
     return cacheWrite(newsCache, cacheKey, {
       ok: true,
       updatedAt: new Date(nowMs).toISOString(),
@@ -494,6 +505,7 @@ async function loadNewsSection(config, nowMs) {
       gmarket,
     }, nowMs);
   } catch (error) {
+    newsRetryAt = nowMs + NEWS_RETRY_HOLD_MS;
     if (cached.stale) return cached.stale;
     return { ok: false, reason: String(error?.message || "news_unavailable") };
   }
@@ -720,7 +732,7 @@ async function loadKeywordArticles(config, keywords, nowMs, deadlineMs) {
           publishedMs: Date.parse(item?.pubDate || ""),
         }))
         .find((item) => item.title
-          && (!needsKeyword || `${item.title}${item.description}`.replace(/\s+/g, "").toLowerCase().includes(compactKeyword))
+          && (!needsKeyword || [item.title, item.description].some((text) => String(text || "").replace(/\s+/g, "").toLowerCase().includes(compactKeyword)))
           && isWithinWindow(item.publishedMs, nowMs)
           && !COMMERCE_EXCLUDE_RE.test(`${item.title} ${item.description}`));
       if (!match) continue;

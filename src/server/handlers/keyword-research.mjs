@@ -244,7 +244,7 @@ async function loadContentMarket(config, keyword, nowMs) {
         recent30d: recent ? countRecentPostdates(recent.payload?.items, nowMs) : null,
         // 날짜순이 막히면 '관련도 상위 N개 중 최근 30일 글 수' 다. 화면이 그 말로 적는다.
         ...(recent && recent.sent.get("sort") !== "date"
-          ? { recentSort: "sim", recentSample: Number(recent.sent.get("display")) || null }
+          ? { recentSort: "sim", recentSample: Array.isArray(recent.payload?.items) ? recent.payload.items.length : 0 }
           : {}),
       }
       : null,

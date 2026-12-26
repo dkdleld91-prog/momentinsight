@@ -25257,7 +25257,8 @@
         // 2027-01-25 부터 네이버가 총 건수를 200 까지만 주고 날짜순을 막는다(네이버 클라우드 공지 2366).
         // 그때는 '200건 이상', '검색 상위 N개 중 최근 30일 n개' 로 적는다(서버가 totalCapped·recentSort 로 알린다).
         var researchTotal = function (part) { return part && part.totalCapped ? "200건 이상" : keywordCount(part ? part.total : null, "건"); };
-        var blogSample = content && content.blog && content.blog.recentSort === "sim" ? Number(content.blog.recentSample) || 20 : 0;
+        var blogSample = content && content.blog && content.blog.recentSort === "sim" ? Number(content.blog.recentSample) || 0 : 0;
+        if (content && content.blog && content.blog.recentSort === "sim" && !blogSample) blogRecent = null; // 받은 글이 없으면 '글 총량'만 적는다
         setKeywordText('[data-keyword-content="blog"]', researchTotal(content && content.blog));
         setKeywordText('[data-keyword-content="blogNote"]', blogRecent === null || blogRecent === undefined ? "글 총량" : blogSample
           ? "검색 상위 " + blogSample + "개 중 최근 30일 " + keywordCount(blogRecent, "개")

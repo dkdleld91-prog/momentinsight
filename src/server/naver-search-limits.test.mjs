@@ -14,7 +14,10 @@ import {
 } from "./naver-search-limits.mjs";
 import { naverApiProviderConfig } from "./naver-api-hub.mjs";
 import { createOpenNewsLoader } from "./public-open-news.mjs";
-import { loadPublicMarketNews } from "./handlers/home-feed.mjs";
+import {
+  COUPANG_NEWS_QUERIES, NAVER_NEWS_QUERIES, OPENMARKET_NEWS_QUERIES, loadPublicMarketNews, resetHomeFeedCaches,
+} from "./handlers/home-feed.mjs";
+import { MARKETING_NEWS_QUERIES } from "./public-open-news.mjs";
 import { handleKeywordResearchRequest } from "./handlers/keyword-research.mjs";
 
 const HUB_ENV = { NAVER_API_HUB_MODE: "hub", NAVER_API_HUB_CLIENT_ID: "hub-test-id", NAVER_API_HUB_CLIENT_SECRET: "hub-test-secret" };
@@ -58,12 +61,71 @@ test("적용일(2027-01-25 0시 한국 시간) 전에는 지금 요청 그대로
   assert.equal(plainNewsQuery('"쿠팡" "셀러"'), "쿠팡 셀러");
 });
 
-test("200 에 닿은 총 건수는 적용 뒤에만 '더 많을 수 있음'으로 본다", () => {
+test("총 건수가 정확히 200 일 때만, 적용 뒤에만 '더 많을 수 있음'으로 본다", () => {
   resetSearchLimitsForTest();
   assert.equal(searchTotalCapped(200, BEFORE), false);
   assert.equal(searchTotalCapped(200, AFTER), true);
   assert.equal(searchTotalCapped(199, AFTER), false);
+  assert.equal(searchTotalCapped(756, AFTER), false); // 200 을 넘는 값은 상한에 걸리지 않은 실제 값
   assert.equal(searchTotalCapped(null, AFTER), false);
+});
+
+test("다른 요청이 먼저 규칙을 익혀도, 옛 값으로 나갔다가 거절된 요청은 고쳐서 다시 보낸다", async () => {
+  resetSearchLimitsForTest();
+  const fetchImpl = async (url) => {
+    const target = new URL(url);
+    if (target.searchParams.get("sort") === "date") {
+      await new Promise((resolve) => setTimeout(resolve, target.pathname.endsWith("/kin") ? 30 : 1));
+      return new Response("{}", { status: 400 });
+    }
+    return Response.json({ total: 3, items: [] });
+  };
+  const [blog, kin] = await Promise.all([
+    fetchHubSearch(config, "blog", new URLSearchParams({ query: "원두", display: "100", sort: "date" }), { fetchImpl, nowMs: BEFORE }),
+    fetchHubSearch(config, "kin", new URLSearchParams({ query: "원두", display: "2", sort: "date" }), { fetchImpl, nowMs: BEFORE }),
+  ]);
+  assert.equal(blog.response.ok, true);
+  assert.equal(kin.response.ok, true);
+  assert.equal(kin.params.has("sort"), false);
+});
+
+test("여러 번 고쳐서 성공하면 마지막에 고친 것 하나만 익힌다", async () => {
+  resetSearchLimitsForTest();
+  const fetchImpl = async (url) => (new URL(url).searchParams.get("query").includes('"')
+    ? new Response("{}", { status: 400 })
+    : Response.json({ items: [] }));
+  const result = await fetchHubSearch(config, "news", new URLSearchParams({ query: '"쿠팡" 수수료', display: "100" }), { fetchImpl, nowMs: BEFORE });
+  assert.equal(result.response.ok, true);
+  assert.equal(plainNewsActive(), true);
+  assert.equal(searchLimitsActive(BEFORE), false); // 20개로 줄인 것은 원인이 아니었다 → 뉴스를 미리 줄이지 않는다
+});
+
+test("고친 요청이 200 이어도 본문이 깨졌으면 익히지 않는다", async () => {
+  resetSearchLimitsForTest();
+  const fetchImpl = async (url) => (Number(new URL(url).searchParams.get("display")) > 20
+    ? new Response("{}", { status: 400 })
+    : new Response("{\"items\": [", { status: 200 }));
+  await fetchHubSearch(config, "blog", new URLSearchParams({ query: "원두", display: "100" }), { fetchImpl, nowMs: BEFORE });
+  assert.equal(searchLimitsActive(BEFORE), false);
+});
+
+test("새 규칙에서는 한 서버가 1초에 15건까지만 보낸다(네이버 상한 20)", async () => {
+  resetSearchLimitsForTest();
+  const starts = [];
+  const fetchImpl = async () => { starts.push(Date.now()); return Response.json({ items: [] }); };
+  await Promise.all(Array.from({ length: 20 }, () => (
+    fetchHubSearch(config, "news", new URLSearchParams({ query: "쿠팡", display: "20" }), { fetchImpl, nowMs: AFTER })
+  )));
+  assert.equal(starts.length, 20);
+  const first = starts[0];
+  assert.ok(starts.filter((at) => at - first < 1000).length <= 15, "첫 1초에 15건을 넘겼다");
+  // 적용 전에는 기다리지 않는다(지금 동작 그대로)
+  resetSearchLimitsForTest();
+  const quick = Date.now();
+  await Promise.all(Array.from({ length: 20 }, () => (
+    fetchHubSearch(config, "news", new URLSearchParams({ query: "쿠팡", display: "20" }), { fetchImpl, nowMs: BEFORE })
+  )));
+  assert.ok(Date.now() - quick < 500);
 });
 
 test("적용 전에 네이버가 400 으로 거절하면 고쳐서 한 번 더 보내고, 성공했을 때만 새 규칙을 익힌다", async () => {
@@ -151,12 +213,14 @@ test("첫 화면 뉴스는 적용 뒤 한 번에 20개만 묻고 묻는 횟수�
     },
   });
   await loader();
-  assert.ok(displays.length > 0);
+  const queries = NAVER_NEWS_QUERIES.length + COUPANG_NEWS_QUERIES.length + OPENMARKET_NEWS_QUERIES.length + MARKETING_NEWS_QUERIES.length;
+  assert.equal(displays.length, queries); // 묻는 횟수는 질의 수 그대로
   assert.deepEqual([...new Set(displays)], ["20"]);
 });
 
-test("로그인 화면 뉴스(home-feed)는 적용 뒤 20개씩, 한 번에 4개까지만 묻는다", async () => {
+test("로그인 화면 뉴스(home-feed)는 적용 뒤 20개씩, 한 번에 6개까지만 묻는다", async () => {
   resetSearchLimitsForTest();
+  resetHomeFeedCaches();
   const displays = [];
   let active = 0;
   let peak = 0;
@@ -169,7 +233,39 @@ test("로그인 화면 뉴스(home-feed)는 적용 뒤 20개씩, 한 번에 4개
   }, () => loadPublicMarketNews(AFTER)));
   assert.equal(displays.length, 17);
   assert.deepEqual([...new Set(displays)], ["20"]);
-  assert.ok(peak <= 4, `동시 ${peak}개`);
+  assert.ok(peak <= 6, `동시 ${peak}개`);
+});
+
+test("로그인 화면 뉴스를 못 모아 예전 기사로 답할 때는 10분 동안 다시 묻지 않는다(화면 열 때마다 17건씩 나가지 않게)", async () => {
+  resetSearchLimitsForTest();
+  resetHomeFeedCaches();
+  let calls = 0;
+  let failing = false;
+  const item = {
+    title: "쿠팡 판매자 수수료 체계 손본다",
+    description: "셀러 수수료 정산 이야기",
+    link: "https://news.example.com/coupang-fee",
+    originallink: "https://news.example.com/coupang-fee",
+    pubDate: new Date(AFTER - 2 * 3_600_000).toUTCString(),
+  };
+  await withEnv(HUB_ENV, () => withFetch(async () => {
+    calls += 1;
+    return failing ? new Response("{}", { status: 500 }) : Response.json({ items: [item] });
+  }, async () => {
+    const first = await loadPublicMarketNews(AFTER);
+    assert.equal(calls, 17);
+    assert.ok(first.coupang.count7d >= 1);
+    failing = true;
+    const stale = await loadPublicMarketNews(AFTER + 61 * 60_000); // 1시간이 지나 다시 묻지만 모두 실패 → 예전 기사
+    assert.equal(calls, 34);
+    assert.ok(stale.coupang.count7d >= 1);
+    await loadPublicMarketNews(AFTER + 62 * 60_000);
+    await loadPublicMarketNews(AFTER + 70 * 60_000);
+    assert.equal(calls, 34); // 10분 안에는 다시 묻지 않는다
+    await loadPublicMarketNews(AFTER + 72 * 60_000);
+    assert.equal(calls, 51);
+  }));
+  resetHomeFeedCaches();
 });
 
 test("키워드 조회 콘텐츠 칸: 날짜순이 막히면 '상위 20개 중' 표시값과 200 상한 표식을 준다", async () => {
@@ -192,7 +288,7 @@ test("키워드 조회 콘텐츠 칸: 날짜순이 막히면 '상위 20개 중' 
   assert.equal(content.blog.total, 200);
   assert.equal(content.blog.totalCapped, true); // 거절로 새 규칙을 익힌 뒤라 적용일 전이라도 상한으로 본다
   assert.equal(content.blog.recentSort, "sim");
-  assert.equal(content.blog.recentSample, 20);
+  assert.equal(content.blog.recentSample, 1); // 실제로 받은 글 수(요청 상한 20 이 아니라)
   assert.equal(content.blog.recent30d, 1);
   assert.equal(content.cafe.totalCapped, true);
   assert.equal(content.kin.questionsSort, "sim");

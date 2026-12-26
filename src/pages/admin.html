@@ -25254,16 +25254,22 @@
         }
         var blogTotal = content && content.blog ? content.blog.total : null;
         var blogRecent = content && content.blog ? content.blog.recent30d : null;
-        setKeywordText('[data-keyword-content="blog"]', keywordCount(blogTotal, "건"));
-        setKeywordText('[data-keyword-content="blogNote"]', blogRecent === null || blogRecent === undefined ? "글 총량" : "최근 30일 " + (blogRecent >= 100 ? "100건 이상" : keywordCount(blogRecent, "건")) + " 발행 · " + (blogRecent >= 100 ? "체험단·리뷰 포화" : blogRecent >= 30 ? "활발" : "여유"));
-        setKeywordText('[data-keyword-content="cafe"]', keywordCount(content && content.cafe ? content.cafe.total : null, "건"));
-        setKeywordText('[data-keyword-content="kin"]', keywordCount(content && content.kin ? content.kin.total : null, "건"));
+        // 2027-01-25 부터 네이버가 총 건수를 200 까지만 주고 날짜순을 막는다(네이버 클라우드 공지 2366).
+        // 그때는 '200건 이상', '검색 상위 N개 중 최근 30일 n개' 로 적는다(서버가 totalCapped·recentSort 로 알린다).
+        var researchTotal = function (part) { return part && part.totalCapped ? "200건 이상" : keywordCount(part ? part.total : null, "건"); };
+        var blogSample = content && content.blog && content.blog.recentSort === "sim" ? Number(content.blog.recentSample) || 20 : 0;
+        setKeywordText('[data-keyword-content="blog"]', researchTotal(content && content.blog));
+        setKeywordText('[data-keyword-content="blogNote"]', blogRecent === null || blogRecent === undefined ? "글 총량" : blogSample
+          ? "검색 상위 " + blogSample + "개 중 최근 30일 " + keywordCount(blogRecent, "개")
+          : "최근 30일 " + (blogRecent >= 100 ? "100건 이상" : keywordCount(blogRecent, "건")) + " 발행 · " + (blogRecent >= 100 ? "체험단·리뷰 포화" : blogRecent >= 30 ? "활발" : "여유"));
+        setKeywordText('[data-keyword-content="cafe"]', researchTotal(content && content.cafe));
+        setKeywordText('[data-keyword-content="kin"]', researchTotal(content && content.kin));
         var kinList = root.querySelector('[data-keyword-content="kinList"]');
         if (kinList) {
           var questions = content && content.kin && Array.isArray(content.kin.questions) ? content.kin.questions : [];
           kinList.innerHTML = questions.map(function (question) {
             return '<a href="' + escapeHtml(question.link || "#") + '" target="_blank" rel="noopener">' + escapeHtml(question.title || "") + "</a>";
-          }).join("") || '<span class="mi-research-note">최근 질문 없음</span>';
+          }).join("") || '<span class="mi-research-note">' + (content && content.kin && content.kin.questionsSort === "sim" ? "관련 질문 없음" : "최근 질문 없음") + '</span>';
         }
         if (state) state.textContent = (bids || depth) && content ? "확인됨" : (bids || depth || content) ? "일부 확인" : "확인 필요";
         card.hidden = false;

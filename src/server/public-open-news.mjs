@@ -4,7 +4,8 @@
 // 기사 제목·매체·날짜·주소만 내보낸다. 광고주·순위·데이터랩 자료는 읽지 않는다.
 //
 // ★ 마케팅 기사 규칙을 고칠 때: 아래 "마케팅·광고 규칙" 의 낱말 표만 바꾸고 public-open-news.test.mjs 의 제목 표에 예를 더한다.
-import { naverApiProviderConfig, naverSearchRequest } from "./naver-api-hub.mjs";
+import { naverApiProviderConfig } from "./naver-api-hub.mjs";
+import { fetchHubSearch } from "./naver-search-limits.mjs";
 import {
   COUPANG_NEWS_QUERIES, NAVER_NEWS_QUERIES, OPENMARKET_NEWS_QUERIES,
   articleTopic, buildBrandSection, dedupeKey, isWithinWindow, sourceHost, stripHtml, titleTokens,
@@ -14,7 +15,8 @@ const DAY_MS = 24 * 60 * 60_000;
 const WINDOW_DAYS = 14; // 화면은 최근 7일을 앞에, 그 앞 7일을 '지난 기사'에 쓴다(대표 2026-12-25 "뉴스는 더 길게")
 const MAX_ARTICLES = 300; // 넘으면 최신 300건만 내보내고 truncated: true 를 붙인다(화면은 받은 첫날부터라고 적는다)
 const MAX_PER_SECTION = 200; // 제목 비교 상한: 분류마다 최신 200건
-const ITEMS_PER_QUERY = 100; // 네이버 뉴스 검색의 한 번 최대. 묻는 횟수는 그대로 두고 한 번에 더 받는다
+const ITEMS_PER_QUERY = 100; // 네이버 뉴스 검색의 한 번 최대. 묻는 횟수는 그대로 두고 한 번에 더 받는다.
+// 2027-01-25 부터는 naver-search-limits 가 20 으로 줄여 보낸다(네이버 공지 2366: display 최대 20). 묻는 횟수는 그대로다.
 const CONCURRENCY = 4;
 const QUERY_TIMEOUT_MS = 4_000;
 const TOTAL_TIMEOUT_MS = 9_000; // 거르기까지 10초 안에 끝나게 검색은 9초에서 끊는다
@@ -210,15 +212,14 @@ function sectionEntries({ group, pick }, items, nowMs) {
 }
 
 // ── 모으기 ───────────────────────────────────────────────────────
-async function searchNews(config, query, fetchImpl, stopSignal) {
+async function searchNews(config, query, fetchImpl, stopSignal, nowMs) {
   const params = new URLSearchParams({ query, sort: "sim", display: String(ITEMS_PER_QUERY), start: "1" });
-  const request = naverSearchRequest(config, "news", params);
   const controller = new AbortController();
   const abort = () => controller.abort();
   const timer = setTimeout(abort, QUERY_TIMEOUT_MS);
   stopSignal.addEventListener("abort", abort, { once: true });
   try {
-    const response = await fetchImpl(request.url, { headers: request.headers, signal: controller.signal });
+    const { response } = await fetchHubSearch(config, "news", params, { fetchImpl, signal: controller.signal, nowMs });
     if (!response.ok) {
       response.body?.cancel().catch(() => {}); // 기다리지 않는다: 본문 정리가 늦어져도 나머지 검색을 막지 않게
       throw new Error(`http_${response.status}`);
@@ -241,7 +242,7 @@ function failureReason(error) {
 
 // 분류마다 검색어별 결과. 못 받은 검색어는 null 이다.
 // 429 를 하나라도 받거나 10초가 지나면, 아직 안 보낸 검색은 버리고 보내 둔 검색은 끊는다.
-async function searchAll(config, fetchImpl) {
+async function searchAll(config, fetchImpl, nowMs) {
   const jobs = SECTIONS.flatMap(({ group, queries }) => queries.map((query, index) => ({ group, query, index })));
   const results = new Map(SECTIONS.map(({ group, queries }) => [group, queries.map(() => null)]));
   const reasons = new Set();
@@ -251,7 +252,7 @@ async function searchAll(config, fetchImpl) {
     while (jobs.length && !stop.signal.aborted) {
       const job = jobs.shift();
       try {
-        results.get(job.group)[job.index] = await searchNews(config, job.query, fetchImpl, stop.signal);
+        results.get(job.group)[job.index] = await searchNews(config, job.query, fetchImpl, stop.signal, nowMs);
       } catch (error) {
         const reason = failureReason(error);
         if (stop.signal.aborted && reason !== "http_429") return; // 멈춘 까닭은 이미 적었다
@@ -279,7 +280,7 @@ export function createOpenNewsLoader({ env = process.env, fetchImpl = globalThis
     let report;
     cacheControl = OPEN_NEWS_CACHE.retrying; // 끝까지 가지 못하면 이 값으로 남는다
     try {
-      const { results, reasons } = await searchAll(naverApiProviderConfig(env), fetchImpl);
+      const { results, reasons } = await searchAll(naverApiProviderConfig(env), fetchImpl, startedAt);
       const limited = reasons.includes("http_429");
       if (limited) holdMs = LIMITED_HOLD_MS; // 아래에서 오류가 나도 10분은 쉰다
       const next = new Map(sections);

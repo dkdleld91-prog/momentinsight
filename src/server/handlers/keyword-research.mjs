@@ -8,7 +8,8 @@
 // 섹션별로 독립 실패({ ok: false, reason })하고, 키워드당 24시간 메모리 캐시로 호출을 줄인다.
 import crypto from "node:crypto";
 
-import { naverApiProviderConfig, naverSearchRequest } from "../naver-api-hub.mjs";
+import { naverApiProviderConfig } from "../naver-api-hub.mjs";
+import { fetchHubSearch, searchTotalCapped } from "../naver-search-limits.mjs";
 
 const SEARCHAD_BASE_URL = "https://api.searchad.naver.com";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -188,15 +189,16 @@ async function loadBids(env, keyword) {
 }
 
 // ── 네이버 검색 API(블로그·카페·지식iN) ─────────────────────────
-async function searchTotal(config, resource, keyword, params = {}) {
+// 2027-01-25 부터 display 최대 20 · sort=date 없음 · total 은 200 까지(네이버 공지 2366). 바뀐 요청값은 naver-search-limits 가 정하고,
+// 여기서는 실제로 보낸 값(sent)을 함께 돌려 화면이 '최근 30일'·'최근 질문'을 맞는 말로 적게 한다.
+async function searchTotal(config, resource, keyword, params = {}, nowMs = Date.now()) {
   const query = new URLSearchParams({ query: keyword, display: "1", ...params });
-  const request = naverSearchRequest(config, resource, query);
   const guard = withTimeout(FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(request.url, { headers: request.headers, signal: guard.signal });
+    const { response, params: sent } = await fetchHubSearch(config, resource, query, { signal: guard.signal, nowMs });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`${resource}_http_${response.status}`);
-    return payload;
+    return { payload, sent };
   } finally {
     guard.done();
   }
@@ -218,23 +220,39 @@ function stripTags(value) {
 
 async function loadContentMarket(config, keyword, nowMs) {
   const [blog, blogRecent, cafe, kin] = await Promise.allSettled([
-    searchTotal(config, "blog", keyword),
-    searchTotal(config, "blog", keyword, { display: "100", sort: "date" }),
-    searchTotal(config, "cafearticle", keyword),
-    searchTotal(config, "kin", keyword, { display: String(KIN_QUESTION_LIMIT), sort: "date" }),
+    searchTotal(config, "blog", keyword, {}, nowMs),
+    searchTotal(config, "blog", keyword, { display: "100", sort: "date" }, nowMs),
+    searchTotal(config, "cafearticle", keyword, {}, nowMs),
+    searchTotal(config, "kin", keyword, { display: String(KIN_QUESTION_LIMIT), sort: "date" }, nowMs),
   ]);
   const value = (settled) => (settled.status === "fulfilled" ? settled.value : null);
-  const blogPayload = value(blog);
-  const cafePayload = value(cafe);
-  const kinPayload = value(kin);
+  const blogPayload = value(blog)?.payload || null;
+  const cafePayload = value(cafe)?.payload || null;
+  const kinPayload = value(kin)?.payload || null;
+  const recent = value(blogRecent);
   if (!blogPayload && !cafePayload && !kinPayload) return { ok: false, reason: "search_unavailable" };
+  // total 이 200 에 닿았으면 실제로는 더 많다(2027-01-25 부터 네이버가 200 까지만 준다) → totalCapped 로 알린다.
+  const totalOf = (payload) => {
+    const total = numberOrNull(payload.total);
+    return searchTotalCapped(total, nowMs) ? { total, totalCapped: true } : { total };
+  };
   return {
     ok: true,
-    blog: blogPayload ? { total: numberOrNull(blogPayload.total), recent30d: value(blogRecent) ? countRecentPostdates(value(blogRecent).items, nowMs) : null } : null,
-    cafe: cafePayload ? { total: numberOrNull(cafePayload.total) } : null,
+    blog: blogPayload
+      ? {
+        ...totalOf(blogPayload),
+        recent30d: recent ? countRecentPostdates(recent.payload?.items, nowMs) : null,
+        // 날짜순이 막히면 '관련도 상위 N개 중 최근 30일 글 수' 다. 화면이 그 말로 적는다.
+        ...(recent && recent.sent.get("sort") !== "date"
+          ? { recentSort: "sim", recentSample: Number(recent.sent.get("display")) || null }
+          : {}),
+      }
+      : null,
+    cafe: cafePayload ? totalOf(cafePayload) : null,
     kin: kinPayload
       ? {
-        total: numberOrNull(kinPayload.total),
+        ...totalOf(kinPayload),
+        ...(value(kin).sent.get("sort") !== "date" ? { questionsSort: "sim" } : {}),
         questions: (Array.isArray(kinPayload.items) ? kinPayload.items : []).slice(0, KIN_QUESTION_LIMIT).map((item) => ({ title: stripTags(item?.title), link: String(item?.link || "") })),
       }
       : null,

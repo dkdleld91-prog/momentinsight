@@ -602,6 +602,6 @@ test("원자료가 한 건도 없거나 모양이 다르거나 열쇠가 없으�
 
 test("순위·데이터랩·세션 모듈을 직접 가져오지 않는다", () => {
   const source = fs.readFileSync(new URL("./public-open-news.mjs", import.meta.url), "utf8");
-  assert.deepEqual([...source.matchAll(/from "([^"]+)"/gu)].map((match) => match[1]), ["./naver-api-hub.mjs", "./handlers/home-feed.mjs"]);
+  assert.deepEqual([...source.matchAll(/from "([^"]+)"/gu)].map((match) => match[1]), ["./naver-api-hub.mjs", "./naver-search-limits.mjs", "./handlers/home-feed.mjs"]);
   assert.doesNotMatch(source, /naverDatalabRequest|supabase/iu);
 });

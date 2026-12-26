@@ -45,7 +45,10 @@ const privateBaseline = Object.freeze({
   // 이전 값 18ca56a164927f02c7cf1413ea6867f9be0c8d38c65b77a851af7d41bdad3a94.
   // 2026-12-26 통일 디자인(대표 승인): 체험 안내 문구 한 줄만 바뀌었다('뉴스 전체 보기'는 이제 모두 열려 있어 안내에서 뺌).
   // 이전 값 e4f2a9cc1dc3bfc17d69c77ea9f7759eb1a2531f28b762b84ec8942bd405b722.
-  clientInline: ["76fcbbbbaa77af1f71df61c564ea32b3d4b541b9e9384bc080be1312b028f5b3"],
+  // 2026-12-26 네이버 API HUB 검색 한도 변경 대응(네이버 클라우드 공지 2366, 대표 승인 "추천대로 배포"): 키워드 조회 콘텐츠 칸이
+  // 총 건수 '200건 이상'·'검색 상위 N개 중 최근 30일'·'관련 질문 없음'을 적게 되어 인라인 스크립트가 바뀌었다.
+  // 이전 값 76fcbbbbaa77af1f71df61c564ea32b3d4b541b9e9384bc080be1312b028f5b3.
+  clientInline: ["cf6083091bc3c45f7a8c3942e9dde3fc456974d295ce6773873b6631997c6f25"],
   clientRelatedView: "5091beda36875524aab52f97eeac425fe7bc60530eb84b572983974e31f89822",
 });
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");

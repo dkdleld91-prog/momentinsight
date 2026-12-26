@@ -16,8 +16,8 @@ import {
   naverApiErrorMessage,
   naverApiProviderConfig,
   naverDatalabRequest,
-  naverSearchRequest,
 } from "../naver-api-hub.mjs";
+import { fetchHubSearch, mapWithLimit, plainNewsActive, searchLimitsActive } from "../naver-search-limits.mjs";
 import { RANK_NEVER_FOUND_MIN_CHECKS } from "../naver-rank-requeue.mjs";
 import { datalabAllowedForRole } from "../datalab-access.mjs";
 import { trialSampleRankRows } from "../trial-sample-trackers.mjs";
@@ -33,6 +33,8 @@ const HANDLER_BUDGET_MS = 15000; // 화면 miFetch 기본 타임아웃(20초)보
 
 const VOLUME_KEYWORD_LIMIT = 20; // 비용 보호: 검색량 조회는 최대 20개
 const KEYWORD_NEWS_LIMIT = 6;
+const NEWS_ITEMS_PER_QUERY = 30; // 2027-01-25 부터는 naver-search-limits 가 20 으로 줄여 보낸다(네이버 공지 2366)
+const NEWS_CONCURRENCY = 4; // 검색 API 초당 20건 상한 아래로. 묻는 횟수는 그대로다
 const DATALAB_GROUP_LIMIT = 5; // 데이터랩은 keywordGroups 5개를 넘기면 400
 const SEARCHAD_CONCURRENCY = 2;
 const SEARCHAD_GAP_MS = 120;
@@ -448,12 +450,11 @@ function withTimeout(ms) {
   return { signal: controller.signal, done: () => clearTimeout(timer) };
 }
 
-async function searchNews(config, query, display) {
+async function searchNews(config, query, display, nowMs = Date.now()) {
   const params = new URLSearchParams({ query, sort: "sim", display: String(display), start: "1" });
-  const apiRequest = naverSearchRequest(config, "news", params);
   const guard = withTimeout(NEWS_FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(apiRequest.url, { headers: apiRequest.headers, signal: guard.signal });
+    const { response } = await fetchHubSearch(config, "news", params, { signal: guard.signal, nowMs });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(naverApiErrorMessage(payload, `HTTP ${response.status}`));
     return Array.isArray(payload?.items) ? payload.items : [];
@@ -467,12 +468,15 @@ async function loadNewsSection(config, nowMs) {
   const cached = cacheRead(newsCache, cacheKey, NEWS_CACHE_TTL_MS, nowMs);
   if (cached.fresh) return cached.fresh;
   try {
-    const [naverGroups, coupangGroups, elevenstGroups, gmarketGroups] = await Promise.all([
-      Promise.all(NAVER_NEWS_QUERIES.map((query) => searchNews(config, query, 30).catch(() => []))),
-      Promise.all(COUPANG_NEWS_QUERIES.map((query) => searchNews(config, query, 30).catch(() => []))),
-      Promise.all(ELEVENST_NEWS_QUERIES.map((query) => searchNews(config, query, 30).catch(() => []))),
-      Promise.all(GMARKET_NEWS_QUERIES.map((query) => searchNews(config, query, 30).catch(() => []))),
-    ]);
+    // 17개를 한꺼번에 보내지 않고 4개씩 보낸다(초당 20건 상한). 결과 순서는 질의 순서 그대로다.
+    const groups = [NAVER_NEWS_QUERIES, COUPANG_NEWS_QUERIES, ELEVENST_NEWS_QUERIES, GMARKET_NEWS_QUERIES];
+    const jobs = groups.flatMap((queries, group) => queries.map((query) => ({ group, query })));
+    const answers = await mapWithLimit(jobs, NEWS_CONCURRENCY, ({ query }) => (
+      searchNews(config, query, NEWS_ITEMS_PER_QUERY, nowMs).catch(() => [])
+    ));
+    const [naverGroups, coupangGroups, elevenstGroups, gmarketGroups] = groups.map((_, group) => (
+      answers.filter((_, index) => jobs[index].group === group)
+    ));
     const naver = buildBrandSection("naver", naverGroups, nowMs);
     const coupang = buildBrandSection("coupang", coupangGroups, nowMs);
     const elevenst = buildBrandSection("elevenst", elevenstGroups, nowMs);
@@ -704,7 +708,10 @@ async function loadKeywordArticles(config, keywords, nowMs, deadlineMs) {
     const items = [];
     for (const keyword of keywords) {
       if (Date.now() > deadlineMs) break;
-      const raw = await searchNews(config, `"${keyword}"`, 10).catch(() => []);
+      const raw = await searchNews(config, `"${keyword}"`, 10, nowMs).catch(() => []);
+      // 따옴표(구문 검색)가 듣지 않을 수 있는 때(2027-01-25 뒤 · 따옴표가 거절된 뒤)는 키워드가 제목·요약에 든 기사만 쓴다.
+      const needsKeyword = searchLimitsActive(nowMs) || plainNewsActive();
+      const compactKeyword = String(keyword || "").replace(/\s+/g, "").toLowerCase();
       const match = raw
         .map((item) => ({
           title: stripHtml(item?.title),
@@ -713,6 +720,7 @@ async function loadKeywordArticles(config, keywords, nowMs, deadlineMs) {
           publishedMs: Date.parse(item?.pubDate || ""),
         }))
         .find((item) => item.title
+          && (!needsKeyword || `${item.title}${item.description}`.replace(/\s+/g, "").toLowerCase().includes(compactKeyword))
           && isWithinWindow(item.publishedMs, nowMs)
           && !COMMERCE_EXCLUDE_RE.test(`${item.title} ${item.description}`));
       if (!match) continue;

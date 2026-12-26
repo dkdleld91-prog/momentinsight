@@ -25270,7 +25270,7 @@
           var questions = content && content.kin && Array.isArray(content.kin.questions) ? content.kin.questions : [];
           kinList.innerHTML = questions.map(function (question) {
             return '<a href="' + escapeHtml(question.link || "#") + '" target="_blank" rel="noopener">' + escapeHtml(question.title || "") + "</a>";
-          }).join("") || '<span class="mi-research-note">' + (content && content.kin && content.kin.questionsSort === "sim" ? "관련 질문 없음" : "최근 질문 없음") + '</span>';
+          }).join("") || '<span class="mi-research-note">' + (!(content && content.kin) ? "질문 확인 못 함" : content.kin.questionsSort === "sim" ? "관련 질문 없음" : "최근 질문 없음") + '</span>';
         }
         if (state) state.textContent = (bids || depth) && content ? "확인됨" : (bids || depth || content) ? "일부 확인" : "확인 필요";
         card.hidden = false;

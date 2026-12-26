@@ -100,16 +100,18 @@ test("여러 번 고쳐서 성공하면 마지막에 고친 것 하나만 익힌
   assert.equal(searchLimitsActive(BEFORE), false); // 20개로 줄인 것은 원인이 아니었다 → 뉴스를 미리 줄이지 않는다
 });
 
-test("고친 요청이 200 이어도 본문이 깨졌으면 익히지 않는다", async () => {
-  resetSearchLimitsForTest();
-  const fetchImpl = async (url) => (Number(new URL(url).searchParams.get("display")) > 20
-    ? new Response("{}", { status: 400 })
-    : new Response("{\"items\": [", { status: 200 }));
-  await fetchHubSearch(config, "blog", new URLSearchParams({ query: "원두", display: "100" }), { fetchImpl, nowMs: BEFORE });
-  assert.equal(searchLimitsActive(BEFORE), false);
+test("고친 요청이 200 이어도 본문이 깨졌거나 오류 코드면 익히지 않는다", async () => {
+  for (const body of ['{"items": [', '{"errorCode":"SE01","errorMessage":"x"}', '{"hello":1}']) {
+    resetSearchLimitsForTest();
+    const fetchImpl = async (url) => (Number(new URL(url).searchParams.get("display")) > 20
+      ? new Response("{}", { status: 400 })
+      : new Response(body, { status: 200 }));
+    await fetchHubSearch(config, "blog", new URLSearchParams({ query: "원두", display: "100" }), { fetchImpl, nowMs: BEFORE });
+    assert.equal(searchLimitsActive(BEFORE), false, body);
+  }
 });
 
-test("새 규칙에서는 한 서버가 1초에 15건까지만 보낸다(네이버 상한 20)", async () => {
+test("새 규칙에서는 한 서버가 1초에 10건까지만 보낸다(네이버 상한 20)", async () => {
   resetSearchLimitsForTest();
   const starts = [];
   const fetchImpl = async () => { starts.push(Date.now()); return Response.json({ items: [] }); };
@@ -118,7 +120,7 @@ test("새 규칙에서는 한 서버가 1초에 15건까지만 보낸다(네이�
   )));
   assert.equal(starts.length, 20);
   const first = starts[0];
-  assert.ok(starts.filter((at) => at - first < 1000).length <= 15, "첫 1초에 15건을 넘겼다");
+  assert.ok(starts.filter((at) => at - first < 1000).length <= 10, "첫 1초에 10건을 넘겼다");
   // 적용 전에는 기다리지 않는다(지금 동작 그대로)
   resetSearchLimitsForTest();
   const quick = Date.now();
@@ -234,6 +236,53 @@ test("로그인 화면 뉴스(home-feed)는 적용 뒤 20개씩, 한 번에 6개
   assert.equal(displays.length, 17);
   assert.deepEqual([...new Set(displays)], ["20"]);
   assert.ok(peak <= 6, `동시 ${peak}개`);
+});
+
+test("로그인 화면 뉴스: 적용일 전에는 지금처럼 17개를 한꺼번에 보낸다", async () => {
+  resetSearchLimitsForTest();
+  resetHomeFeedCaches();
+  let active = 0;
+  let peak = 0;
+  const displays = new Set();
+  await withEnv(HUB_ENV, () => withFetch(async (url) => {
+    displays.add(new URL(String(url)).searchParams.get("display"));
+    peak = Math.max(peak, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    return Response.json({ items: [] });
+  }, () => loadPublicMarketNews(BEFORE)));
+  assert.equal(peak, 17);
+  assert.deepEqual([...displays], ["30"]);
+  resetHomeFeedCaches();
+});
+
+test("로그인 화면 뉴스: 같은 순간 두 화면이 열려도 네이버에는 한 번만 묻는다", async () => {
+  resetSearchLimitsForTest();
+  resetHomeFeedCaches();
+  let calls = 0;
+  await withEnv(HUB_ENV, () => withFetch(async () => {
+    calls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return Response.json({ items: [] });
+  }, () => Promise.all([loadPublicMarketNews(BEFORE), loadPublicMarketNews(BEFORE)])));
+  assert.equal(calls, 17);
+  resetHomeFeedCaches();
+});
+
+test("로그인 화면 뉴스: 처음부터 전부 실패하면 빈 결과를 1시간 남기지 않고 10분 뒤 다시 묻는다", async () => {
+  resetSearchLimitsForTest();
+  resetHomeFeedCaches();
+  let calls = 0;
+  await withEnv(HUB_ENV, () => withFetch(async () => { calls += 1; return new Response("{}", { status: 500 }); }, async () => {
+    const first = await loadPublicMarketNews(BEFORE);
+    assert.equal(first.ok, false);
+    assert.equal(calls, 17);
+    await loadPublicMarketNews(BEFORE + 5 * 60_000);
+    assert.equal(calls, 17);
+    await loadPublicMarketNews(BEFORE + 11 * 60_000);
+    assert.equal(calls, 34);
+  }));
+  resetHomeFeedCaches();
 });
 
 test("로그인 화면 뉴스를 못 모아 예전 기사로 답할 때는 10분 동안 다시 묻지 않는다(화면 열 때마다 17건씩 나가지 않게)", async () => {

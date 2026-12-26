@@ -8,7 +8,7 @@
 // (사용자가 넣은 이상한 키워드 하나 때문에 뉴스 전체가 줄지 않게).
 // 뉴스 따옴표 검색(eBool 로 추정)도 같다: 거절되고, 따옴표를 뺀 요청이 성공할 때만 따옴표를 뺀다.
 // 요청 횟수는 늘리지 않는다. 거절을 받은 요청만 고쳐서 다시 보낸다.
-// 새 규칙이 켜진 뒤에는 이 서버에서 검색 API 를 1초에 15건까지만 보낸다(네이버 상한 초당 20건보다 낮게).
+// 새 규칙이 켜진 뒤에는 이 서버에서 검색 API 를 1초에 10건까지만 보낸다(네이버 상한 초당 20건의 절반 — 서버가 여럿일 수 있다).
 import { naverSearchRequest } from "./naver-api-hub.mjs";
 
 export const HUB_SEARCH_LIMITS_FROM_MS = Date.parse("2027-01-25T00:00:00+09:00");
@@ -16,7 +16,7 @@ export const HUB_SEARCH_DISPLAY_MAX = 20;
 export const HUB_SEARCH_START_MAX = 181;
 export const HUB_SEARCH_TOTAL_CAP = 200;
 
-export const HUB_SEARCH_PER_SECOND = 15;
+export const HUB_SEARCH_PER_SECOND = 10;
 
 const state = { limits: false, plainNews: false };
 const recentStarts = [];
@@ -92,11 +92,11 @@ async function paceHubSearch(nowMs, signal) {
   }
 }
 
-// 고친 요청의 성공은 본문이 제대로 된 JSON 일 때만 믿는다.
+// 고친 요청의 성공은 본문이 검색 결과 모양(items 배열, 오류 코드 없음)일 때만 믿는다.
 async function readableJson(response) {
   try {
     const payload = await response.clone().json();
-    return Boolean(payload && typeof payload === "object");
+    return Boolean(payload && Array.isArray(payload.items) && !payload.errorCode);
   } catch {
     return false;
   }
@@ -108,7 +108,10 @@ export async function fetchHubSearch(config, resource, params, { fetchImpl = glo
   let lastFix = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     // 새 규칙 전에는 기다리는 단계를 아예 거치지 않는다(지금과 같은 순간에 보낸다).
-    if (searchLimitsActive(nowMs)) await paceHubSearch(nowMs, signal);
+    if (searchLimitsActive(nowMs)) {
+      await paceHubSearch(nowMs, signal);
+      current = searchParamsFor(resource, current, nowMs); // 기다리는 사이 다른 요청이 익힌 규칙도 따른다
+    }
     if (signal?.aborted) throw abortError(signal); // 기다리는 사이 끊긴 요청은 보내지 않는다
     const request = naverSearchRequest(config, resource, current);
     const response = await fetchImpl(request.url, { headers: request.headers, signal });

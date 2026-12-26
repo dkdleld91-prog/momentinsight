@@ -81,7 +81,9 @@ const LIST_ITEM_LIMIT = 3;
 // 모듈 스코프 메모리 캐시. 마이그레이션·캐시 테이블 없이 인스턴스 수명 동안만 산다.
 const TRIAL_SAMPLE_METRICS_SCOPE = "trial-sample";
 const newsCache = new Map();
+const NEWS_CACHE_KEY = "market-news";
 let newsRetryAt = 0;
+let newsPending = null;
 const metricCache = new Map();
 
 function cacheRead(store, key, ttlMs, nowMs) {
@@ -100,6 +102,7 @@ export function resetHomeFeedCaches() {
   newsCache.clear();
   metricCache.clear();
   newsRetryAt = 0;
+  newsPending = null;
 }
 
 // ── 순수 함수: 문자열·기사 ────────────────────────────────────────
@@ -468,22 +471,34 @@ async function searchNews(config, query, display, nowMs = Date.now()) {
 }
 
 async function loadNewsSection(config, nowMs) {
-  const cacheKey = "market-news";
-  const cached = cacheRead(newsCache, cacheKey, NEWS_CACHE_TTL_MS, nowMs);
+  const cached = cacheRead(newsCache, NEWS_CACHE_KEY, NEWS_CACHE_TTL_MS, nowMs);
   if (cached.fresh) return cached.fresh;
   if (nowMs < newsRetryAt) return cached.stale || { ok: false, reason: "news_retry_wait" };
+  // 같은 순간에 여러 화면이 열려도 네이버에는 한 번만 묻는다.
+  newsPending ??= collectNews(config, nowMs, cached).finally(() => { newsPending = null; });
+  return newsPending;
+}
+
+async function collectNews(config, nowMs, cached) {
   try {
-    // 17개를 한꺼번에 보내지 않고 6개씩 보낸다. 결과 순서는 질의 순서 그대로다.
+    // 적용일(2027-01-25) 전에는 지금처럼 17개를 한꺼번에 보낸다. 새 규칙이 켜지면 6개씩 보내고 8초가 지나면
+    // 아직 안 보낸 검색은 보내지 않는다(초당 상한은 naver-search-limits 가 따로 지킨다). 결과 순서는 질의 순서 그대로다.
+    const limited = searchLimitsActive(nowMs);
     const batchStartedAt = Date.now();
     const groups = [NAVER_NEWS_QUERIES, COUPANG_NEWS_QUERIES, ELEVENST_NEWS_QUERIES, GMARKET_NEWS_QUERIES];
     const jobs = groups.flatMap((queries, group) => queries.map((query) => ({ group, query })));
-    const answers = await mapWithLimit(jobs, NEWS_CONCURRENCY, ({ query }) => (
-      Date.now() - batchStartedAt > NEWS_BATCH_BUDGET_MS
-        ? []
-        : searchNews(config, query, NEWS_ITEMS_PER_QUERY, nowMs).catch(() => [])
+    const answers = await mapWithLimit(jobs, limited ? NEWS_CONCURRENCY : jobs.length, ({ query }) => (
+      limited && Date.now() - batchStartedAt > NEWS_BATCH_BUDGET_MS
+        ? null
+        : searchNews(config, query, NEWS_ITEMS_PER_QUERY, nowMs).catch(() => null)
     ));
+    // 검색이 하나도 답하지 못했으면 실패다. 빈 결과를 1시간 동안 '성공'으로 남기지 않고 10분 뒤 다시 묻는다.
+    if (answers.every((answer) => answer === null)) {
+      newsRetryAt = nowMs + NEWS_RETRY_HOLD_MS;
+      return cached.stale || { ok: false, reason: "news_unavailable" };
+    }
     const [naverGroups, coupangGroups, elevenstGroups, gmarketGroups] = groups.map((_, group) => (
-      answers.filter((_, index) => jobs[index].group === group)
+      answers.filter((_, index) => jobs[index].group === group).map((answer) => answer || [])
     ));
     const naver = buildBrandSection("naver", naverGroups, nowMs);
     const coupang = buildBrandSection("coupang", coupangGroups, nowMs);
@@ -491,11 +506,12 @@ async function loadNewsSection(config, nowMs) {
     const gmarket = buildBrandSection("gmarket", gmarketGroups, nowMs);
     // 합본(11번가 · G마켓): 홈 패널·로그인 화면 칸용. 추가 호출 없이 같은 결과를 다시 거른다.
     const openmarket = buildBrandSection("openmarket", [...elevenstGroups, ...gmarketGroups], nowMs);
-    if (!naver.count7d && !coupang.count7d && !openmarket.count7d) {
+    if (!naver.count7d && !coupang.count7d && !openmarket.count7d && cached.stale) {
+      // 이번에 거른 기사가 없으면 예전 기사로 답하고, 화면을 열 때마다 17건씩 다시 묻지 않게 10분 쉰다.
       newsRetryAt = nowMs + NEWS_RETRY_HOLD_MS;
-      if (cached.stale) return cached.stale;
+      return cached.stale;
     }
-    return cacheWrite(newsCache, cacheKey, {
+    return cacheWrite(newsCache, NEWS_CACHE_KEY, {
       ok: true,
       updatedAt: new Date(nowMs).toISOString(),
       naver,

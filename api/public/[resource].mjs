@@ -57,7 +57,8 @@ export default async function handler(req, res) {
   }
   try {
     const news = await loadPublicMarketNews();
-    return send(res, 200, { ok: true, news }, "public, s-maxage=3600, stale-while-revalidate=600");
+    // 뉴스를 못 모았으면(ok:false) 1시간이 아니라 5분만 캐시한다 — 서버는 10분 뒤 다시 묻는다.
+    return send(res, 200, { ok: true, news }, news && news.ok !== false ? "public, s-maxage=3600, stale-while-revalidate=600" : "public, s-maxage=300");
   } catch (error) {
     return send(res, 200, { ok: true, news: { ok: false, reason: "news_unavailable" } }, "public, s-maxage=300");
   }

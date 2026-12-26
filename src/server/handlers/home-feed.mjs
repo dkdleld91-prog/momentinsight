@@ -475,7 +475,10 @@ async function loadNewsSection(config, nowMs) {
   if (cached.fresh) return cached.fresh;
   if (nowMs < newsRetryAt) return cached.stale || { ok: false, reason: "news_retry_wait" };
   // 같은 순간에 여러 화면이 열려도 네이버에는 한 번만 묻는다.
-  newsPending ??= collectNews(config, nowMs, cached).finally(() => { newsPending = null; });
+  if (!newsPending) {
+    const pending = collectNews(config, nowMs, cached).finally(() => { if (newsPending === pending) newsPending = null; });
+    newsPending = pending;
+  }
   return newsPending;
 }
 

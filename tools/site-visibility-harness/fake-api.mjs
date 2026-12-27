@@ -24,7 +24,10 @@ export function createFakeApi({ sample, today }) {
   const sites = structuredClone(sample.clients).map((site) => ({
     clientId: `client-${site.id}`, googleSite: "", paused: false, tried: false, excluded: [], ...site,
     logs: site.logs.map((log) => ({ id: next("log"), ...log })),
+    auto: { names: [site.name], stopReason: "", stopped: "", state: site.questions.length ? "off" : "noquestion", engines: [], questions: [], rivals: {}, sites: {}, changes: [] },
   }));
+  // 충전 금액 상태(모든 홈페이지가 함께 쓴다). 시험대에서는 demo-balance 로 바꿔 본다.
+  let aiBalance = { state: "ok", since: "", topup: "https://example.com/billing" };
   const fail = (message, status = 400) => ({ status, payload: { ok: false, message } });
   const done = (site, extra = {}) => ({ status: 200, payload: { ok: true, site, ...extra } });
 
@@ -123,6 +126,48 @@ export function createFakeApi({ sample, today }) {
       site.questions = questions.map((q) => q.trim());
       return done(site);
     },
+    // 챗GPT·제미나이 매일 묻기(시험용): 찾는 이름·질문 저장, 켜기, 끄기. 진짜 핸들러와 같은 이름·같은 모양이다.
+    // 받은 답 자료는 여기 없다 — 숫자가 찬 화면은 진짜 핸들러 쪽 시험대(ai-sample.mjs 의 지어낸 자료)에서 본다.
+    "auto-setup"({ names, questions }, site) {
+      const clean = (list) => (Array.isArray(list) ? list.map((x) => String(x ?? "").trim()).filter(Boolean) : []);
+      const ns = clean(names), qs = clean(questions);
+      const reject = (message, field) => ({ status: 400, payload: { ok: false, message, field } });
+      if (!ns.length || ns.length > 5 || ns.some((n) => n.length > 30)) return reject("찾는 이름을 1~5개 적어 주세요.", "names");
+      if (!qs.length || qs.length > 5 || qs.some((q) => q.length > 80)) return reject("질문을 1~5개 적어 주세요.", 0);
+      const twin = qs.findIndex((q, i) => qs.indexOf(q) !== i);
+      if (twin >= 0) return reject("같은 질문은 한 번만 넣어 주세요.", twin);
+      const named = qs.findIndex((q) => ns.some((n) => q.replace(/\s/gu, "").toLowerCase().includes(n.replace(/\s/gu, "").toLowerCase())));
+      if (named >= 0) return reject("질문에서 업체 이름을 빼 주세요.", named);
+      const personal = qs.findIndex((q) => /\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{4}|[^\s@]+@[^\s@]+\.[a-z]{2,}/iu.test(q));
+      if (personal >= 0) return reject("질문에서 전화번호·이메일을 빼 주세요.", personal);
+      site.questions = qs;
+      const base = site.auto && site.auto.state !== "noquestion" ? site.auto : { state: "off", engines: [], questions: [], rivals: {}, sites: {}, changes: [] };
+      site.auto = { ...base, names: ns, stopReason: base.stopReason || "" };
+      return done(site);
+    },
+    "demo-balance"({ state }) {
+      aiBalance = { ...aiBalance, state: ["ok", "low", "out"].includes(state) ? state : "ok", since: state === "out" ? "2026-12-22" : "" };
+      return { status: 200, payload: { ok: true, aiBalance } };
+    },
+    "auto-on"(body, site) {
+      if (!site.questions.length) return fail("먼저 질문을 정해 주세요.");
+      const had = site.auto?.engines?.length > 0;
+      site.auto = had
+        ? { ...site.auto, state: "on", stopped: "", stopReason: "" }
+        : { names: site.auto?.names || [site.name], state: "on", stopped: "", stopReason: "", from: today, to: today, days: 0,
+          next: new Date(Date.parse(today) + DAY).toISOString().slice(0, 10), nextSlot: "am",
+          engines: [["chatgpt", "챗GPT"], ["gemini", "제미나이"]].map(([id, label]) => ({ id, label, planned: 0, got: 0, waiting: 0, missed: 0, name: { n: 0, d: 0 }, cite: { n: 0, d: 0 }, weeks: [] })),
+          questions: site.questions.map((q) => ({ q, chatgpt: { name: { n: 0, d: 0 }, cite: { n: 0, d: 0 } }, gemini: { name: { n: 0, d: 0 }, cite: { n: 0, d: 0 } }, samples: [] })),
+          rivals: { chatgpt: [], gemini: [] }, sites: { chatgpt: [], gemini: [] }, changes: [] };
+      return done(site);
+    },
+    "auto-off"(body, site) {
+      if (!site.auto || site.auto.state !== "on") return fail("이미 꺼져 있습니다.", 409);
+      site.auto = site.auto.engines.some((e) => e.got > 0)
+        ? { ...site.auto, state: "stopped", stopped: today, stopReason: "user" }
+        : { ...site.auto, state: "off", engines: [], questions: [], rivals: {}, sites: {}, changes: [] };
+      return done(site);
+    },
     "logs-save"({ date, entries = [], removed = [] }, site) {
       if (!/^\d{4}-\d{2}-\d{2}$/u.test(date ?? "") || date > today || entries.length > 20) return fail("날짜를 확인해 주세요.");
       for (const gone of removed) site.logs = site.logs.filter((log) => !(log.date === date && log.ai === gone.ai && log.q === gone.q));
@@ -153,11 +198,11 @@ export function createFakeApi({ sample, today }) {
 
   return async function handle(method, body) {
     if (method === "GET") {
-      return { status: 200, payload: { ok: true, today, ais, google: { configured: true, account: "sample@example.com" }, stage: { publicEnabled: false }, advertisers, sites } };
+      return { status: 200, payload: { ok: true, today, ais, google: { configured: true, account: "sample@example.com" }, stage: { publicEnabled: false }, advertisers, sites, aiBalance } };
     }
     const action = Object.hasOwn(actions, body?.action) ? actions[body.action] : null;
     if (!action) return fail("알 수 없는 요청입니다.");
-    if (body.action === "add" || body.action === "publish" || body.action === "hide") return action(body);
+    if (body.action === "add" || body.action === "publish" || body.action === "hide" || body.action === "demo-balance") return action(body);
     const site = sites.find((item) => item.id === body.id);
     return site ? action(body, site) : fail("홈페이지를 찾지 못했습니다.", 404);
   };

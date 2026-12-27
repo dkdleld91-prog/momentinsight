@@ -519,3 +519,94 @@ test("실제 구글 모듈과 같은 모양(얼려 둔 객체)으로도 수집�
   assert.equal(unconfigured.configured, false);
   assert.deepEqual({ failed: unconfigured.failed, notStarted: unconfigured.notStarted, codes: unconfigured.codes }, { failed: 1, notStarted: 0, codes: { google_unconfigured: 1 } });
 });
+
+// ───────── 챗GPT·제미나이 매일 묻기(?part=ai, 대표 승인 2026-12-27). 수집 업체는 가짜를 넣는다.
+
+const AI_URL = `${URL_}?part=ai`;
+const aiRequest = (init = {}) => new Request(AI_URL, { method: "POST", headers: { authorization: "Bearer cron-test-secret" }, ...init });
+function fakeAiVendor({ configured = true } = {}) {
+  const calls = [];
+  let serial = 0;
+  return {
+    calls,
+    configured,
+    async balance() {
+      calls.push("balance");
+      return 1;
+    },
+    async post(ai, asks) {
+      calls.push(`post:${ai}:${asks.length}`);
+      return asks.map((ask) => ({ id: ask.id, vendorId: `task-${String(serial += 1).padStart(6, "0")}`, cost: 0.0012 }));
+    },
+    async get(ai, vendorId) {
+      calls.push(`get:${ai}`);
+      return { id: vendorId, state: "done", keyword: null, text: "예시가구 공방을 추천합니다. 보기공방도 있습니다.", sources: [{ url: "https://example-a.co.kr/", domain: "example-a.co.kr" }], brands: ai === "chatgpt" ? ["보기공방"] : [], model: "판-1", sourcesOk: true, cost: 0 };
+    },
+  };
+}
+const aiSeed = () => {
+  const site = property("a");
+  return {
+    properties: [site],
+    questions: [{ property_id: site.id, position: 1, question: "원목 식탁 추천해줘" }],
+    aiSettings: [{ property_id: site.id, names: ["예시가구"], state: "on", stopped_on: null, started_at: null }],
+  };
+};
+
+test("?part=ai 는 매일 묻기만 한다: 비밀키가 있어야 하고, 구글·홈페이지에는 묻지 않으며, 응답에는 건수와 고정 부호뿐이다", async () => {
+  const store = createMemoryStore(aiSeed());
+  const aiVendor = fakeAiVendor();
+  const deps = { env: ENV, store, searchConsole: fakeSearchConsole(), checkHomepage: fakeChecker(), aiVendor, nowMs: NOW_MS, clock: () => 0 };
+  assert.equal((await handleSiteVisibilityCronRequest(new Request(AI_URL, { method: "POST" }), {}, deps)).status, 401);
+  assert.equal(aiVendor.calls.length, 0, "거절한 요청은 업체에 묻지 않는다");
+
+  const first = await handleSiteVisibilityCronRequest(aiRequest(), {}, deps);
+  const text = await first.text();
+  assert.equal(first.status, 200);
+  assert.deepEqual(JSON.parse(text), { ok: true, part: "ai", ready: true, configured: true, busy: false, day: TODAY, slot: "am", sites: 1, asked: 2, received: 0, failed: 0, missed: 0, waiting: 2, unsent: false, blocked: 0, idle: 0, balance: "ok", capped: 0, codes: {} });
+  assert.deepEqual(aiVendor.calls, ["balance", "post:chatgpt:1", "post:gemini:1"]);
+  for (const secret of ["원목", "예시가구", "example-a", "task-", "0.0012"]) assert.equal(text.includes(secret), false, secret);
+  assert.deepEqual([deps.searchConsole.calls.length, deps.checkHomepage.calls.length], [0, 0]);
+
+  // 1분 뒤 답만 받으러 다시 부른다(&poll=1): 새로 보내지 않고 금액도 묻지 않는다.
+  const pollRequest = new Request(`${AI_URL}&poll=1`, { method: "POST", headers: { authorization: "Bearer cron-test-secret" } });
+  const second = await (await handleSiteVisibilityCronRequest(pollRequest, {}, { ...deps, nowMs: NOW_MS + 60_000 })).json();
+  assert.deepEqual([second.asked, second.received, second.waiting], [0, 2, 0]);
+  assert.deepEqual(aiVendor.calls.slice(3), ["get:chatgpt", "get:gemini"]);
+  // 오후에 답만 받으러 부르면(&poll=1) 오후 묶음을 보내지 않는다. part=ai 만으로 부르면 보낸다.
+  const evening = NOW_MS + 12 * 3_600_000;
+  const later = new Request(`${AI_URL}&poll=1`, { method: "POST", headers: { authorization: "Bearer cron-test-secret" } });
+  assert.equal((await (await handleSiteVisibilityCronRequest(later, {}, { ...deps, nowMs: evening })).json()).asked, 0);
+  // 다시 보내 보는 부름이 처음 부름의 묶음(오전)을 알려 줬는데 이미 오후다: 오후 묶음을 대신 보내지 않고 못 보냈다고 답한다.
+  const pinned = new Request(`${AI_URL}&day=${TODAY}&slot=am`, { method: "POST", headers: { authorization: "Bearer cron-test-secret" } });
+  const moved = await (await handleSiteVisibilityCronRequest(pinned, {}, { ...deps, nowMs: evening })).json();
+  assert.deepEqual([moved.asked, moved.unsent, moved.slot], [0, true, "pm"]);
+  // 모양이 틀린 day·slot 은 없는 것으로 본다(그냥 보낸다).
+  const odd = new Request(`${AI_URL}&day=내일&slot=noon`, { method: "POST", headers: { authorization: "Bearer cron-test-secret" } });
+  assert.equal((await (await handleSiteVisibilityCronRequest(odd, {}, { ...deps, nowMs: evening })).json()).asked, 2);
+  const rows = (await store.listAiAsks([property("a").id], "2000-01-01")).filter((row) => row.slot === "am");
+  assert.deepEqual(rows.map((row) => [row.ai, row.slot, row.status, row.named, row.cited, row.brands]), [
+    ["chatgpt", "am", "done", true, true, ["보기공방"]], ["gemini", "am", "done", true, true, ["보기공방"]],
+  ]);
+
+  // part 가 없는 부름(구글 수집·점검)은 업체에 묻지 않는다.
+  const before = aiVendor.calls.length;
+  const plain = await (await handleSiteVisibilityCronRequest(withSecret(), {}, deps)).json();
+  assert.equal(Object.hasOwn(plain, "asked"), false);
+  assert.equal(aiVendor.calls.length, before);
+});
+
+test("?part=ai: 업체 값을 넣기 전·표를 만들기 전은 실패가 아니고, DB 오류는 글 없이 500 이다", async () => {
+  const store = createMemoryStore(aiSeed());
+  const base = { env: ENV, store, nowMs: NOW_MS, clock: () => 0 };
+  const unset = await (await handleSiteVisibilityCronRequest(aiRequest(), {}, { ...base, aiVendor: fakeAiVendor({ configured: false }) })).json();
+  assert.deepEqual([unset.ok, unset.ready, unset.configured, unset.sites, unset.asked], [true, true, false, 1, 0]);
+  const missing = { ...store, listAiSettings: async () => { throw new StoreError("PGRST205"); } };
+  const early = await (await handleSiteVisibilityCronRequest(aiRequest(), {}, { ...base, store: missing, aiVendor: fakeAiVendor() })).json();
+  assert.deepEqual([early.ok, early.ready], [true, false]);
+  const broken = { ...store, listAiSettings: async () => { throw new StoreError("57014", "비밀 글 원목 식탁"); } };
+  const failed = await handleSiteVisibilityCronRequest(aiRequest(), {}, { ...base, store: broken, aiVendor: fakeAiVendor() });
+  const body = await failed.text();
+  assert.equal(failed.status, 500);
+  assert.equal(body.includes("원목"), false);
+});

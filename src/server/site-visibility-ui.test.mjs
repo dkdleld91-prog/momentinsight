@@ -125,8 +125,11 @@ test("서버 주소는 /api/site-visibility 하나이고, mount 로 받은 fetch
 
 test("보내는 동작은 명세 3장의 것과 같고, 오래 걸리는 것은 120초를 기다린다", () => {
   const sent = new Set([...script.matchAll(/(?:post|submitTo|ask)\(\s*(?:restore \? )?'([a-z-]+)'(?: : '([a-z-]+)')?/g)].flatMap((match) => [match[1], match[2]]).filter(Boolean));
-  assert.deepEqual([...sent].sort(), ["add", "address", "check-exclude", "check-restore", "connect", "erase", "hide", "log-delete", "logs-save", "match", "pause", "publish",
+  assert.deepEqual([...sent].sort(), ["add", "address", "auto-setup", "check-exclude", "check-restore", "connect", "erase", "hide", "log-delete", "logs-save", "match", "pause", "publish",
     "questions-save", "recheck", "recollect", "resume", "work-delete", "work-save"]);
+  // 챗GPT·제미나이 매일 묻기(2026-12-27): 찾는 이름·질문 저장(auto-setup), 켜기·끄기(auto-on · auto-off)
+  assert.ok(script.includes("await post(enable ? 'auto-on' : 'auto-off', { id: c.id }, trigger)"));
+  assert.ok(script.includes("await post('auto-setup', payload, save)"));
   assert.ok(script.includes("const LONG_WAIT_MS = 120000;"));
   assert.ok(script.includes("long ? LONG_WAIT_MS : 0"));
   assert.ok(script.includes("await post('recheck', { id: c.id }, b, true)"));
@@ -143,7 +146,8 @@ test("주소의 # 은 바꾸지 않고 history.state 로만 이동한다", () =>
     assert.equal(script.includes(banned), false, banned);
   }
   const pushes = [...script.matchAll(/history\.pushState\(([^;]*)\);/g)].map((match) => match[1]);
-  assert.deepEqual(pushes, ["stamp({ mode, id: id || '' }), ''", "stamp(view), '', shownUrl"]);
+  // 탭(구글 검색 · 챗GPT·제미나이)을 바꾼 것도 한 칸으로 쌓는다. 모두 stamp() 를 거친다(남의 history.state 를 지우지 않는다).
+  assert.deepEqual(pushes, ["stamp(view), ''", "stamp({ mode, id: id || '', tab }), ''", "stamp(view), '', shownUrl"]);
   assert.ok(script.includes("window.addEventListener('popstate', onPop);"));
 });
 
@@ -201,8 +205,9 @@ test("10판: 뭉뚱그린 이름과 옛 꼬리표가 남아 있지 않다", () =
   // 꼬리표는 숫자가 나온 곳의 이름이다. '자동'·'직접' 꼬리표는 없다.
   assert.equal(literals.includes("자동") || literals.includes("직접"), false);
   assert.ok(script.includes("sourceTag('서치콘솔')"));
-  // 애널리틱스 연결이 생기기 전까지 'AI 에서 온 방문'은 준비 중 한 줄뿐이다(끝이 없는 단추를 두지 않는다).
-  assert.ok(script.includes("panel(box('sa-connect-visits', title(visitsName), span('준비 중')))"));
+  // 애널리틱스 연결이 생기기 전까지 'AI 에서 온 방문'은 화면에 칸을 두지 않는다(빈칸·끝이 없는 단추를 두지 않는다). 사용 방법에만 한 줄 있다.
+  assert.equal(script.includes("sa-connect-visits"), false);
+  assert.ok(script.includes("[visitsName, 'AI 서비스의 답변에서 링크를 눌러 홈페이지로 들어온 횟수 · 준비 중']"));
   assert.equal(/openDialog\('analytics'/.test(script), false);
   assert.equal(screenTexts.some((text) => text.includes("애널리틱스")), false);
   // 기능 이름(메뉴 · 목록 제목 · 공개 확인 창)은 그대로 '검색·AI 노출'이다.
@@ -215,7 +220,7 @@ test("화면 글은 목업의 글 그대로다(표본) · 영어 낱말과 어�
   const mock = [
     "검색·AI 노출", "홈페이지 추가", "등록한 홈페이지가 없습니다", "확인할 곳", "확인할 곳이 없습니다",
     "이번 주 기록 전", "노출 급감", "점검 전", "연결 방법", "연결 상태", "구글 검색", "구글 AI 개요·AI 모드", "그중 AI 개요·AI 모드", "서치콘솔", "자료 없음", "작업일", "작업한 날", "수집 못 함", "아직 받지 못한 날", "등록 전",
-    "작업한 날입니다. 오르내린 이유가 아닐 수 있습니다.", "구글 자료 없음", "변화 없음", "사람들이 구글에 검색한 말", "많이 나온 쪽", "질문 내용은 구글이 제공하지 않습니다", "AI 에서 온 방문", "준비 중", "그 밖", "더 보기", "접기",
+    "작업한 날입니다. 오르내린 이유가 아닐 수 있습니다.", "구글 자료 없음", "변화 없음", "사람들이 구글에 검색한 말", "많이 나온 쪽", "질문 내용은 구글이 제공하지 않습니다", "AI 에서 온 방문", "그 밖", "더 보기", "접기",
     "홈페이지 점검", "첫 점검은 내일 아침", "다시 점검", "직접 확인 기록", "직접 확인 기록 고치기", "기록 없음", "최근 4주", "기록하기", "아직 직접 물어본 기록이 없습니다.", "아직 안 물어봄",
     "– 이름과 출처 모두 없음", "작업 기록", "작업 추가", "날짜 지남", "예정", "한 일", "완료하기", "아직 등록한 작업이 없습니다.", "구글 권한을 기다리고 있습니다",
     "구글에 등록된 주소와 다릅니다", "우리가 적은 주소", "구글에 등록된 주소", "구글 주소로 바꾸기", "수집을 멈췄습니다", "광고주 화면 보기", "연결 확인", "다시 수집", "다시 연결",
@@ -245,6 +250,22 @@ test("화면 글은 목업의 글 그대로다(표본) · 영어 낱말과 어�
   }
   // 받는 동안·실패했을 때는 한 줄씩만
   assert.ok(literals.includes("가져오는 중") && literals.includes("불러오지 못했습니다") && literals.includes("다시 불러오기"));
+});
+
+test("매일 묻기(2026-12-27): 화면 글과 규칙이 서버와 맞는다", () => {
+  for (const text of ["챗GPT·제미나이", "시작하기", "찾는 이름", "고치기", "끄기", "다시 켜기", "모으는 중", "시작 전", "꺼짐", "질문 없음", "충전하기", "자주 나온 업체", "출처로 많이 나온 사이트",
+    "남은 금액이 3일 치입니다", "아직 받은 답이 없습니다.", "업체 이름 없이, 추천받는 질문으로", "바꾼 질문은 처음부터 다시 셉니다."]) {
+    assert.ok(literals.includes(text), text);
+  }
+  // 7일이 차기 전에는 '모으는 중'(서버 COLLECTING_DAYS = 7)
+  assert.ok(script.includes("const collecting = auto => auto.state === 'on' && auto.days < 7;"));
+  // 찾는 이름을 정하기 전: 광고주 홈페이지는 광고주 이름, 우리 홈페이지는 비워 두고 먼저 적게 한다.
+  assert.ok(script.includes("const aiNames = c => c.auto?.names?.length ? c.auto.names : c.clientId ? [c.name] : [];"));
+  assert.ok(script.includes("found.length ? toggleAuto(c, true, e.currentTarget) : openDialog('setup', c)"));
+  // 거절된 저장은 서버가 알려 준 칸(field)에 문구를 붙인다.
+  assert.ok(script.includes("const target = result.field === 'names' ? names :"));
+  // 챗GPT 와 제미나이를 더한 숫자·순위·점수는 만들지 않는다. 충전 금액 숫자도 싣지 않는다.
+  for (const word of ["잔액", "종합", "등수"]) assert.equal(screenTexts.some((text) => text.includes(word)), false, word);
 });
 
 test("관리자 화면에 붙였다면: CSS 는 <style> 앞, 화면 자리 하나, mount 에는 miFetch 를 넘긴다", (t) => {

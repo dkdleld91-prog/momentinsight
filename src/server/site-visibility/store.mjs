@@ -15,7 +15,18 @@ export const TABLES = Object.freeze({
   questions: "site_visibility_questions",
   changes: "site_visibility_changes",
   clients: "clients",
+  aiSettings: "site_visibility_ai_settings",
+  aiAsks: "site_visibility_ai_asks",
+  aiAccount: "site_visibility_ai_account",
 });
+
+// 챗GPT·제미나이 매일 묻기(2026-12-27). 요청 줄에서 답 원문(answer)을 뺀 칸 — 목록을 읽을 때는 원문을 싣지 않는다(한 줄에 수 KB).
+export const AI_ASK_COLUMNS = "id, property_id, day, slot, ai, question, attempt, status, vendor_id, cost, sent_at, done_at, named, cited, sources_ok, model, excerpt, sources, brands, created_at";
+const AI_ASK_KEY = "property_id,day,slot,ai,question,attempt";
+const AI_ASK_PATCH = Object.freeze(["status", "vendor_id", "cost", "sent_at", "done_at", "named", "cited", "sources_ok", "model", "excerpt", "answer", "sources", "brands"]);
+const AI_SETTING_PATCH = Object.freeze(["names", "state", "stopped_on", "started_at"]);
+const AI_ACCOUNT_PATCH = Object.freeze(["balance", "state", "out_since", "checked_at"]);
+const pick = (source, keys) => Object.fromEntries(keys.filter((key) => Object.hasOwn(source ?? {}, key)).map((key) => [key, source[key]]));
 
 // DB 함수(마이그레이션 8번). 인자 이름은 SQL 과 글자까지 같아야 한다.
 export const RPC = Object.freeze({
@@ -220,6 +231,77 @@ export function createSupabaseStore(supabaseAdmin) {
       const rows = await run(from(TABLES.logs).delete().eq("property_id", propertyId).eq("id", logId).select("id"));
       return (rows ?? []).length > 0;
     },
+
+    // ── 챗GPT·제미나이 매일 묻기. 표가 아직 없으면(대표 SQL 실행 전) isSetupMissing 인 오류를 던진다 — 부르는 쪽이 '준비 전'으로 다룬다.
+    // 설정 줄(찾는 이름·켜짐 상태). 줄이 없는 홈페이지는 '꺼짐'이다.
+    async listAiSettings(propertyIds) {
+      if (Array.isArray(propertyIds) && !propertyIds.length) return [];
+      return readAll(() => {
+        const query = from(TABLES.aiSettings).select("*");
+        return (Array.isArray(propertyIds) ? query.in("property_id", propertyIds) : query).order("property_id");
+      });
+    },
+    async saveAiSettings(propertyId, patch) {
+      return run(from(TABLES.aiSettings).upsert({ property_id: propertyId, ...pick(patch, AI_SETTING_PATCH) }, { onConflict: "property_id" }).select("*").single());
+    },
+    // 요청 줄을 먼저 만든다. 이미 있는 (홈페이지·날짜·오전/오후·AI·질문·회차)는 건너뛰고, **새로 만든 줄만** 돌려준다 —
+    // 겹쳐 돈 다른 실행이 먼저 만든 요청은 여기서 빠지므로 두 번 보내지 않는다.
+    async insertAiAsks(rows) {
+      if (!rows.length) return [];
+      return (await run(from(TABLES.aiAsks).upsert(rows, { onConflict: AI_ASK_KEY, ignoreDuplicates: true }).select(AI_ASK_COLUMNS))) ?? [];
+    },
+    // 상태가 expect 일 때만 고친다(늦게 끝난 다른 실행이 덮지 못한다). 고쳤으면 true.
+    async updateAiAsk(id, expect, patch) {
+      const rows = await run(from(TABLES.aiAsks).update(pick(patch, AI_ASK_PATCH)).eq("id", id).eq("status", expect).select("id"));
+      return (rows ?? []).length > 0;
+    },
+    // 기간 안의 요청 줄(원문 없이). 화면 숫자와 하루·28일 상한 계산에 쓴다.
+    async listAiAsks(propertyIds, fromDay) {
+      if (!propertyIds.length) return [];
+      return readAll(() => from(TABLES.aiAsks).select(AI_ASK_COLUMNS).in("property_id", propertyIds).gte("day", fromDay)
+        .order("property_id").order("day").order("id"));
+    },
+    // 아직 끝나지 않은 요청(만들기만 함·보냄). 오래된 것부터.
+    async listOpenAiAsks() {
+      return readAll(() => from(TABLES.aiAsks).select(AI_ASK_COLUMNS).in("status", ["queued", "sent"]).order("created_at").order("id"));
+    },
+    // 화면에 펼쳐 보일 답의 원문만 따로 읽는다. { [id]: answer }
+    async getAiAnswers(ids) {
+      const found = {};
+      // 주소에 실리는 번호 목록이 길어지지 않게 100개씩 읽는다.
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const part = ids.slice(offset, offset + 100);
+        // eslint-disable-next-line no-await-in-loop
+        for (const row of await readAll(() => from(TABLES.aiAsks).select("id, answer").in("id", part).order("id"))) found[row.id] = row.answer ?? "";
+      }
+      return found;
+    },
+    // 30일이 지난 답 원문을 비운다(숫자·요약 줄은 남는다). 비운 줄 수.
+    async clearAiAnswers(beforeDay) {
+      const rows = await run(from(TABLES.aiAsks).update({ answer: null }).lt("day", beforeDay).not("answer", "is", null).select("id"));
+      return (rows ?? []).length;
+    },
+    // 찾는 이름을 바꿨을 때 다시 판정할 줄: 받은 답 가운데 원문이 남아 있는 것(원문은 30일 보관 — 화면이 세는 28일을 덮는다).
+    async listAiAnswerRows(propertyId, fromDay) {
+      return readAll(() => from(TABLES.aiAsks).select("id, answer, named, excerpt").eq("property_id", propertyId).eq("status", "done")
+        .gte("day", fromDay).not("answer", "is", null).order("id"));
+    },
+    async getAiAccount() {
+      return (await run(from(TABLES.aiAccount).select("*").eq("id", 1).maybeSingle())) ?? null;
+    },
+    // 정기 실행의 표: 아무도 쥐지 않았거나 쥔 시각이 지났을 때만 until 까지 쥔다(한 문장으로 견주고 바꾼다). 쥐었으면 true.
+    async lockAiRun(nowIso, untilIso) {
+      const rows = await run(from(TABLES.aiAccount).update({ run_until: untilIso }).eq("id", 1)
+        .or(`run_until.is.null,run_until.lt."${nowIso}"`).select("id"));
+      return (rows ?? []).length > 0;
+    },
+    // 제가 쥔 표만 놓는다(시간이 지나 다른 실행이 쥔 표는 건드리지 않는다).
+    async unlockAiRun(untilIso) {
+      await run(from(TABLES.aiAccount).update({ run_until: null }).eq("id", 1).eq("run_until", untilIso).select("id"));
+    },
+    async saveAiAccount(patch) {
+      return run(from(TABLES.aiAccount).upsert({ id: 1, ...pick(patch, AI_ACCOUNT_PATCH) }, { onConflict: "id" }).select("*").single());
+    },
   };
 }
 
@@ -240,8 +322,9 @@ const greatest = (a, b) => (!a ? b ?? null : !b ? a : a > b ? a : b);
 const least = (a, b) => (!a ? b ?? null : !b ? a : a < b ? a : b);
 
 export function createMemoryStore(seed = {}) {
-  const db = Object.fromEntries(["clients", "properties", "daily", "items", "checks", "changes", "questions", "logs"]
+  const db = Object.fromEntries(["clients", "properties", "daily", "items", "checks", "changes", "questions", "logs", "aiSettings", "aiAsks"]
     .map((name) => [name, structuredClone(seed[name] ?? [])]));
+  let aiAccount = { id: 1, balance: null, state: "ok", out_since: null, checked_at: null, run_until: null, ...structuredClone(seed.aiAccount ?? {}) };
   // 작업 표. DB 에서는 홈페이지 줄의 busy_token·busy_until 칸이다. 여기서는 줄에 싣지 않고 따로 둔다.
   // at: 표를 쥔 실행의 '지금'(주입된 시각). DB 함수가 now() 로 적는 시각을 여기서는 이 값으로 적는다.
   const runs = new Map();
@@ -249,7 +332,7 @@ export function createMemoryStore(seed = {}) {
   const now = () => new Date().toISOString();
   const text = (value) => String(value ?? "");
   const byCreated = (a, b) => text(a.created_at).localeCompare(text(b.created_at));
-  const children = ["daily", "items", "checks", "changes", "questions", "logs"];
+  const children = ["daily", "items", "checks", "changes", "questions", "logs", "aiSettings", "aiAsks"];
   const propertyOf = (id) => db.properties.find((row) => row.id === id) ?? null;
   const runOf = (id, token) => {
     const run = runs.get(id);
@@ -502,6 +585,92 @@ export function createMemoryStore(seed = {}) {
     },
     async deleteLog(propertyId, logId) {
       return remove("logs", (row) => !(row.property_id === propertyId && row.id === logId)).length > 0;
+    },
+
+    // ── 챗GPT·제미나이 매일 묻기(DB 의 제약을 흉내 낸다: 한 요청 한 줄, 정해진 값만).
+    async listAiSettings(propertyIds) {
+      return copy(db.aiSettings.filter((row) => !Array.isArray(propertyIds) || propertyIds.includes(row.property_id)));
+    },
+    async saveAiSettings(propertyId, patch) {
+      if (!propertyOf(propertyId)) throw bad("23503"); // 없는 홈페이지
+      const values = pick(patch, AI_SETTING_PATCH);
+      let found = db.aiSettings.find((row) => row.property_id === propertyId);
+      const next = { names: [], state: "off", stopped_on: null, started_at: null, ...found, ...copy(values) };
+      if (!["off", "on", "stopped"].includes(next.state) || !Array.isArray(next.names) || next.names.length > 5
+        || (next.state === "on" && !next.names.length) || !(isMissing(next.stopped_on) || isDay(next.stopped_on))) throw bad();
+      if (!found) {
+        found = { property_id: propertyId, created_at: now() };
+        db.aiSettings.push(found);
+      }
+      Object.assign(found, next, { updated_at: now() });
+      return copy(found);
+    },
+    async insertAiAsks(rows) {
+      const made = [];
+      for (const row of rows) {
+        if (!propertyOf(row.property_id)) throw bad("23503");
+        if (!isDay(row.day) || !["am", "pm"].includes(row.slot) || !["chatgpt", "gemini"].includes(row.ai) || ![0, 1].includes(row.attempt ?? 0)
+          || typeof row.question !== "string" || lengthOf(row.question) < 1 || lengthOf(row.question) > 80) throw bad();
+      }
+      for (const row of rows) {
+        const attempt = row.attempt ?? 0;
+        const same = (item) => item.property_id === row.property_id && item.day === row.day && item.slot === row.slot
+          && item.ai === row.ai && item.question === row.question && item.attempt === attempt;
+        if (db.aiAsks.some(same)) continue; // 이미 있는 요청은 건너뛴다
+        const created = {
+          id: randomUUID(), status: "queued", vendor_id: null, cost: 0, sent_at: null, done_at: null, named: null, cited: null, sources_ok: null,
+          model: null, excerpt: null, answer: null, sources: null, brands: null, created_at: now(), ...copy(row), attempt,
+        };
+        db.aiAsks.push(created);
+        made.push(created);
+      }
+      return copy(made.map(({ answer, ...row }) => row));
+    },
+    async updateAiAsk(id, expect, patch) {
+      const found = db.aiAsks.find((row) => row.id === id && row.status === expect);
+      if (!found) return false;
+      const values = pick(patch, AI_ASK_PATCH);
+      if (Object.hasOwn(values, "status") && !["queued", "sent", "done", "failed", "missed"].includes(values.status)) throw bad();
+      if (lengthOf(values.answer ?? "") > 60000 || lengthOf(values.excerpt ?? "") > 200) throw bad();
+      if ((values.status ?? found.status) === "sent" && isMissing(values.vendor_id ?? found.vendor_id)) throw bad(); // '보냄'에는 접수 번호가 있어야 한다
+      Object.assign(found, copy(values));
+      return true;
+    },
+    async listAiAsks(propertyIds, fromDay) {
+      return copy(db.aiAsks.filter((row) => propertyIds.includes(row.property_id) && row.day >= fromDay)
+        .sort((a, b) => text(a.day).localeCompare(text(b.day))).map(({ answer, ...row }) => row));
+    },
+    async listOpenAiAsks() {
+      return copy(db.aiAsks.filter((row) => ["queued", "sent"].includes(row.status)).sort(byCreated).map(({ answer, ...row }) => row));
+    },
+    async getAiAnswers(ids) {
+      return Object.fromEntries(db.aiAsks.filter((row) => ids.includes(row.id)).map((row) => [row.id, row.answer ?? ""]));
+    },
+    async clearAiAnswers(beforeDay) {
+      const old = db.aiAsks.filter((row) => row.day < beforeDay && row.answer !== null && row.answer !== undefined);
+      for (const row of old) row.answer = null;
+      return old.length;
+    },
+    async listAiAnswerRows(propertyId, fromDay) {
+      return copy(db.aiAsks.filter((row) => row.property_id === propertyId && row.status === "done" && row.day >= fromDay && !isMissing(row.answer))
+        .map(({ id, answer, named, excerpt }) => ({ id, answer, named, excerpt })));
+    },
+    async getAiAccount() {
+      return copy(aiAccount);
+    },
+    async lockAiRun(nowIso, untilIso) {
+      if (aiAccount.run_until && !(aiAccount.run_until < nowIso)) return false;
+      aiAccount.run_until = untilIso;
+      return true;
+    },
+    async unlockAiRun(untilIso) {
+      if (aiAccount.run_until === untilIso) aiAccount.run_until = null;
+    },
+    async saveAiAccount(patch) {
+      const next = { ...aiAccount, ...copy(pick(patch, AI_ACCOUNT_PATCH)) };
+      if (!["ok", "low", "out"].includes(next.state)) throw bad();
+      aiAccount = next;
+      return copy(aiAccount);
     },
   };
 }

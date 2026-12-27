@@ -42,14 +42,17 @@ test("두 저장층은 같은 함수 집합을 가진다", () => {
   const supabase = Object.keys(createSupabaseStore(fakeSupabase().client)).sort();
   const memory = Object.keys(createMemoryStore()).sort();
   assert.deepEqual(memory, supabase);
-  assert.deepEqual(supabase, ["applyChecks", "applyDaily", "applyItems", "beginRun", "changeAddress", "connectSite", "deleteLog", "deleteProperty", "deleteWork", "endRun", "getProperty", "getWork",
-    "insertProperty", "listAdvertisers", "listProperties", "loadSiteRows", "patchRun", "saveLogs", "saveQuestions", "saveWork", "setCheckExcluded", "updateProperty"]);
+  assert.deepEqual(supabase, ["applyChecks", "applyDaily", "applyItems", "beginRun", "changeAddress", "clearAiAnswers", "connectSite", "deleteLog", "deleteProperty", "deleteWork", "endRun",
+    "getAiAccount", "getAiAnswers", "getProperty", "getWork", "insertAiAsks", "insertProperty", "listAdvertisers", "listAiAnswerRows", "listAiAsks", "listAiSettings", "listOpenAiAsks",
+    "listProperties", "loadSiteRows", "lockAiRun", "patchRun", "saveAiAccount", "saveAiSettings", "saveLogs", "saveQuestions", "saveWork", "setCheckExcluded", "unlockAiRun", "updateAiAsk",
+    "updateProperty"]);
 });
 
 test("표 이름과 DB 함수 이름은 명세와 같다", () => {
   assert.deepEqual(TABLES, {
     properties: "site_visibility_properties", daily: "site_visibility_daily", items: "site_visibility_items", checks: "site_visibility_checks",
     logs: "ai_answer_logs", questions: "site_visibility_questions", changes: "site_visibility_changes", clients: "clients",
+    aiSettings: "site_visibility_ai_settings", aiAsks: "site_visibility_ai_asks", aiAccount: "site_visibility_ai_account",
   });
   assert.deepEqual(RPC, {
     begin: "site_visibility_begin", end: "site_visibility_end", applyDaily: "site_visibility_apply_daily", applyItems: "site_visibility_apply_items",
@@ -715,4 +718,95 @@ test("메모리: 묶음에 빈 자리(null)가 섞여 오면 통째로 거절하
   for (const attempt of [() => store.saveLogs("없는 곳", "2026-12-22", [LOG], []), () => store.saveLogs("없는 곳", "2026-12-22", [], []), () => store.saveQuestions("없는 곳", ["질문"]), () => store.saveQuestions("없는 곳", [])]) {
     await assert.rejects(attempt, (error) => error instanceof StoreError && error.code === "P0002");
   }
+});
+
+// ───────── 챗GPT·제미나이 매일 묻기(2026-12-27)
+
+test("매일 묻기(Supabase): 요청 줄은 유일 조건으로 건너뛰며 만들고, 상태가 기대한 값일 때만 고치고, 목록에는 원문을 싣지 않는다", async () => {
+  const fake = fakeSupabase((call) => {
+    const first = call.steps[0][0];
+    if (first === "upsert" && call.table === "site_visibility_ai_asks") return { data: [{ id: "new-1" }], error: null };
+    if (first === "update") return { data: [{ id: "x" }], error: null };
+    if (call.steps.some((step) => step[0] === "maybeSingle")) return { data: { id: 1, state: "ok" }, error: null };
+    if (call.steps.some((step) => step[0] === "single")) return { data: { property_id: P }, error: null };
+    return { data: [], error: null };
+  });
+  const store = createSupabaseStore(fake.client);
+  const row = { property_id: P, day: "2026-12-28", slot: "am", ai: "chatgpt", question: "예시 질문", attempt: 0 };
+  assert.deepEqual(await store.insertAiAsks([row]), [{ id: "new-1" }], "새로 만든 줄만 돌아온다");
+  assert.deepEqual(await store.insertAiAsks([]), []);
+  assert.equal(await store.updateAiAsk("ask-1", "sent", { status: "done", named: true, answer: "답", 모르는칸: 1 }), true);
+  await store.listAiAsks([P], "2026-12-01");
+  await store.listOpenAiAsks();
+  await store.getAiAnswers(["ask-1"]);
+  await store.listAiAnswerRows(P, "2026-12-01");
+  await store.clearAiAnswers("2026-11-29");
+  await store.saveAiSettings(P, { names: ["예시가구"], state: "on", 모르는칸: 1 });
+  await store.saveAiAccount({ balance: 0.5, state: "low", run_until: "덮지 못한다" });
+  await store.getAiAccount();
+  const columns = "id, property_id, day, slot, ai, question, attempt, status, vendor_id, cost, sent_at, done_at, named, cited, sources_ok, model, excerpt, sources, brands, created_at";
+  assert.equal(columns.includes("answer"), false);
+  assert.deepEqual(shape(fake.calls).map((call) => call.map((step) => (typeof step === "string" ? step.replaceAll("[object Object]", "{}") : step))), [
+    ["site_visibility_ai_asks", "upsert | {} | {}", `select | ${columns}`],
+    ["site_visibility_ai_asks", "update | {}", "eq | id | ask-1", "eq | status | sent", "select | id"],
+    ["site_visibility_ai_asks", `select | ${columns}`, `in | property_id | ${P}`, "gte | day | 2026-12-01", "order | property_id", "order | day", "order | id", "range | 0 | 999"],
+    ["site_visibility_ai_asks", `select | ${columns}`, "in | status | queued,sent", "order | created_at", "order | id", "range | 0 | 999"],
+    ["site_visibility_ai_asks", "select | id, answer", "in | id | ask-1", "order | id", "range | 0 | 999"],
+    ["site_visibility_ai_asks", "select | id, answer, named, excerpt", `eq | property_id | ${P}`, "eq | status | done", "gte | day | 2026-12-01", "not | answer | is | ", "order | id", "range | 0 | 999"],
+    ["site_visibility_ai_asks", "update | {}", "lt | day | 2026-11-29", "not | answer | is | ", "select | id"],
+    ["site_visibility_ai_settings", "upsert | {} | {}", "select | *", "single"],
+    ["site_visibility_ai_account", "upsert | {} | {}", "select | *", "single"],
+    ["site_visibility_ai_account", "select | *", "eq | id | 1", "maybeSingle"],
+  ]);
+  // 보내는 값: 유일 조건으로 겹치는 줄은 건너뛴다 · 정해진 칸만 고친다(모르는 칸·실행 표 칸은 싣지 않는다).
+  assert.deepEqual(fake.calls[0].steps[0], ["upsert", [row], { onConflict: "property_id,day,slot,ai,question,attempt", ignoreDuplicates: true }]);
+  assert.deepEqual(fake.calls[1].steps[0], ["update", { status: "done", named: true, answer: "답" }]);
+  assert.deepEqual(fake.calls[6].steps[0], ["update", { answer: null }]);
+  assert.deepEqual(fake.calls[7].steps[0], ["upsert", { property_id: P, names: ["예시가구"], state: "on" }, { onConflict: "property_id" }]);
+  assert.deepEqual(fake.calls[8].steps[0], ["upsert", { id: 1, balance: 0.5, state: "low" }, { onConflict: "id" }]);
+});
+
+test("매일 묻기(Supabase): 실행 표는 비었거나 시각이 지났을 때만 한 문장으로 쥐고, 제가 쥔 것만 놓는다", async () => {
+  let held = [{ id: 1 }];
+  const fake = fakeSupabase(() => ({ data: held, error: null }));
+  const store = createSupabaseStore(fake.client);
+  assert.equal(await store.lockAiRun("2026-12-28T00:00:00.000Z", "2026-12-28T00:03:30.000Z"), true);
+  held = [];
+  assert.equal(await store.lockAiRun("2026-12-28T00:01:00.000Z", "2026-12-28T00:04:30.000Z"), false, "다른 실행이 쥐고 있으면 바뀐 줄이 없다");
+  await store.unlockAiRun("2026-12-28T00:03:30.000Z");
+  assert.deepEqual(fake.calls.map((call) => call.steps), [
+    [["update", { run_until: "2026-12-28T00:03:30.000Z" }], ["eq", "id", 1], ["or", 'run_until.is.null,run_until.lt."2026-12-28T00:00:00.000Z"'], ["select", "id"]],
+    [["update", { run_until: "2026-12-28T00:04:30.000Z" }], ["eq", "id", 1], ["or", 'run_until.is.null,run_until.lt."2026-12-28T00:01:00.000Z"'], ["select", "id"]],
+    [["update", { run_until: null }], ["eq", "id", 1], ["eq", "run_until", "2026-12-28T00:03:30.000Z"], ["select", "id"]],
+  ]);
+  // 표가 아직 없으면(대표 SQL 실행 전) '준비 전' 오류로 던진다.
+  const missing = createSupabaseStore(fakeSupabase(() => ({ data: null, error: { code: "PGRST205", message: "비밀 글" } })).client);
+  await assert.rejects(missing.listAiSettings(), (error) => error instanceof StoreError && error.code === "PGRST205" && !String(error.message).includes("비밀"));
+});
+
+test("매일 묻기(메모리): DB 의 제약을 흉내 낸다 — 한 요청 한 줄 · 켜진 곳에는 이름 · '보냄'에는 접수 번호 · 실행 표", async () => {
+  const store = createMemoryStore({ properties: [{ id: P, site_host: "example-a.co.kr" }] });
+  const row = { property_id: P, day: "2026-12-28", slot: "am", ai: "chatgpt", question: "예시 질문", attempt: 0 };
+  const [made] = await store.insertAiAsks([row]);
+  assert.deepEqual(await store.insertAiAsks([row, { ...row, slot: "pm" }]).then((rows) => rows.map((item) => item.slot)), ["pm"], "이미 있는 요청은 건너뛰고 새 줄만 돌아온다");
+  await assert.rejects(store.insertAiAsks([{ ...row, ai: "naver" }]));
+  await assert.rejects(store.insertAiAsks([{ ...row, question: "" }]));
+  await assert.rejects(store.updateAiAsk(made.id, "queued", { status: "sent" }), "접수 번호 없는 '보냄'");
+  assert.equal(await store.updateAiAsk(made.id, "queued", { status: "sent", vendor_id: "task-1" }), true);
+  assert.equal(await store.updateAiAsk(made.id, "queued", { status: "missed" }), false, "상태가 기대한 값이 아니면 고치지 않는다");
+  await store.updateAiAsk(made.id, "sent", { status: "done", named: true, excerpt: "미리보기", answer: "원문" });
+  assert.deepEqual(await store.listAiAnswerRows(P, "2026-12-01"), [{ id: made.id, answer: "원문", named: true, excerpt: "미리보기" }]);
+  assert.equal(Object.hasOwn((await store.listAiAsks([P], "2026-12-01"))[0], "answer"), false);
+  await assert.rejects(store.saveAiSettings(P, { state: "on" }), "이름 없이 켤 수 없다");
+  await store.saveAiSettings(P, { names: ["예시가구"], state: "on" });
+  await assert.rejects(store.saveAiSettings("00000009-0000-4000-8000-000000000009", { names: ["예시가구"] }), "없는 홈페이지");
+  assert.equal(await store.lockAiRun("2026-12-28T00:00:00.000Z", "2026-12-28T00:03:30.000Z"), true);
+  assert.equal(await store.lockAiRun("2026-12-28T00:03:29.000Z", "2026-12-28T00:06:00.000Z"), false);
+  assert.equal(await store.lockAiRun("2026-12-28T00:03:31.000Z", "2026-12-28T00:07:00.000Z"), true, "시각이 지난 표는 다른 실행이 쥔다");
+  await store.unlockAiRun("2026-12-28T00:03:30.000Z");
+  assert.equal(await store.lockAiRun("2026-12-28T00:04:00.000Z", "2026-12-28T00:08:00.000Z"), false, "남이 쥔 표는 놓지 못한다");
+  await store.unlockAiRun("2026-12-28T00:07:00.000Z");
+  assert.equal(await store.lockAiRun("2026-12-28T00:04:00.000Z", "2026-12-28T00:08:00.000Z"), true);
+  await store.deleteProperty(P);
+  assert.deepEqual([await store.listAiSettings([P]), await store.listOpenAiAsks()], [[], []], "홈페이지를 지우면 설정·요청도 함께 지워진다");
 });

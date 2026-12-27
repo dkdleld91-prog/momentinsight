@@ -5,11 +5,10 @@
  * - 자료는 GET /api/site-visibility 로 받고, 고치는 일은 모두 POST /api/site-visibility 로 보낸다.
  *   서버가 돌려준 site 로 그 홈페이지 자료를 통째로 바꾸고 다시 그린다. 숫자는 화면에서 다시 세지 않는다.
  * - 화면 글은 createElement + textContent 로만 넣는다.
- * - 목록 ↔ 상세 ↔ 광고주 화면 미리보기는 history.state 에만 둔다. 주소의 # 부분은 바꾸지 않는다.
+ * - 목록, 상세 탭, 광고주 화면 미리보기는 history.state 에만 둔다. 주소의 # 부분은 바꾸지 않는다.
  * - stage.publicEnabled 가 false 면 '광고주에게 보이기/숨기기'에 딸린 줄·표시·체크를 감춘다(2단계에 켠다).
  * - 화면 모양과 글은 승인된 10판 목업을 옮긴 것이다. 숫자마다 '어느 지면 → 어떤 서비스 → 무슨 값'이 읽히게
  *   묶음 이름(구글 검색 / 구글 AI 개요·AI 모드)과 출처 꼬리표(서치콘솔)를 단다.
- *   'AI 에서 온 방문'은 애널리틱스 연결이 생기기 전까지 '준비 중' 한 줄만 둔다.
  */
 (function () {
   'use strict';
@@ -22,6 +21,18 @@
   const DAY_MS = 86400000;
   const LOAD_FAILED = '불러오지 못했습니다';
   const SAVE_FAILED = '저장하지 못했습니다. 다시 눌러 주세요.';
+  const aiName = '챗GPT·제미나이';
+  const aiChoices = [['chatgpt', '챗GPT'], ['gemini', '제미나이']];
+  const aiCount = value => count(value, '개');
+  // 찾는 이름을 정하기 전: 광고주 홈페이지는 광고주 이름으로 찾는다. 우리 홈페이지는 이름표가 업체 이름이 아니라서 비워 둔다.
+  const aiNames = c => c.auto?.names?.length ? c.auto.names : c.clientId ? [c.name] : [];
+  const awaitingFirst = auto => auto?.state === 'on' && auto.engines?.every(item => item.got === 0);
+  // 첫 답을 받기 전에 끄면 off로 돌아가고 첫 결과 예정일이 남는다.
+  const switchedOff = auto => ['off', 'stopped'].includes(auto?.state) &&
+    (auto.stopReason === 'user' || (auto.state === 'off' && isDay(auto.next)));
+  const hasAiResults = auto => auto?.engines?.length && !awaitingFirst(auto) && ['on', 'stopped'].includes(auto.state);
+  // 7일이 차기 전에는 '모으는 중'이다(서버의 COLLECTING_DAYS 와 같다).
+  const collecting = auto => auto.state === 'on' && auto.days < 7;
   // 숫자의 지면과 이름. 구글 AI 개요·AI 모드 숫자는 구글 검색 숫자 안에 들어 있다(ai ⊂ imp, aic ⊂ clk).
   const searchName = '구글 검색', overviewName = '구글 AI 개요·AI 모드', recordsName = '직접 확인 기록';
   const partName = '그중 AI 개요·AI 모드', queriesName = '사람들이 구글에 검색한 말', visitsName = 'AI 에서 온 방문';
@@ -43,9 +54,11 @@
     trash: 'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
     help: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM9 9a3 3 0 1 1 5 2l-2 2v1m0 3v.1',
     link: 'M10 14l4-4m-3-3 2-2a4.3 4.3 0 1 1 6 6l-3 3M8 10l-3 3a4.3 4.3 0 1 0 6 6l2-2',
+    unlink: 'M12 6l2-2a4.3 4.3 0 1 1 6 6l-2 2M6 12l-2 2a4.3 4.3 0 1 0 6 6l2-2M8 3v4M3 8h4m10 8h4m-5 1v4',
     site: 'M2 4h20v16H2zM2 9h20M6 6.5h.1m3 0h.1M9 14h6m-3-3v6',
     clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
-    check: 'M4 12l5 5L20 6'
+    check: 'M4 12l5 5L20 6',
+    info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v5m0-9v.25'
   };
 
   function el(tag, cls, text) {
@@ -209,7 +222,8 @@
         // 5xx 는 서버가 본문을 지운다. 그 밖의 실패만 서버가 정한 문구를 그대로 보인다.
         const said = payload && response.status < 500 && typeof payload.message === 'string' ? payload.message.trim() : '';
         const site = payload && response.status < 500 && payload.site && payload.site.id ? payload.site : null;
-        return { ok: false, message: said && said.length <= 160 ? said : fallback, site };
+        const field = response.status < 500 ? payload?.field : undefined;
+        return { ok: false, message: said && said.length <= 160 ? said : fallback, site, field };
       } catch {
         return { ok: false, message: fallback };
       }
@@ -230,6 +244,7 @@
         b.removeAttribute('aria-busy');
       }
       if (destroyed) return null;
+      if (result.aiBalance) info.aiBalance = result.aiBalance;
       if (result.site && result.site.id) putSite(result.site);
       return result;
     }
@@ -252,7 +267,8 @@
         paint();
         return;
       }
-      info = { google: result.google || {}, stage: result.stage || {}, advertisers: Array.isArray(result.advertisers) ? result.advertisers : [] };
+      info = { google: result.google || {}, stage: result.stage || {}, aiBalance: result.aiBalance,
+        advertisers: Array.isArray(result.advertisers) ? result.advertisers : [] };
       sites = result.sites;
       today = result.today;
       ais = Array.isArray(result.ais) ? result.ais : [];
@@ -307,6 +323,35 @@
       const [first, second] = partName.split('·');
       return group('span', 'sa-overview-name', span(first), el('wbr'), span('·' + second));
     }
+    function showBalance(area, onList = false) {
+      const { state, since, topup } = info.aiBalance || {};
+      if (state !== 'out' && !(onList && state === 'low')) return;
+      const low = state === 'low';
+      const message = low ? '남은 금액이 3일 치입니다' :
+        '금액이 떨어져 ' + (isDay(since) ? date(since) + '부터 ' : '') + '모든 업체 멈춤 · 충전하면 다음 날 다시 시작';
+      const banner = box('sa-ai-balance' + (low ? ' sa-ai-low' : ' sa-ai-out'), span(message));
+      const url = httpUrl(topup);
+      if (url) banner.append(attr(el('a', secondary + ' sa-button', '충전하기'),
+        { href: url.href, target: '_blank', rel: 'noopener noreferrer' }));
+      area.append(banner);
+    }
+    function aiColumns({ auto, questions }) {
+      const results = aiChoices.map(([key]) => auto?.engines?.find(item => item.id === key));
+      let status;
+      if (!questions.length || auto?.state === 'noquestion') status = span('질문 없음', 'sa-muted sa-ai-empty');
+      else if (switchedOff(auto)) status = span('꺼짐', 'sa-due sa-ai-paused');
+      else if (!auto || auto.state === 'off') status = span('시작 전', 'sa-muted sa-ai-empty');
+      else if (awaitingFirst(auto) || collecting(auto) || results.some(item => !item?.name?.d)) {
+        status = info.aiBalance?.state === 'out' ? span('멈춤', 'sa-due sa-ai-paused') : span('모으는 중', 'sa-due');
+      }
+      if (status) return [attr(group('td', 'sa-ai-column', span(aiName, 'sa-mobile'), status), { colspan: 2 })];
+      return aiChoices.map(([, label], i) => {
+        const value = aiCount(results[i].name.n);
+        const cell = group('td', 'sa-ai-column', span(label, 'sa-mobile'), el('strong', '', value));
+        const description = label + ' ' + value;
+        return attr(cell, { title: description, 'aria-label': description });
+      });
+    }
     // 수집에 문제가 있거나 이번 주 기록이 필요하면 시각 대신 해당 신호만 보인다.
     function siteRow(c) {
       const tr = el('tr', 'sa-site-row');
@@ -331,15 +376,14 @@
         tr.append(
           group('td', 'sa-volume', span(metricLabel('imp'), 'sa-mobile'), box('sa-volume-line', el('strong', '', number(cur.imp)), delta)),
           group('td', 'sa-part', group('span', 'sa-mobile', overviewColumn()), c.sum.aiNone ? span('자료 없음', 'sa-muted') : el('strong', '', number(cur.ai))),
-          fixes, run);
+          ...aiColumns(c), fixes, run);
       } else {
         // 연결은 됐는데 받은 숫자가 없는 곳은 서버가 준 이유(구글 자료 없음 등)를 그대로 보인다.
         const linked = c.state !== 'perm';
         const how = button(linked ? '연결 상태' : '연결 방법', () => openDialog('connect', c), secondary);
         const merged = group('td', 'sa-merged', linked && c.sum.why && span(c.sum.why), how);
         merged.colSpan = 2;
-        fixes.colSpan = 2;
-        tr.append(merged, fixes);
+        tr.append(merged, ...aiColumns(c), fixes, el('td', 'sa-run'));
       }
       tr.append(attr(group('td', 'sa-chevron', icon('right')), { 'aria-hidden': true }));
       tr.addEventListener('click', e => {
@@ -352,13 +396,14 @@
       const add = button('홈페이지 추가', () => openDialog('add'), primary, 'plus');
       const intro = box('sa-heading', el('h1', '', '검색·AI 노출'));
       page.append(group('header', 'mi-head sa-list-head', intro, rows.length && add));
+      showBalance(page, true);
       if (!rows.length) {
         page.append(panel(box('sa-empty', icon('site'), title('등록한 홈페이지가 없습니다'), add)));
         return;
       }
       const pending = rows.filter(need);
-      const table = attr(el('table', 'mi-table sa-sites'), { 'aria-label': '홈페이지별 구글 검색 노출' });
-      const cols = ['광고주', '상태', metricLabel('imp'), overviewColumn(), '고칠 것', '수집', ''];
+      const table = attr(el('table', 'mi-table sa-sites'), { 'aria-label': '홈페이지별 검색·AI 노출' });
+      const cols = ['광고주', '상태', metricLabel('imp'), overviewColumn(), ...aiChoices.map(([, label]) => label), '고칠 것', '수집', ''];
       const body = el('tbody');
       table.append(group('thead', '', group('tr', '', ...cols.map(label => attr(group('th', '', label), { scope: 'col' })))), body);
       const tabs = box('sa-tabs');
@@ -366,7 +411,7 @@
         filter = which;
         [...tabs.children].forEach((b, i) => b.setAttribute('aria-pressed', which === (i === 1)));
         body.replaceChildren(...(which ? pending : rows).map(siteRow));
-        if (!body.children.length) body.append(group('tr', '', attr(el('td', 'sa-no-results', '확인할 곳이 없습니다'), { colspan: 7 })));
+        if (!body.children.length) body.append(group('tr', '', attr(el('td', 'sa-no-results', '확인할 곳이 없습니다'), { colspan: cols.length })));
       }
       for (const [i, label] of ['전체', '확인할 곳'].entries()) {
         const b = button(label, () => show(i === 1), 'sa-tab');
@@ -623,12 +668,6 @@
       card.classList.add('sa-performance');
       return card;
     }
-    // 애널리틱스 연결이 생기기 전까지는 자리만 둔다(눌러도 끝이 없는 단추를 두지 않는다).
-    function visits() {
-      const card = panel(box('sa-connect-visits', title(visitsName), span('준비 중')));
-      card.classList.add('sa-visits');
-      return card;
-    }
     function rankings(items, label, total, { key = 'imp', publicView = false, withPos = !publicView, expanded = false } = {}) {
       const columns = publicView ? [label, '보인 횟수', '들어온 횟수'] : [label, '노출', '클릭', ...(withPos ? ['평균 순위'] : [])];
       const body = el('tbody');
@@ -852,6 +891,358 @@
       return card;
     }
 
+    // ───────── 상세: 챗GPT·제미나이
+
+    function aiNote(label, trigger, ...lines) {
+      const summary = attr(group('summary', '', trigger), { 'aria-label': label });
+      const fold = group('details', 'sa-ai-note', summary, box('sa-ai-bubble', ...lines));
+      fold.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && fold.open) {
+          fold.open = false;
+          summary.focus();
+        }
+      });
+      fold.addEventListener('focusout', event => {
+        if (!fold.contains(event.relatedTarget)) fold.open = false;
+      });
+      return fold;
+    }
+    function aiBasis(c) {
+      const auto = c.auto;
+      const lines = [span('찾는 이름: ' + aiNames(c).join(' · ')), span('실제 이용자에게 보인 횟수가 아닙니다')];
+      for (const item of auto.engines) {
+        const gaps = [];
+        if (item.missed) gaps.push('받지 못한 답 ' + aiCount(item.missed));
+        if (item.waiting) gaps.push('기다리는 답 ' + aiCount(item.waiting));
+        if (gaps.length) lines.push(group('span', '', el('strong', '', item.label + ' '), gaps.join(' · ')));
+      }
+      return box('sa-ai-basis', span('하루 2번씩 물어본 결과'), aiNote('확인 기준과 받지 못한 답', icon('info'), ...lines));
+    }
+
+    // 두 그림의 눈금만 맞춘다. 점의 값과 날짜는 서버가 준 각 주의 기록이다.
+    function aiFlow(item, auto, peak) {
+      const weeks = item.weeks;
+      const flow = attr(box('sa-ai-flow'), { role: 'group', 'aria-label': item.label + ' 주별 이름이 나온 답' });
+      const plot = box('sa-ai-plot');
+      const art = svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': true });
+      const points = weeks.map((week, i) => [(i + .5) * 100 / weeks.length, 100 - week.name.n * 100 / peak]);
+      const path = 'M' + points.map(p => p.join(' ')).join(' L');
+      art.append(svg('path', { d: path + ' V100 H' + points[0][0] + 'Z', fill: 'var(--sa-wash)' }),
+        svg('path', { d: path, stroke: 'var(--sa-blue)', 'stroke-width': 2, 'stroke-linejoin': 'round',
+          'vector-effect': 'non-scaling-stroke', fill: 'none' }));
+      plot.append(art);
+      flow.append(plot);
+      weeks.forEach((week, i) => {
+        const [x, y] = points[i];
+        const changes = (auto.changes || []).filter(change => week.from <= change.d && change.d <= week.to &&
+          !aiChoices.some(([key, label]) => key !== item.id && change.t.startsWith(label)));
+        const range = date(week.from) + ' – ' + date(week.to) + ' · 이름이 나온 답 ' + aiCount(week.name.n);
+        const n = el('div', 'sa-ai-point', number(week.name.n));
+        if (changes.length) {
+          const events = changes.map(change => date(change.d) + ' ' + change.t);
+          const flag = aiNote(events.join(', '), icon('flag'), ...events.map(text => span(text)));
+          flag.style.setProperty('--sa-flag-x', x + 'cqi');
+          flag.style.setProperty('--sa-flag-y', y + 'cqb');
+          // 키보드로 초점이 오면 연다. 포인터로 누를 때는 summary 자체의 열기·닫기에 맡긴다
+          // (초점에서 먼저 열면 이어지는 누름이 도로 닫는다).
+          const trigger = flag.firstElementChild;
+          let pressed = false;
+          trigger.addEventListener('pointerdown', () => { pressed = true; });
+          trigger.addEventListener('focus', () => { if (!pressed) flag.open = true; });
+          for (const name of ['click', 'blur']) trigger.addEventListener(name, () => { pressed = false; });
+          n.append(flag);
+        }
+        const dot = box('sa-ai-dot', n);
+        if (!changes.length) dot.title = range;
+        dot.style.left = x + '%';
+        dot.style.top = y + '%';
+        plot.append(dot);
+        flow.append(attr(span(i + 1 + '주차', 'sa-ai-week'), { title: range, 'aria-label': range }));
+      });
+      return flow;
+    }
+    function aiTotalText({ n, d }, zero) {
+      const total = aiCount(d) + ' 중';
+      if (zero || d < 20) return total;
+      const pct = n * 100 / d;
+      return total + ' ' + (pct > 0 && pct < 1 ? '1% 미만' : Math.round(pct) + '%');
+    }
+    function aiResults(auto, zero) {
+      const early = collecting(auto);
+      const peak = Math.max(1, ...auto.engines.flatMap(item => item.weeks.map(week => week.name.n)));
+      const cards = auto.engines.map(item => {
+        const label = box('sa-heading', title(item.label), span('이름이 나온 답', 'sa-muted'));
+        const total = early ? '모으는 중 · ' + aiCount(item.got) + ' 받음' : aiTotalText(item.name, zero);
+        const value = box('sa-number sa-ai-count', el('strong', 'sa-value', aiCount(item.name.n)), span(' ' + total, 'sa-ai-total'));
+        const cite = box('sa-ai-cite', span('홈페이지를 출처로 쓴 답 '),
+          group('span', 'sa-ai-ratio', el('strong', '', number(item.cite.n)), span('/' + number(item.cite.d), 'sa-muted')));
+        if (early || zero) {
+          if (early) value.classList.add('sa-ai-collecting');
+          return panel(box('sa-ai-result sa-ai-compact', label, value, cite));
+        }
+        const trend = item.weeks.length === 4 && aiFlow(item, auto, peak);
+        return panel(box('sa-ai-result', box('sa-ai-stat', label, value, cite), trend));
+      });
+      return box('sa-ai-pair sa-ai-results', ...cards);
+    }
+
+    function plainAnswer(text) {
+      return text.split(/\r?\n/).map(raw => {
+        let line = raw.trim().replace(/\\([.()~_!*\[\]#$:-])/g, '$1');
+        if (/^!\[.*\]\(.*\)$/.test(line)) return '';
+        if (/^(?:[-*_]{3,}|[|: -]+|`{3}.*)$/.test(line)) return '';
+        if (line.startsWith('|')) line = line.split('|').map(part => part.trim()).filter(Boolean).join(' · ');
+        return line.replace(/^(?:#{1,6}\s*|>\s*|[-+*]\s+(?:\[[ xX]\]\s*)?)/, '')
+          .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*+|__|~~|`+/g, '')
+          .trim();
+      }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    function httpUrl(value) {
+      if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return null;
+      try {
+        const url = new URL(value);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+        return url;
+      } catch { return null; }
+    }
+    function sourceAddress(source, c) {
+      const url = httpUrl(source.url);
+      if (!url) return null;
+      const address = url.href.split('#:~:text=')[0];
+      const own = workHref(c, url.href) ? 'sa-ai-own' : '';
+      return attr(el('a', own, address), { href: url.href, target: '_blank', rel: 'noopener noreferrer', title: url.href });
+    }
+    function aiText(text, names) {
+      const words = names.filter(Boolean).sort((a, b) => b.length - a.length)
+        .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      if (!words.length) return span(text, 'sa-ai-text');
+      const line = el('span', 'sa-ai-text');
+      const parts = text.split(new RegExp('(' + words.join('|') + ')', 'giu'));
+      parts.forEach((part, i) => line.append(i % 2 ? el('strong', '', part) : part));
+      return line;
+    }
+    function aiMore(label, toggle) {
+      const more = attr(button(label, () => {
+        const expanded = more.getAttribute('aria-expanded') !== 'true';
+        more.setAttribute('aria-expanded', expanded);
+        more.querySelector('span').textContent = expanded ? '접기' : label;
+        toggle(expanded);
+      }, 'sa-text-action', 'down'), { 'aria-expanded': false });
+      return more;
+    }
+    function aiSample(sample, c, id) {
+      const names = aiNames(c);
+      const label = aiChoices.find(([key]) => key === sample.ai)?.[1];
+      const slot = sample.slot === 'am' ? ' 오전' : sample.slot === 'pm' ? ' 오후' : '';
+      const sources = sample.sources || [];
+      const tag = sourceTag(sample.named ? '이름 나옴' : '이름 없음');
+      if (sample.named) tag.classList.add('sa-mentioned');
+      const meta = group('span', 'sa-ai-meta sa-muted', el('strong', '', label), '·',
+        attr(el('time', '', date(sample.at) + slot), { datetime: sample.at }), '·', tag);
+      if (sources.length) meta.append('·', span('출처 ' + number(sources.length)));
+      const preview = aiText(!sample.named && sample.brands?.length ?
+        sample.brands.join(' · ') : sample.excerpt || plainAnswer(sample.text), names);
+      const full = attr(box('sa-ai-full'), { id });
+      full.hidden = true;
+      const toggle = attr(button('', () => {
+        const expanded = full.hidden;
+        if (expanded && !full.hasChildNodes()) {
+          if (sample.brands?.length) {
+            const brands = box('sa-ai-brands');
+            for (const brand of sample.brands) {
+              if (brands.hasChildNodes()) brands.append(' · ');
+              brands.append(names.includes(brand) ? span(brand, 'sa-mentioned') : brand);
+            }
+            full.append(brands);
+          }
+          const paragraphs = plainAnswer(sample.text).split(/\n{2,}/);
+          const answer = attr(box('sa-ai-body', ...paragraphs.map(text => aiText(text, names))), { tabindex: 0 });
+          const links = sources.map(source => sourceAddress(source, c)).filter(Boolean);
+          full.append(answer);
+          if (links.length) full.append(box('sa-ai-links', ...links));
+        }
+        toggle.setAttribute('aria-expanded', expanded);
+        full.hidden = !expanded;
+        if (!expanded) toggle.scrollIntoView({ block: 'nearest' });
+      }, 'sa-ai-tools'), { 'aria-expanded': false, 'aria-controls': id });
+      toggle.append(group('span', 'sa-ai-summary', meta, preview), icon('down'));
+      return group('article', 'sa-ai-sample', toggle, full);
+    }
+    function aiSamples(detail, samples, c) {
+      const cell = detail.firstElementChild;
+      if (!samples.length) return cell.append(note('아직 받은 답이 없습니다.'));
+      const renderSample = (sample, i) => aiSample(sample, c, detail.id + '-' + i);
+      cell.append(...samples.slice(0, 4).map(renderSample));
+      if (samples.length <= 4) return;
+      const older = box('sa-ai-older');
+      older.hidden = true;
+      const more = aiMore('지난 답 더 보기', expanded => {
+        if (expanded && !older.hasChildNodes()) older.append(...samples.slice(4).map((sample, i) => renderSample(sample, i + 4)));
+        older.hidden = !expanded;
+        // 단추 앞에 추가된 답을 키보드로도 바로 읽을 수 있게 한다.
+        if (expanded) older.querySelector('button').focus();
+        else more.scrollIntoView({ block: 'nearest' });
+      });
+      cell.append(older, box('sa-ranking-footer', more));
+    }
+    function aiControls(c) {
+      const open = () => openDialog('setup', c);
+      const started = ['on', 'stopped'].includes(c.auto?.state);
+      const style = secondary + (started ? ' sa-ai-edit' : '');
+      const edit = c.questions.length || started ?
+        button('고치기', open, style) : button('질문 정하기', open, primary, 'plus');
+      const controls = [attr(edit, { id: 'sa-ai-edit', 'aria-haspopup': 'dialog' })];
+      if (c.auto?.state === 'on') controls.push(button('끄기', e => toggleAuto(c, false, e.currentTarget), style + ' sa-ai-off'));
+      return controls;
+    }
+    function aiQuestions(c) {
+      const auto = c.auto;
+      const early = collecting(auto);
+      const counts = early ? '이름이 나온 답' : '이름이 나온 답 / 받은 답';
+      const heading = box('sa-ai-question-head', title('질문'), ...aiControls(c));
+      const basis = attr(span(counts, 'sa-muted'), { 'aria-hidden': true });
+      const cols = [heading, ...aiChoices.map(([, label], i) => i === 0 ?
+        box('sa-ai-column-heading', basis, span(label)) : label)];
+      const body = el('tbody');
+      const table = attr(group('table', 'mi-table sa-ai-questions',
+        group('thead', '', group('tr', '', ...cols.map(value => attr(group('th', '', value), { scope: 'col' })))), body),
+        { 'aria-label': '질문별 ' + counts });
+      // 행은 두 서비스의 합으로 정렬하고, 막대는 두 열에서 가장 큰 한 칸을 기준으로 그린다.
+      const mentions = (item, key) => item[key]?.name?.n ?? 0;
+      const total = item => mentions(item, 'chatgpt') + mentions(item, 'gemini');
+      const questions = [...auto.questions].sort((a, b) => total(b) - total(a));
+      const peak = Math.max(1, ...questions.flatMap(item => aiChoices.map(([key]) => mentions(item, key))));
+      // 진한 막대는 열마다 가장 많이 나온 칸에만 준다(같은 수면 모두). 길이의 눈금은 두 열이 함께 쓴다.
+      const tops = Object.fromEntries(aiChoices.map(([key]) => [key, Math.max(...questions.map(item => mentions(item, key)))]));
+      questions.forEach((item, i) => {
+        const detail = group('tr', 'sa-ai-detail', attr(el('td'), { colspan: cols.length }));
+        detail.id = 'sa-ai-answers-' + i;
+        detail.hidden = true;
+        const toggle = attr(button(item.q, () => {
+          detail.hidden = !detail.hidden;
+          toggle.setAttribute('aria-expanded', !detail.hidden);
+          if (!detail.hidden && !detail.firstElementChild.hasChildNodes()) {
+            aiSamples(detail, item.samples, c);
+          }
+        }, 'sa-ai-question', 'right'), { 'aria-controls': detail.id, 'aria-expanded': false });
+        const cells = aiChoices.map(([key, label]) => {
+          const value = item[key]?.name;
+          if (!value?.d) return el('td', '', '–');
+          const ratio = group('span', 'sa-ai-ratio', el('strong', '', number(value.n)), !early && span('/' + number(value.d), 'sa-muted'));
+          const hits = group('span', 'sa-ai-hits', ratio);
+          if (!value.n) hits.classList.add('sa-ai-zero');
+          if (!early && value.n > 0) {
+            const bar = attr(span('', 'sa-ai-bar'), { 'aria-hidden': true });
+            bar.style.setProperty('--sa-share', 100 * value.n / peak + '%');
+            if (value.n === tops[key]) bar.classList.add('sa-ai-bar-top');
+            hits.prepend(bar);
+          }
+          const cell = group('td', '', hits);
+          return attr(cell, { title: label + ' · ' + aiCount(value.d) + ' 중 ' + aiCount(value.n) });
+        });
+        const tr = group('tr', 'sa-ai-row', attr(group('th', '', toggle), { scope: 'row' }), ...cells);
+        tr.addEventListener('click', e => {
+          if (!toggle.contains(e.target) && !window.getSelection?.()?.toString()) toggle.click();
+        });
+        body.append(tr, detail);
+      });
+      return panel(table);
+    }
+
+    function aiRanking(name, byAi, sitesView = false) {
+      const wrap = box('sa-ranking-wrap');
+      const card = panel(head(title(name)), wrap);
+      card.classList.add('sa-ai-ranking');
+      function display(key) {
+        const items = byAi?.[key] || [];
+        if (!items.length) return wrap.replaceChildren(note('자료 없음'));
+        const peak = Math.max(1, ...items.map(item => item.n));
+        const rows = items.map(item => {
+          const bar = span(item.name, 'sa-bar-name' + (!sitesView && item.me ? ' sa-ai-me' : ''));
+          bar.style.setProperty('--sa-share', 100 * item.n / peak + '%');
+          return group('tr', '', attr(group('th', '', bar), { scope: 'row' }), el('td', '', aiCount(item.n)));
+        });
+        const first = rows.slice(0, 5);
+        const ours = sitesView ? -1 : items.findIndex(item => item.me);
+        if (ours >= 5) first[4] = rows[ours];
+        const body = group('tbody', '', ...first);
+        const table = attr(group('table', 'mi-table sa-ranking', body), { 'aria-label': name + ' · 나온 답 수' });
+        wrap.replaceChildren(table);
+        if (items.length <= 5) return;
+        const more = aiMore('더 보기', expand => {
+          body.replaceChildren(...(expand ? rows : first));
+          if (!expand) table.scrollIntoView({ block: 'nearest' });
+        });
+        wrap.append(box('sa-ranking-footer', more));
+      }
+      return { card, display };
+    }
+    function aiRankings(auto) {
+      const rivals = aiRanking('자주 나온 업체', auto.rivals);
+      const sites = aiRanking('출처로 많이 나온 사이트', auto.sites, true);
+      function display(key) {
+        rivals.display(key);
+        sites.display(key);
+      }
+      const scope = attr(switcher(aiChoices, 'chatgpt', display), {
+        role: 'group', 'aria-label': '자주 나온 업체와 출처로 많이 나온 사이트'
+      });
+      display('chatgpt');
+      return box('sa-ai-pair sa-ai-lists', scope, rivals.card, sites.card);
+    }
+
+    async function toggleAuto(c, enable, trigger) {
+      const origin = opened;
+      const result = await post(enable ? 'auto-on' : 'auto-off', { id: c.id }, trigger);
+      if (!result) return;
+      if (!result.ok) {
+        if (origin && origin === opened) closeDialog();
+        else if (trigger.isConnected) trigger.focus();
+        return toast(result.message);
+      }
+      const anchor = awaitingFirst(c.auto) ? 'sa-ai-start' : 'sa-tab-ai';
+      settle(origin, enable ? '' : '껐습니다 · 지난 숫자는 남아 있습니다', anchor);
+    }
+    function aiStart(c) {
+      const waiting = awaitingFirst(c.auto);
+      const ready = c.questions.length > 0 && !waiting && !switchedOff(c.auto);
+      const total = c.questions.length || 5;
+      const cost = Math.round(total * 2 * 2 * 30 * 0.0012 * 1400 / 100) * 100;
+      const slot = c.auto?.nextSlot === 'pm' ? '저녁' : '아침';
+      const intro = waiting ?
+        box('sa-ai-next', icon('clock'), title(isDay(c.auto.next) ? '첫 결과는 ' + date(c.auto.next) + ' ' + slot + '에 보입니다' : '모으는 중')) :
+        box('sa-ai-intro', box('sa-heading', title(aiName + '에 매일 물어보기'), ready && sourceTag('시작 전')),
+          note((c.questions.length ? '' : '질문 최대 5개 · ') + '하루 2번 · 충전 금액에서 이 업체 한 달 약 ' + number(cost) + '원'));
+      const found = aiNames(c);
+      const names = c.questions.length && found.length && box('sa-ai-names', span('찾는 이름', 'sa-muted'), span(found.join(' · ')));
+      const list = c.questions.length && group('ul', 'sa-ai-presets', ...c.questions.map(q => el('li', '', q)));
+      // 찾는 이름이 없으면 먼저 정하게 한다.
+      const start = ready && attr(button('시작하기', e => found.length ? toggleAuto(c, true, e.currentTarget) : openDialog('setup', c), primary),
+        found.length ? {} : { 'aria-haspopup': 'dialog' });
+      const actions = box('sa-heading', start, ...aiControls(c));
+      return panel(attr(box('sa-ai-start', intro, names, list, actions), { id: 'sa-ai-start' }));
+    }
+    function aiDetail(c, area) {
+      const auto = c.auto;
+      showBalance(area);
+      if (switchedOff(auto)) {
+        const since = isDay(auto.stopped) ? date(auto.stopped) + '부터 ' : '';
+        area.append(box('sa-ai-stop', span(since + '꺼짐'),
+          button('다시 켜기', e => toggleAuto(c, true, e.currentTarget), secondary)));
+      }
+      if (!hasAiResults(auto)) {
+        area.append(aiStart(c));
+        if (awaitingFirst(auto)) return;
+      } else {
+        const zero = !collecting(auto) && auto.engines.length === aiChoices.length &&
+          auto.engines.every(item => item.name.d > 0 && item.name.n === 0);
+        const lists = aiRankings(auto);
+        const questions = aiQuestions(c);
+        area.append(aiResults(auto, zero), ...(zero ? [lists, questions] : [questions, lists]));
+      }
+      area.append(recordPanel(c));
+    }
+
     // ───────── 상세: 작업 기록
 
     const graphNotice = (w, c) => w.done && w.d > windowEnd(c) ? ' 숫자가 나오면 그래프에 표시됩니다' : '';
@@ -1008,6 +1399,17 @@
       while (cover && !root.contains(cover) && !['sticky', 'fixed'].includes(getComputedStyle(cover).position)) cover = cover.parentElement;
       if (cover && !root.contains(cover)) window.scrollBy(0, rect.top - cover.getBoundingClientRect().bottom - 16);
     }
+    function googleDetail(c, area, checks) {
+      const state = connectionState(c);
+      const table = numbers(c) && popular(c);
+      const work = works(c);
+      if (table) {
+        if (state === 'mismatch') area.append(panel(mismatch(c)));
+        area.append(performance(c, table), box('sa-columns', box('sa-stack', table.card), box('sa-stack', checks, work)));
+      } else {
+        area.append(c.paused || state === 'perm' || state === 'mismatch' ? noAccess(c) : performance(c), checks, work);
+      }
+    }
     function detail(c) {
       const state = connectionState(c);
       const pending = state === 'perm' || state === 'mismatch' || lostAddress(c), needsAction = pending || c.state === 'error' || c.paused;
@@ -1018,26 +1420,71 @@
       more.id = 'sa-more';
       more.append(icon('down'));
       const range = numbers(c) && short(firstOf(c)) + ' – ' + short(lastOf(c));
-      const meta = box('sa-meta', span(c.site), range && group('span', 'sa-range', icon('calendar'),
-        group('span', '', range, c.sum.miss && span(' · ' + c.sum.miss + '일 못 모음', 'sa-danger'))));
+      const googleRange = range && group('span', 'sa-range', icon('calendar'),
+        group('span', '', range, c.sum.miss && span(' · ' + c.sum.miss + '일 못 모음', 'sa-danger')));
+      const auto = c.auto;
+      const aiRange = hasAiResults(auto) && auto.from && auto.to && group('span', 'sa-range', icon('calendar'), span(short(auto.from) + ' – ' + short(auto.to)));
+      const meta = box('sa-meta', span(c.site), googleRange, aiRange);
       const checks = audit(c), issues = activeIssues(c).length;
-      const identity = row(el('h1', '', c.name), badge(c, true), publicOn() && span(visibility(c), 'sa-visibility'));
+      const connectionBadge = badge(c, true);
+      const identity = row(el('h1', '', c.name), connectionBadge, publicOn() && span(visibility(c), 'sa-visibility'));
       if (issues) identity.append(attr(button('고칠 것 ' + count(issues, '개'), () => {
+        selectTab('google');
         checks.focus({ preventScroll: true });
         showAtTop(checks);
       }, 'sa-fix-count'), { 'aria-controls': checks.id }));
       const intro = box('sa-name', link('목록', () => go('list'), 'sa-back', 'back'), identity, meta);
       const actions = box('mi-card-actions sa-actions', preview, retry, more);
-      page.append(group('header', 'mi-head sa-detail-head', intro, actions));
-      const table = numbers(c) && popular(c);
-      const log = recordPanel(c), work = works(c);
-      if (table) {
-        // 양쪽 표를 따로 펼쳐도 반대쪽에 빈 행이 생기지 않도록 독립된 두 열을 쓴다.
-        if (state === 'mismatch') page.append(panel(mismatch(c)));
-        page.append(performance(c, table), box('sa-columns', box('sa-stack', table.card, visits(), log), box('sa-stack', checks, work)));
-      } else {
-        page.append(c.paused || state === 'perm' || state === 'mismatch' ? noAccess(c) : performance(c), checks, box('sa-columns', log, work));
+      const header = group('header', 'mi-head sa-detail-head', intro, actions);
+
+      const tabs = attr(box('sa-tabs'), { role: 'tablist', 'aria-label': '검색·AI 노출' });
+      const basis = hasAiResults(auto) && aiBasis(c);
+      page.append(box('sa-detail-top', header, box('sa-detail-tabs', tabs, basis)));
+      const panels = new Map();
+      for (const [key, label] of [['ai', aiName], ['google', '구글']]) {
+        const tab = attr(button(label, () => selectTab(key), 'sa-tab'), {
+          role: 'tab', id: 'sa-tab-' + key, 'aria-controls': 'sa-panel-' + key
+        });
+        const area = attr(box('sa-tab-panel'), {
+          role: 'tabpanel', id: 'sa-panel-' + key, 'aria-labelledby': tab.id, tabindex: 0
+        });
+        tabs.append(tab);
+        page.append(area);
+        panels.set(key, { tab, area });
       }
+      function selectTab(key) {
+        for (const [id, { tab, area }] of panels) {
+          const active = key === id;
+          tab.tabIndex = active ? 0 : -1;
+          tab.setAttribute('aria-selected', active);
+          area.hidden = !active;
+        }
+        const google = key === 'google';
+        if (preview && !needsAction) {
+          preview.classList.toggle(primary, google);
+          preview.classList.toggle(secondary, !google);
+        }
+        for (const node of [connectionBadge, googleRange, retry]) if (node) node.hidden = !google;
+        for (const node of [aiRange, basis]) if (node) node.hidden = google;
+        const { area } = panels.get(key);
+        if (!area.children.length) {
+          if (google) googleDetail(c, area, checks);
+          else aiDetail(c, area);
+        }
+        if (view.tab !== key) {
+          view = { ...view, tab: key };
+          history.pushState(stamp(view), '');
+        }
+      }
+      tabs.addEventListener('keydown', event => {
+        const key = event.key;
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+        event.preventDefault();
+        const next = key === 'Home' ? 'ai' : key === 'End' ? 'google' : view.tab === 'ai' ? 'google' : 'ai';
+        selectTab(next);
+        panels.get(next).tab.focus();
+      });
+      selectTab(view.tab);
     }
 
     // ───────── 광고주 화면 미리보기
@@ -1306,7 +1753,7 @@
         { 'aria-hidden': true });
       const feedback = attr(span('', 'sa-log-feedback'), { role: 'status', 'aria-live': 'polite', 'aria-atomic': true });
       const tabs = switcher(ais.map(ai => [ai, ai]), draft.ai, show, 'sa-segment sa-log-tabs');
-      const edit = button('질문 고치기', () => openDialog('questions', c, draft));
+      const edit = button('질문 고치기', () => openDialog('questions', c, { draft }));
       const all = button(c.questions.length + '개 모두 물어봄', () => fields.forEach(f => f.ask()), secondary, 'check');
       const next = button('저장하고 다음 AI', () => storeBatch(true), primary);
       const save = form('저장', [box('sa-log-controls', field('날짜', day), edit), tabs,
@@ -1443,14 +1890,127 @@
       const initial = inputs.map(read);
       return () => inputs.some((node, i) => read(node) !== initial[i]);
     }
-    function questionsForm(c, draft) {
-      const inputs = Array.from({ length: 5 }, (_, i) => {
+    function questionInputs(c) {
+      return Array.from({ length: 5 }, (_, i) => {
         const text = input('text', '질문 ' + (i + 1), c.questions[i] || '');
         text.required = false;
         text.maxLength = 80;
         text.setAttribute('aria-label', '질문 ' + (i + 1));
         return text;
       });
+    }
+    function questionField(text, i, changed, inline = false) {
+      const remove = () => { text.value = ''; changed(text); text.focus(); };
+      const clear = inline ? button('', remove, 'sa-icon-button', 'close') : button('빼기', remove);
+      clear.setAttribute('aria-label', '질문 ' + (i + 1) + ' 빼기');
+      text.addEventListener('input', () => changed(text));
+      return box('sa-question-field', text, clear);
+    }
+    function setupForm(c) {
+      const messages = new Map();
+      function withMessage(control, row) {
+        const notice = attr(span('', 'sa-setup-message'), {
+          id: 'sa-setup-message-' + messages.size, role: 'status', 'aria-atomic': true
+        });
+        messages.set(control, notice);
+        return box('sa-setup-entry', row, notice);
+      }
+      const names = input('text', '', aiNames(c).join(', '));
+      const hint = attr(note('다른 이름은 쉼표로'), { id: 'sa-names-hint' });
+      names.setAttribute('aria-describedby', hint.id);
+      const nameField = box('sa-field', withMessage(names, field('찾는 이름', names)), hint);
+      const industry = attr(input('text', '업종 (예: 강남 치과)'), { 'aria-label': '업종' });
+      names.required = industry.required = false;
+      const fillButton = button('예시 채우기', fill);
+      const examples = box('sa-ai-examples', withMessage(industry, industry), fillButton);
+      const inputs = questionInputs(c);
+      industry.autofocus = !inputs.some(text => text.value.trim());
+      const endings = ['추천해줘', '잘하는 곳 알려줘', '어디가 좋아?', '비교해서 골라줘', '믿을 만한 곳 알려줘'];
+      industry.maxLength = inputs[0].maxLength - 1 - Math.max(...endings.map(text => text.length));
+      const fields = inputs.map((text, i) => questionField(text, i, update, true));
+      const help = span('업체 이름 없이, 추천받는 질문으로', 'sa-setup-help');
+      let problem = null;
+      const saved = [...c.questions];
+      hasUnsaved = trackEdits([names, industry, ...inputs]);
+
+      function update(changed) {
+        const values = inputs.map(text => text.value.trim());
+        const ready = values.some(Boolean);
+        fillButton.className = (ready ? secondary : primary) + ' sa-button';
+        examples.hidden = values.every(Boolean);
+        if (problem && (changed === problem.target || (problem.target === industry && inputs.includes(changed)))) problem = null;
+        save.disabled = !ready || !!problem || save.hasAttribute('aria-busy');
+        let firstChanged;
+        fields.forEach((field, i) => {
+          field.lastElementChild.hidden = !values[i];
+          // 빈칸에 추가하거나 기존 질문을 빼기만 한 경우에는 다시 세지 않는다.
+          const reset = c.auto?.state === 'on' && saved[i] && values[i] && values[i] !== saved[i];
+          inputs[i].classList.toggle('sa-changed', !!reset);
+          if (reset && !firstChanged) firstChanged = inputs[i];
+        });
+        for (const [control, notice] of messages) {
+          const invalid = problem?.target === control;
+          const message = invalid ? problem.message : control === firstChanged ? '바꾼 질문은 처음부터 다시 셉니다.' : '';
+          if (notice.textContent === message) continue;
+          if (invalid) control.setAttribute('aria-invalid', 'true');
+          else control.removeAttribute('aria-invalid');
+          if (message) control.setAttribute('aria-describedby', notice.id);
+          else if (control === names) control.setAttribute('aria-describedby', hint.id);
+          else control.removeAttribute('aria-describedby');
+          notice.classList.toggle('sa-danger', invalid);
+          notice.textContent = message;
+        }
+      }
+      function reject(message, target) {
+        problem = { message, target };
+        update();
+        target.focus();
+      }
+      function fill() {
+        const topic = industry.value.trim();
+        if (!topic) return reject('업종을 적어 주세요', industry);
+        const first = inputs.find(text => !text.value.trim());
+        inputs.forEach((text, i) => {
+          if (!text.value.trim()) text.value = topic + ' ' + endings[i];
+        });
+        update(first);
+        first?.focus();
+      }
+      names.addEventListener('input', () => update(names));
+      industry.addEventListener('input', () => update(industry));
+      industry.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        fill();
+      });
+      const questions = box('sa-field', box('sa-setup-heading', el('strong', '', '질문 1~5개'), help), examples,
+        ...fields.map((field, i) => withMessage(inputs[i], field)));
+      const save = form('저장', [nameField, questions], async fail => {
+        const origin = opened;
+        // 서버가 돌려주는 번호는 빈칸을 뺀 배열의 위치다.
+        const sent = inputs.filter(text => text.value.trim());
+        const payload = {
+          id: c.id,
+          names: names.value.split(',').map(name => name.trim()).filter(Boolean),
+          questions: sent.map(text => text.value.trim())
+        };
+        if (payload.names.length > 5) return reject('최대 5개', names);
+        const result = await post('auto-setup', payload, save);
+        if (!result) return;
+        if (result.ok) return settle(origin, '', saved.length ? 'sa-ai-edit' : 'sa-ai-start');
+        if (origin !== opened) return toast(result.message);
+        const target = result.field === 'names' ? names :
+          Number.isInteger(result.field) ? (sent.length ? sent : inputs)[result.field] : null;
+        if (target) reject(result.message, target);
+        else {
+          update();
+          fail(result.message);
+        }
+      });
+      update();
+    }
+    function questionsForm(c, { draft } = {}) {
+      const inputs = questionInputs(c);
       const edited = trackEdits(inputs);
       hasUnsaved = () => edited() || !!draft?.changes.size;
       function cancelQuestions() {
@@ -1459,13 +2019,8 @@
         if (edited()) confirmDiscard(back);
         else back();
       }
-      const fields = inputs.map((text, i) => {
-        const reset = () => { for (const item of inputs) item.setCustomValidity(''); };
-        text.addEventListener('input', reset);
-        const clear = button('빼기', () => { text.value = ''; reset(); text.focus(); });
-        clear.setAttribute('aria-label', '질문 ' + (i + 1) + ' 빼기');
-        return box('sa-question-field', text, clear);
-      });
+      const reset = () => { for (const item of inputs) item.setCustomValidity(''); };
+      const fields = inputs.map((text, i) => questionField(text, i, reset));
       const save = form('저장', [note('최대 5개 · 질문을 빼도 지난 기록은 남습니다.'), ...fields], fail => {
         const questions = new Set();
         for (const text of inputs) {
@@ -1596,7 +2151,7 @@
       const erase = option('기록 지우기', () => openDialog('erase', c), 'trash');
       erase.classList.add('sa-danger');
       dialog.append(option('사용 방법', () => openDialog('help', c), 'help'),
-        option(c.paused ? '다시 연결' : '연결 끊기', () => openDialog(c.paused ? 'connect' : 'stop', c), c.paused ? 'refresh' : 'pause'), erase);
+        option(c.paused ? '다시 연결' : '연결 끊기', () => openDialog(c.paused ? 'connect' : 'stop', c), c.paused ? 'refresh' : 'unlink'), erase);
     }
     function publishForm(c) {
       const save = form('광고주에게 보이기', [identify(c.name, c.site), note('이 광고주에게 검색·AI 노출 화면을 공개할까요?')], async fail => {
@@ -1619,18 +2174,17 @@
     function instructions(c) {
       const why = c.sum.aiWhy || '';
       const aiInfo = c.sum.aiNone ? why + '.' : why ? (c.cur.some(d => d.pre) ? '' : '11월 9~11일 과소 집계로 ') + why + ' 보여줍니다.' : '';
-      // 묶음 이름 아래에 한 줄씩. 직접 확인 기록에는 왜 손으로 적는지를 서비스별로 덧붙인다.
+      const manualOnly = c.auto ? [] : ['챗GPT·퍼플렉시티 · 자동으로 묻는 것은 유료라 하지 않음',
+        '제미나이 · 구글 약관의 분석 제한', '네이버 AI 브리핑 · 공식 연결 못 찾음'];
       const steps = [
         [searchName, '구글 숫자는 2~3일 늦게 확정됩니다. 평균 순위는 작을수록 좋습니다. 노출이 30% 이상 줄면 ‘확인할 곳’에 올라옵니다.'],
         [overviewName, ('두 서비스의 합계는 구글 검색에 포함됩니다. 질문 내용은 구글이 제공하지 않습니다. ' + aiInfo).trim()],
         ['그래프 읽기', '노출과 클릭을 골라 볼 수 있습니다. 날짜를 누르면 값이 고정됩니다. 좌우 방향키로 날짜를 옮깁니다. 깃발은 작업한 날, 빗금은 수집하지 못한 날입니다. 구글 날짜는 미국 시간이라 작업한 날과 하루 다를 수 있습니다.'],
         [visitsName, 'AI 서비스의 답변에서 링크를 눌러 홈페이지로 들어온 횟수 · 준비 중'],
-        [recordsName, '새 대화에서 문장 그대로 묻습니다. 공개된 정보로만 질문하세요. 이름과 출처는 따로 기록하며 안 물은 질문은 횟수에서 뺍니다.',
-          '챗GPT·퍼플렉시티 · 자동으로 묻는 것은 유료라 하지 않음',
-          '제미나이 · 구글 약관의 분석 제한',
-          '네이버 AI 브리핑 · 공식 연결 못 찾음'],
+        [recordsName, '새 대화에서 문장 그대로 묻습니다. 공개된 정보로만 질문하세요. 이름과 출처는 따로 기록하며 안 물은 질문은 횟수에서 뺍니다.', ...manualOnly],
         ['작업 기록', (publicOn() ? '광고주에게 보이기를 체크한 작업만 공유합니다. ' : '') + '끝낸 일로 저장하거나 완료하기를 누르면 한 일에 표시됩니다.']
       ];
+      if (c.auto) steps.unshift([aiName, '정해 둔 질문에 받은 답에서 업체 이름과 홈페이지 출처를 따로 셉니다. 질문을 누르면 최근 답과 출처 주소가 열립니다.']);
       dialog.append(box('sa-help', ...steps.map(([t, ...lines]) => box('', el('strong', '', t), ...lines.map(note)))),
         box('sa-footer', button('닫기', closeDialog, primary)));
     }
@@ -1717,6 +2271,7 @@
     }
     function openDialog(kind, c = client, context) {
       const names = { more: '더보기', log: recordsName, questions: '질문 고치기', 'edit-log': '직접 확인 기록 고치기',
+        setup: c?.questions.length ? '질문 고치기' : '질문 정하기',
         work: context ? '작업 고치기' : '작업 추가', add: '홈페이지 추가', help: '사용 방법', publish: '광고주에게 보이기',
         connect: '연결 상태', match: '구글 주소로 바꾸기', address: '주소 고치기', stop: '연결 끊기', erase: '기록 지우기', 'delete-work': '작업 지우기' };
       if (phase !== 'ready' || !Object.hasOwn(names, kind) || (!c && kind !== 'add')) return;
@@ -1730,14 +2285,14 @@
       opened = {};
       shownUrl = location.href;
       dialog.className = kind === 'more' ? 'sa-menu' : 'sa-modal';
-      if (['log', 'questions', 'edit-log'].includes(kind)) dialog.classList.add('sa-' + kind);
+      if (['log', 'questions', 'edit-log', 'setup'].includes(kind)) dialog.classList.add('sa-' + kind);
       dialog.style.removeProperty('top');
       dialog.style.removeProperty('left');
       const name = title(names[kind]);
       name.id = 'sa-dialog-title';
       const close = attr(button('', requestClose, 'sa-icon-button', 'close'), { 'aria-label': '닫기' });
       dialog.replaceChildren(kind === 'more' ? name : head(name, close));
-      const actions = { more: moreMenu, log: logForm, questions: questionsForm, 'edit-log': editLogForm, work: workForm,
+      const actions = { more: moreMenu, log: logForm, questions: questionsForm, setup: setupForm, 'edit-log': editLogForm, work: workForm,
         add: addForm, address: addressForm, help: instructions, connect: connection, erase: eraseForm, publish: publishForm, stop: stopForm,
         match: matchForm, 'delete-work': deleteWorkForm };
       actions[kind](c, context);
@@ -1745,7 +2300,7 @@
       syncLock();
       dialog.scrollTop = 0;
       positionMore();
-      (dialog.querySelector('.sa-log-tabs [aria-pressed=true]') || dialog.querySelector('input,select') || dialog.querySelector('button'))?.focus({ preventScroll: true });
+      (dialog.querySelector('[autofocus],.sa-log-tabs [aria-pressed=true]') || dialog.querySelector('input,select') || dialog.querySelector('button'))?.focus({ preventScroll: true });
     }
     // Use a second native dialog so that continuing leaves the form, scroll and focus intact.
     function confirmDiscard(proceed) {
@@ -1799,7 +2354,7 @@
         mark.focus({ preventScroll: true });
         mark.scrollIntoView({ block: 'nearest' });
       } else if (part) {
-        part.querySelector('button')?.focus({ preventScroll: true });
+        (part.matches('button') ? part : part.querySelector('button'))?.focus({ preventScroll: true });
         part.scrollIntoView({ block: 'nearest' });
       }
       if (message) toast(message);
@@ -1816,14 +2371,16 @@
     function stateView() {
       const kept = history.state && history.state[STATE_KEY];
       return kept && (kept.mode === 'client' || kept.mode === 'view') && typeof kept.id === 'string' ?
-        { mode: kept.mode, id: kept.id } : { mode: 'list', id: '' };
+        { mode: kept.mode, id: kept.id, tab: kept.tab === 'google' ? 'google' : 'ai' } : { mode: 'list', id: '' };
     }
     function stamp(next) {
       const now = history.state;
       return Object.assign({}, now && typeof now === 'object' && !Array.isArray(now) ? now : null, { [STATE_KEY]: next });
     }
     function go(mode, id, message) {
-      history.pushState(stamp({ mode, id: id || '' }), '');
+      // 같은 광고주의 미리보기와 상세를 오갈 때만 탭을 이어 간다.
+      const tab = id && id === view.id ? view.tab : 'ai';
+      history.pushState(stamp({ mode, id: id || '', tab }), '');
       if (message) arrival = message;
       render();
     }
@@ -1858,7 +2415,7 @@
       if (phase === 'idle' || phase === 'failed') return void load();
       if (phase === 'loading') return;
       const target = stateView();
-      if (!drawn || target.mode !== view.mode || target.id !== view.id) render();
+      if (!drawn || target.mode !== view.mode || target.id !== view.id || target.tab !== view.tab) render();
     }
     // 적던 기록이 있으면 '뒤로'를 눌러도 닫기와 똑같이 먼저 묻는다.
     function onPop() {
@@ -1874,6 +2431,7 @@
     }
     // 이 화면에 있으면서 옆 메뉴의 같은 항목을 다시 누르면 목록으로 간다.
     function onMenuClick(event) {
+      for (const fold of page.querySelectorAll('.sa-ai-note[open]')) if (!fold.contains(event.target)) fold.open = false;
       if (destroyed || !selfHash || phase !== 'ready' || !plainClick(event)) return;
       const a = event.target.closest?.('a[href]');
       // 이 화면 안의 링크는 누르는 순간 다시 그려져 떨어져 나가기도 한다. 붙어 있는 바깥 링크만 본다.

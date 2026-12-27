@@ -62,6 +62,10 @@ export const DEFAULT_TABLES = [
   "ai_answer_logs",
   "site_visibility_questions",
   "site_visibility_changes",
+  // 챗GPT·제미나이 매일 묻기(대표 SQL 20261227120000_site_visibility_ai_auto): 찾는 이름·켜짐 상태, 요청과 받은 답.
+  // 요청 줄은 상태·결과가 고쳐지는 표라 매일 통째로 받는다. 받은 답은 다시 받을 수 없는 기록이다(원문은 30일 뒤 서버가 비운다).
+  "site_visibility_ai_settings",
+  "site_visibility_ai_asks",
   // C 30일 순위(쿠팡, 명세 v3 §10.1). 대표 SQL(20261017090000_coupang_rank_tracking) 실행 전에는 표가 없어 건너뛴다.
   "coupang_rank_settings",
   "coupang_rank_account_limits",
@@ -75,7 +79,8 @@ export const DEFAULT_TABLES = [
 //   coupang_rank_collectors  연결 코드 해시·마지막 claim 답
 //   coupang_rank_cooldowns   쉬기 기록(90일)
 //   coupang_rank_manual_claims  ① 지금 확인 1회용 요청(토큰 해시·60일, 대표 SQL 20261018090000)
-// 백업하지 않는 검색·AI 노출 표: site_visibility_items(많이 나온 검색어·쪽 — 주 1회 구글에서 통째로 다시 받는 목록).
+// 백업하지 않는 검색·AI 노출 표: site_visibility_items(많이 나온 검색어·쪽 — 주 1회 구글에서 통째로 다시 받는 목록),
+//   site_visibility_ai_account(수집 업체 충전 금액 상태 한 줄 — 실행 때마다 업체에 물어 다시 적는다).
 // 감사 기록은 최근 90일만(오래된 것은 이전 백업에 있다).
 export const AUDIT_LOG_DAYS = 90;
 export const PAGE_SIZE = 1000;
@@ -91,6 +96,8 @@ export const OPTIONAL_TABLES = new Set([
   // 검색·AI 노출(대표 SQL 20261223120000_site_visibility)
   "site_visibility_properties", "site_visibility_daily", "site_visibility_checks",
   "ai_answer_logs", "site_visibility_questions", "site_visibility_changes",
+  // 챗GPT·제미나이 매일 묻기(대표 SQL 20261227120000_site_visibility_ai_auto)
+  "site_visibility_ai_settings", "site_visibility_ai_asks",
 ]);
 // 기준 파일의 created_at 최댓값보다 이만큼 앞부터 다시 받는다(늦게 커밋된 트랜잭션·시계 차이 여유).
 export const INCREMENTAL_OVERLAP_MS = 2 * 60 * 60 * 1000;
@@ -110,6 +117,7 @@ const UNORDERED_TABLES = new Set(["login_identities", "trial_keyword_quota"]);
 const PRIMARY_KEY_ORDER = new Map([
   ["site_visibility_daily", ["property_id", "day", "scope"]],
   ["site_visibility_questions", ["property_id", "position"]],
+  ["site_visibility_ai_settings", ["property_id"]],
 ]);
 
 export function parseEnvFile(text) {

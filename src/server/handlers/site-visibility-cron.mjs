@@ -7,6 +7,8 @@
 import { withSupabase } from "@supabase/server";
 import { cronAuthorized } from "../cron-auth.mjs";
 import { corsHeaders, protectedJson } from "../security.mjs";
+import { runAiAuto } from "../site-visibility/ai-auto.mjs";
+import { createAiVendor } from "../site-visibility/ai-vendor.mjs";
 import { checkHomepage as defaultCheckHomepage } from "../site-visibility/check.mjs";
 import { collectProperty, runHomepageCheck } from "../site-visibility/collect.mjs";
 import { createSearchConsole } from "../site-visibility/google.mjs";
@@ -21,6 +23,8 @@ export const SITE_VISIBILITY_CRON_BUDGET_MS = 180_000;
 export const SITE_VISIBILITY_COLLECT_BUDGET_MS = 90_000;
 // 점검 한 곳에 쓰는 시간 상한. 넘으면 못 읽은 쪽은 '확인 못 함'으로 남고 다음 날 다시 본다.
 export const SITE_VISIBILITY_CHECK_BUDGET_MS = 75_000;
+// 챗GPT·제미나이 매일 묻기(?part=ai, 대표 승인 2026-12-27)에 쓰는 시간. 수집 업체에 한 번 묻는 데 길어야 20초다.
+export const SITE_VISIBILITY_AI_BUDGET_MS = 120_000;
 
 function json(request, body, status = 200) {
   return protectedJson(request, body, status, { methods: "GET, POST, OPTIONS", headers: "authorization, content-type" });
@@ -276,6 +280,28 @@ export async function handleSiteVisibilityCronRequest(request, ctx, deps = {}) {
   }
   if (!cronAuthorized(request, deps.env)) {
     return json(request, { ok: false, message: "Unauthorized cron request" }, 401);
+  }
+  // 챗GPT·제미나이 매일 묻기는 같은 경로의 ?part=ai 로 따로 부른다(하루 두 번). 구글 수집·점검과 시간·실패를 나눠 갖지 않는다.
+  // &poll=1 이면 보내 둔 요청의 답만 받는다(새로 보내지 않는다) — 한 번의 정기 실행에서 보내기는 첫 부름 한 번뿐이다.
+  const query = new URL(request.url).searchParams;
+  if (query.get("part") === "ai") {
+    try {
+      const summary = await runAiAuto({
+        store: deps.store ?? createSupabaseStore(ctx.supabaseAdmin),
+        vendor: deps.aiVendor ?? createAiVendor({ key: process.env.MI_AI_ASK_KEY }),
+        nowMs: Number.isFinite(deps.nowMs) ? deps.nowMs : Date.now(),
+        ...(deps.clock ? { clock: deps.clock } : {}),
+        budgetMs: Number.isFinite(deps.budgetMs) ? deps.budgetMs : SITE_VISIBILITY_AI_BUDGET_MS,
+        isSetupMissing,
+        pollOnly: query.get("poll") === "1",
+        // 다시 보내 보는 부름은 처음 부름의 날짜·묶음을 알려 준다(&day=YYYY-MM-DD&slot=am|pm): 그 사이 정오·자정을 넘겼으면 보내지 않는다.
+        pin: /^\d{4}-\d{2}-\d{2}$/u.test(query.get("day") ?? "") && ["am", "pm"].includes(query.get("slot")) ? { day: query.get("day"), slot: query.get("slot") } : null,
+      });
+      // 건수와 고정 부호만 싣는다. 질문·답·업체 이름·금액은 싣지 않는다(공개 저장소의 실행 기록).
+      return json(request, { ok: true, part: "ai", ...summary });
+    } catch {
+      return json(request, { ok: false, code: "SITE_VISIBILITY_CRON_FAILED", message: "검색·AI 노출 수집 중 오류가 발생했습니다." }, 500);
+    }
   }
   try {
     const summary = await runSiteVisibilityCron({

@@ -21,6 +21,7 @@ const A = samplePropertyId("a");
 const B = samplePropertyId("b");
 const D = samplePropertyId("d");
 const E = samplePropertyId("e");
+const C_ID = samplePropertyId("c");
 
 function request(method, body, { role, ownerCode, path = "/api/site-visibility", headers = {}, raw } = OWNER) {
   const all = new Headers(headers);
@@ -119,7 +120,7 @@ test("GET: 목업의 clients 와 같은 모양으로 6곳을 돌려준다(점검
   const { call, post } = harness(seed);
   const { status, body } = await call("GET");
   assert.equal(status, 200);
-  assert.deepEqual(Object.keys(body), ["ok", "today", "ais", "google", "stage", "advertisers", "sites"]);
+  assert.deepEqual(Object.keys(body), ["ok", "today", "ais", "google", "stage", "advertisers", "sites", "aiBalance"]);
   assert.deepEqual([body.ok, body.today, body.google, body.stage], [true, SAMPLE_TODAY, { configured: true, account: "" }, { publicEnabled: false }]);
   assert.deepEqual(body.ais, ["챗GPT", "제미나이", "퍼플렉시티", "네이버 AI 브리핑"]);
   assert.deepEqual(body.advertisers, [{ id: "00000002-0000-4000-8000-000000000091", name: "예시 광고주 가" }, { id: "00000002-0000-4000-8000-000000000093", name: "예시 광고주 하" }],
@@ -129,7 +130,7 @@ test("GET: 목업의 clients 와 같은 모양으로 6곳을 돌려준다(점검
   for (const [index, want] of expected.entries()) {
     const site = body.sites[index];
     assert.deepEqual(Object.keys(site), ["id", "clientId", "name", "site", "googleSite", "kind", "open", "paused", "tried", "state", "err", "run", "checkRun",
-      "cur", "prev", "sum", "queries", "pages", "aipages", "checks", "excluded", "works", "questions", "logs"], want.id);
+      "cur", "prev", "sum", "queries", "pages", "aipages", "checks", "excluded", "works", "questions", "logs", "auto"], want.id);
     assert.deepEqual([site.id, site.clientId], [samplePropertyId(want.id), sampleClientId(want.id)]);
     for (const key of ["name", "site", "kind", "open", "state", "err", "run", "checkRun", "sum", "queries", "pages", "aipages", "questions"]) {
       assert.deepEqual(site[key], want[key], `${want.id}.${key}`);
@@ -1242,4 +1243,206 @@ test("같은 옛 줄을 읽은 [다시 수집]·[다시 점검] 두 요청이 �
   const connected = fakeGoogle({ sites: [domainEntry("example-a.co.kr")], daily: stored });
   const confirm = await post({ action: "connect", id: A }, { searchConsole: connected, nowMs: SAMPLE_NOW_MS + 3_000 });
   assert.deepEqual([confirm.status, confirm.body.result, connected.calls.slice(0, 2)], [200, "ok", ["listSites", "daily:all"]]);
+});
+
+// ───────── 챗GPT·제미나이 매일 묻기(대표 승인 2026-12-27): 찾는 이름·질문 저장, 켜기, 끄기, 화면 자료
+
+const AI_OFF = { engines: [], questions: [], rivals: {}, sites: {}, changes: [] };
+const autoOf = async (call, id) => (await call("GET")).body.sites.find((site) => site.id === id).auto;
+
+test("매일 묻기: GET 은 곳마다 auto 와 모두가 함께 쓰는 aiBalance 를 싣고, 표를 만들기 전에도 화면은 열린다", async () => {
+  const { store, call } = harness(sampleSeed(), { aiTopup: "https://billing.example.com/topup" });
+  await store.saveQuestions(B, []);
+  const { body } = await call("GET");
+  assert.deepEqual(body.aiBalance, { state: "ok", since: "", topup: "https://billing.example.com/topup" });
+  assert.deepEqual(body.sites[0].auto, { names: ["예시 광고주 A"], stopReason: "", stopped: "", state: "off", ...AI_OFF }, "찾는 이름을 정하기 전에는 광고주 이름");
+  assert.equal(body.sites[1].auto.state, "noquestion");
+
+  // 충전 금액이 떨어진 날을 싣는다. 금액 자체는 싣지 않는다.
+  await store.saveAiAccount({ balance: 0.004, state: "out", out_since: "2026-12-22" });
+  const out = await call("GET");
+  assert.deepEqual(out.body.aiBalance, { state: "out", since: "2026-12-22", topup: "https://billing.example.com/topup" });
+  assert.equal(out.text.includes("0.004"), false);
+
+  // 대표가 SQL 을 실행하기 전(표 없음): 다른 화면은 그대로 열리고 매일 묻기는 '시작 전'이다.
+  const missing = { ...store, listAiSettings: async () => { throw new StoreError("42P01"); } };
+  const early = await call("GET", undefined, OWNER, { store: missing });
+  assert.equal(early.status, 200);
+  assert.deepEqual([early.body.sites.length, early.body.sites[0].auto.state, early.body.aiBalance.state], [6, "off", "ok"]);
+  const on = await call("POST", { action: "auto-on", id: A }, OWNER, { store: missing, aiReady: () => true });
+  assert.deepEqual([on.status, on.body], [409, { ok: false, code: "SITE_VISIBILITY_NOT_READY", message: "DB 표를 만들기 전입니다." }]);
+  // 다른 DB 오류는 숨기지 않고 실패로 답한다.
+  const broken = { ...store, listAiAsks: async () => { throw new StoreError("57014"); } };
+  assert.equal((await call("GET", undefined, OWNER, { store: broken })).status, 500);
+});
+
+test("auto-setup: 찾는 이름과 질문을 함께 저장하고, 거절할 때는 고칠 칸(field)을 알려 준다", async () => {
+  const { store, post, rows } = harness();
+  const saved = await post({ action: "auto-setup", id: A, names: [" 예시가구 ", "Example Furniture"], questions: ["원목 식탁 추천해줘", "", "식탁 잘 만드는 곳 알려줘"] });
+  assert.deepEqual([saved.status, saved.body.ok, saved.body.message], [200, true, "저장했습니다."]);
+  assert.deepEqual(saved.body.site.questions, ["원목 식탁 추천해줘", "식탁 잘 만드는 곳 알려줘"]);
+  assert.deepEqual(saved.body.site.auto, { names: ["예시가구", "Example Furniture"], stopReason: "", stopped: "", state: "off", ...AI_OFF }, "저장만으로는 켜지지 않는다");
+  assert.deepEqual((await store.listAiSettings([A])).map((row) => [row.names, row.state]), [[["예시가구", "Example Furniture"], "off"]]);
+  assert.equal((await rows(A)).logs.length > 0, true, "직접 확인 기록은 그대로다");
+
+  for (const [input, message, field] of [
+    [{ names: [], questions: ["원목 식탁 추천해줘"] }, "찾는 이름을 1~5개 적어 주세요.", "names"],
+    [{ names: "예시가구", questions: ["원목 식탁 추천해줘"] }, "찾는 이름을 1~5개 적어 주세요.", "names"],
+    [{ names: ["예시가구"], questions: [] }, "질문을 1~5개 적어 주세요.", 0],
+    [{ names: ["예시가구"] }, "질문을 1~5개 적어 주세요.", 0],
+    [{ names: ["예시가구"], questions: ["원목 식탁 추천해줘", "예시 가구 어때?"] }, "질문에서 업체 이름을 빼 주세요.", 1],
+    [{ names: ["예시가구"], questions: ["문의 hello@example.com"] }, "질문에서 전화번호·이메일을 빼 주세요.", 0],
+    [{ names: ["예시가구"], questions: ["가", "가"] }, "같은 질문은 한 번만 넣어 주세요.", 1],
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    const refused = await post({ action: "auto-setup", id: A, ...input });
+    assert.deepEqual([refused.status, refused.body], [400, { ok: false, message, field }], message);
+  }
+  assert.deepEqual((await rows(A)).questions.map((row) => row.question), ["원목 식탁 추천해줘", "식탁 잘 만드는 곳 알려줘"], "거절된 요청은 아무것도 바꾸지 않는다");
+});
+
+test("auto-on · auto-off: 질문·찾는 이름·수집 업체 값이 있어야 켜지고, 끄면 그날부터 묻지 않는다", async () => {
+  const { store, call, post } = harness(sampleSeed(), { aiReady: () => true });
+  // 광고주 홈페이지: 찾는 이름을 정하지 않았으면 광고주 이름으로 켠다.
+  const on = await post({ action: "auto-on", id: A });
+  assert.deepEqual([on.status, on.body.message, on.body.site.auto.state, on.body.site.auto.names], [200, "켰습니다.", "on", ["예시 광고주 A"]]);
+  assert.deepEqual([on.body.site.auto.next, on.body.site.auto.nextSlot, on.body.site.auto.days], [SAMPLE_TODAY, "pm", 0], "09:00 에 켰다: 첫 실행은 오늘 오후");
+  assert.deepEqual((await store.listAiSettings([A])).map((row) => [row.state, row.names, row.stopped_on, row.started_at]), [["on", ["예시 광고주 A"], null, new Date(SAMPLE_NOW_MS).toISOString()]]);
+  assert.deepEqual((await post({ action: "auto-on", id: A })).body.message, "켜져 있습니다.", "다시 눌러도 그대로다");
+
+  // 켜져 있는 동안 질문은 바깥으로 나간다: 손으로 고치는 질문에도 같은 검사를 한다.
+  const named = await post({ action: "questions-save", id: A, questions: ["예시 광고주 A 후기"] });
+  assert.deepEqual([named.status, named.body], [400, { ok: false, message: "질문에서 업체 이름을 빼 주세요." }]);
+  assert.equal((await post({ action: "questions-save", id: B, questions: ["예시 광고주 B 후기"] })).status, 200, "켜지 않은 곳의 질문은 예전 그대로 받는다");
+  // 그렇게 넣어 둔 질문이 있으면 켤 수 없다.
+  assert.deepEqual((await post({ action: "auto-on", id: B })).body, { ok: false, message: "질문에서 업체 이름을 빼 주세요." });
+
+  const off = await post({ action: "auto-off", id: A });
+  assert.deepEqual([off.status, off.body.message], [200, "껐습니다. 지난 숫자는 남아 있습니다."]);
+  assert.deepEqual(off.body.site.auto, { names: ["예시 광고주 A"], stopReason: "user", stopped: SAMPLE_TODAY, state: "off", ...AI_OFF }, "첫 답을 받기 전에 껐다");
+  assert.deepEqual((await post({ action: "auto-off", id: A })).body, { ok: false, message: "이미 꺼져 있습니다." });
+  assert.equal((await post({ action: "auto-off", id: C_ID })).status, 409, "켠 적 없는 곳");
+  const again = await post({ action: "auto-on", id: A });
+  assert.deepEqual([again.body.site.auto.state, (await store.listAiSettings([A]))[0].stopped_on], ["on", null]);
+
+  // 켤 수 없는 경우
+  await store.saveQuestions(D, []);
+  assert.deepEqual((await post({ action: "auto-on", id: D })).body, { ok: false, message: "먼저 질문을 정해 주세요." });
+  await store.updateProperty(E, { paused: true });
+  assert.deepEqual((await post({ action: "auto-on", id: E })).body, { ok: false, message: "수집을 멈춘 홈페이지입니다." });
+  const noKey = await call("POST", { action: "auto-on", id: C_ID }, OWNER, { aiReady: () => false });
+  assert.deepEqual([noKey.status, noKey.body], [409, { ok: false, message: "수집 업체 값을 넣기 전이라 켤 수 없습니다." }]);
+  assert.equal((await store.listAiSettings([C_ID])).length, 0);
+
+  // 우리 홈페이지는 이름표('우리 홈페이지')가 업체 이름이 아니다: 찾는 이름을 적어야 켤 수 있다.
+  const own = (await post({ action: "add", clientId: null, site: "example-own.co.kr" })).body.site;
+  assert.deepEqual([own.name, own.auto.names, own.auto.state], [OUR_SITE_LABEL, [], "noquestion"]);
+  await store.saveQuestions(own.id, ["마케팅 대행사 추천해줘"]);
+  assert.deepEqual((await post({ action: "auto-on", id: own.id })).body, { ok: false, message: "찾는 이름을 먼저 적어 주세요." });
+  await post({ action: "auto-setup", id: own.id, names: ["예시랩스"], questions: ["마케팅 대행사 추천해줘"] });
+  assert.equal((await post({ action: "auto-on", id: own.id })).body.site.auto.state, "on");
+});
+
+test("매일 묻기 화면 자료: 받은 답의 숫자와 펼쳐 볼 원문을 싣고, 끈 뒤에도 지난 숫자는 남는다", async () => {
+  const { store, call, post } = harness(sampleSeed(), { aiReady: () => true });
+  const question = "원목 식탁 추천해줘";
+  await post({ action: "auto-setup", id: A, names: ["예시가구"], questions: [question] });
+  await post({ action: "auto-on", id: A });
+  const made = await store.insertAiAsks(["chatgpt", "gemini"].map((ai) => ({ property_id: A, day: "2026-12-22", slot: "pm", ai, question, attempt: 0 })));
+  await store.insertAiAsks([{ property_id: B, day: "2026-12-22", slot: "pm", ai: "chatgpt", question, attempt: 0 }]); // 다른 곳의 줄은 섞이지 않는다
+  for (const row of made) {
+    // eslint-disable-next-line no-await-in-loop
+    await store.updateAiAsk(row.id, "queued", {
+      status: "done", named: row.ai === "chatgpt", cited: false, sources_ok: true, model: "판-1", excerpt: "예시가구를 추천합니다.",
+      answer: `${row.ai} 가 한 답 원문`, sources: [{ url: "https://blog.example.com/1", domain: "blog.example.com" }], brands: ["예시가구", "보기공방"],
+    });
+  }
+  const auto = await autoOf(call, A);
+  assert.deepEqual([auto.state, auto.from, auto.to, auto.days, auto.next], ["on", "2026-12-22", SAMPLE_TODAY, 2, undefined]);
+  assert.deepEqual(auto.engines.map((engine) => [engine.id, engine.got, engine.name]), [["chatgpt", 1, { n: 1, d: 1 }], ["gemini", 1, { n: 0, d: 1 }]]);
+  assert.deepEqual(auto.questions[0].samples.map((sample) => [sample.ai, sample.at, sample.slot, sample.text, sample.named]),
+    [["chatgpt", "2026-12-22", "pm", "chatgpt 가 한 답 원문", true], ["gemini", "2026-12-22", "pm", "gemini 가 한 답 원문", false]]);
+  assert.deepEqual(auto.rivals.chatgpt, [{ name: "예시가구", n: 1, d: 1, me: true }, { name: "보기공방", n: 1, d: 1 }]);
+  assert.equal((await autoOf(call, B)).state, "off");
+
+  const off = (await post({ action: "auto-off", id: A })).body.site.auto;
+  assert.deepEqual([off.state, off.stopReason, off.stopped, off.engines[0].name], ["stopped", "user", SAMPLE_TODAY, { n: 1, d: 1 }]);
+  // 질문을 바꾸면 바꾼 질문은 처음부터 다시 센다(지난 줄은 지우지 않는다).
+  await post({ action: "auto-setup", id: A, names: ["예시가구"], questions: ["식탁 잘 만드는 곳 알려줘"] });
+  const changed = await autoOf(call, A);
+  assert.deepEqual([changed.state, changed.stopReason, changed.engines], ["off", "user", []]);
+  assert.equal((await store.listAiAsks([A], "2000-01-01")).length, 2);
+});
+
+test("매일 묻기: 질문에 등록한 홈페이지 주소·실제 광고주 이름이 들어 있으면 저장·켜기·고치기 어디서도 받지 않는다", async () => {
+  const { store, post } = harness(sampleSeed(), { aiReady: () => true });
+  // 찾는 이름은 별칭만 적었다. 실제 광고주 이름('예시 광고주 A')과 등록한 주소(example-a.co.kr)는 그래도 막는다.
+  for (const [question, message] of [
+    ["예시 광고주 A 후기 알려줘", "질문에서 업체 이름을 빼 주세요."],
+    ["example-a.co.kr 어때?", "질문에서 홈페이지 주소를 빼 주세요."],
+    ["https://blog.example.com 요약해줘", "질문에서 홈페이지 주소를 빼 주세요."],
+    ["문의 1588-1234", "질문에서 전화번호·이메일을 빼 주세요."],
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    const refused = await post({ action: "auto-setup", id: A, names: ["에이가구"], questions: ["원목 식탁 추천해줘", question] });
+    assert.deepEqual([refused.status, refused.body], [400, { ok: false, message, field: 1 }], question);
+  }
+  assert.equal((await store.listAiSettings([A])).length, 0, "거절된 요청은 설정을 만들지 않는다");
+  // 손으로 넣어 둔 질문에 주소가 있으면 켤 수 없고, 켜진 뒤에는 그런 질문으로 고칠 수 없다.
+  await store.saveQuestions(B, ["example-b.co.kr 후기"]);
+  assert.deepEqual((await post({ action: "auto-on", id: B })).body, { ok: false, message: "질문에서 홈페이지 주소를 빼 주세요." });
+  await post({ action: "auto-on", id: A });
+  assert.deepEqual((await post({ action: "questions-save", id: A, questions: ["www.example-a.co.kr 어때?"] })).body, { ok: false, message: "질문에서 홈페이지 주소를 빼 주세요." });
+});
+
+test("auto-setup: 질문 저장이 실패하면 이름도 되돌리고, 찾는 이름을 바꾸면 받아 둔 답을 새 이름으로 다시 센다", async () => {
+  const { store, call, post } = harness(sampleSeed(), { aiReady: () => true });
+  const question = "원목 식탁 추천해줘";
+  await post({ action: "auto-setup", id: A, names: ["예시가구"], questions: [question] });
+  await post({ action: "auto-on", id: A });
+  const made = await store.insertAiAsks(["chatgpt", "gemini"].map((ai) => ({ property_id: A, day: "2026-12-22", slot: "pm", ai, question, attempt: 0 })));
+  for (const row of made) {
+    // eslint-disable-next-line no-await-in-loop
+    await store.updateAiAsk(row.id, "queued", { status: "sent", vendor_id: `task-${row.ai}` });
+    // eslint-disable-next-line no-await-in-loop
+    await store.updateAiAsk(row.id, "sent", {
+      status: "done", named: row.ai === "chatgpt", cited: false, sources_ok: true, excerpt: "첫 문장입니다.",
+      answer: row.ai === "chatgpt" ? "첫 문장입니다. 예시가구를 추천합니다." : "첫 문장입니다. Example Furniture 가 좋습니다.", sources: [], brands: [],
+    });
+  }
+  const counts = async () => (await autoOf(call, A)).engines.map((engine) => engine.name.n);
+  assert.deepEqual(await counts(), [1, 0]);
+
+  // 질문 저장이 실패한다: 이름만 바뀐 설정이 남지 않는다.
+  const broken = { ...store, saveQuestions: async () => { throw new StoreError("57014"); } };
+  const failed = await call("POST", { action: "auto-setup", id: A, names: ["다른이름"], questions: [question] }, OWNER, { store: broken });
+  assert.equal(failed.status, 500);
+  assert.deepEqual((await store.listAiSettings([A]))[0].names, ["예시가구"]);
+  assert.deepEqual(await counts(), [1, 0], "답도 다시 세지 않았다");
+
+  // 별칭을 더한다: 제미나이 답도 '이름 나옴'이 된다.
+  await post({ action: "auto-setup", id: A, names: ["예시가구", "Example Furniture"], questions: [question] });
+  assert.deepEqual(await counts(), [1, 1]);
+  // 이름을 통째로 바꾼다: 옛 이름으로 센 답은 더는 세지 않는다.
+  const renamed = await post({ action: "auto-setup", id: A, names: ["Example Furniture"], questions: [question] });
+  assert.deepEqual(renamed.body.site.auto.engines.map((engine) => engine.name.n), [0, 1]);
+  // 판정이 도중에 끊겨 어긋난 줄이 남았어도(이름은 이미 바뀜), 같은 이름으로 다시 저장하면 마저 맞춰진다.
+  const stale = (await store.listAiAsks([A], "2000-01-01")).find((row) => row.ai === "gemini");
+  await store.updateAiAsk(stale.id, "done", { named: false });
+  assert.deepEqual(await counts(), [0, 0]);
+  await post({ action: "auto-setup", id: A, names: ["Example Furniture"], questions: [question] });
+  assert.deepEqual(await counts(), [0, 1]);
+  // 처음 정하는 곳에서 질문 저장이 실패하면 이름도 남기지 않는다.
+  const first = await call("POST", { action: "auto-setup", id: B, names: ["비가구"], questions: ["캠핑 의자 추천해줘"] }, OWNER, { store: broken });
+  assert.equal(first.status, 500);
+  assert.deepEqual((await store.listAiSettings([B])).map((row) => [row.names, row.state]), [[[], "off"]]);
+  assert.deepEqual((await autoOf(call, B)).names, ["예시 광고주 B"], "정하기 전 모양 그대로다");
+});
+
+test("매일 묻기: 광고주 이름이 찾는 이름으로 쓸 수 없는 모양이면 기본값으로 쓰지 않고 먼저 적게 한다", async () => {
+  const seed = sampleSeed();
+  seed.clients.find((row) => row.id === sampleClientId("c")).name = "씨";
+  const { post, call } = harness(seed, { aiReady: () => true });
+  assert.deepEqual((await autoOf(call, C_ID)).names, []);
+  assert.deepEqual((await post({ action: "auto-on", id: C_ID })).body, { ok: false, message: "찾는 이름을 먼저 적어 주세요." });
 });

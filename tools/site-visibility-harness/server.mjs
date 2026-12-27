@@ -140,6 +140,19 @@ async function realApi() {
     load("src/server/owner-identity.mjs"),
   ]);
   const seed = sample.sampleSeed();
+  // 챗GPT·제미나이 매일 묻기 예시(지어낸 값). 숫자는 진짜 핸들러가 이 줄들을 세어 만든다.
+  const { aiSampleSeed } = await import("./ai-sample.mjs");
+  Object.assign(seed, aiSampleSeed({
+    today: sample.SAMPLE_TODAY,
+    sites: "abcdef".split("").map((letter) => {
+      const id = sample.samplePropertyId(letter);
+      const row = seed.properties.find((item) => item.id === id);
+      return {
+        letter, id, host: row.site_host, name: seed.clients.find((item) => item.id === row.client_id)?.name ?? "",
+        questions: seed.questions.filter((item) => item.property_id === id).sort((a, b) => a.position - b.position).map((item) => item.question),
+      };
+    }),
+  }));
   const store = createMemoryStore(seed);
   const hostOf = (site) => String(site).replace(/^https?:\/\//u, "").split(/[/?#]/u, 1)[0].toLowerCase();
   const sampleHosts = new Set(seed.properties.map((row) => hostOf(row.site_host)));
@@ -191,8 +204,15 @@ async function realApi() {
     });
     return { pages: 1, findings };
   };
-  const deps = { store, searchConsole, checkHomepage, nowMs: sample.SAMPLE_NOW_MS };
+  // 수집 업체 값이 들어 있는 것으로 본다(바깥 요청은 없다 — 켜고 끄는 것만 저장된다). 충전 주소는 예시다.
+  const deps = { store, searchConsole, checkHomepage, nowMs: sample.SAMPLE_NOW_MS, aiReady: () => true, aiTopup: "https://example.com/billing" };
   return async function handle(method, body, url) {
+    // 시험대 전용: 충전 금액 상태를 바꿔 본다({ action: "demo-balance", state: "ok" | "low" | "out" }). 실제 서버에는 없는 동작이다.
+    if (method === "POST" && body?.action === "demo-balance") {
+      const state = ["low", "out"].includes(body.state) ? body.state : "ok";
+      await store.saveAiAccount({ state, out_since: state === "out" ? "2026-12-22" : null });
+      return { status: 200, text: JSON.stringify({ ok: true }) };
+    }
     const request = new Request(url, {
       method,
       headers: {

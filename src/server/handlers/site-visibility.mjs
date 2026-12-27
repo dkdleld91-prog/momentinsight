@@ -1,6 +1,8 @@
 import { withSupabase } from "@supabase/server";
 import { PRIMARY_AGENCY_CODE } from "../owner-identity.mjs";
 import { protectedJson } from "../security.mjs";
+import { WINDOW_DAYS, balanceView, buildAuto, checkSetup, questionProblem, rejudgeNames, usableName } from "../site-visibility/ai-auto.mjs";
+import { createAiVendor } from "../site-visibility/ai-vendor.mjs";
 import { describeFinding } from "../site-visibility/check-catalog.mjs";
 import { collectProperty, googleErrorCode, runHomepageCheck } from "../site-visibility/collect.mjs";
 import { createSupabaseStore, isSetupMissing, UNIQUE_VIOLATION } from "../site-visibility/store.mjs";
@@ -40,6 +42,9 @@ const TEXT = Object.freeze({
   collectedJust: "방금 수집했습니다. 1분 뒤 다시 눌러 주세요.",
   checkedJust: "방금 점검했습니다. 1분 뒤 다시 눌러 주세요.",
   setup: "DB 표를 만들기 전입니다.",
+  aiKey: "수집 업체 값을 넣기 전이라 켤 수 없습니다.",
+  aiNames: "찾는 이름을 먼저 적어 주세요.",
+  aiQuestions: "먼저 질문을 정해 주세요.",
 });
 
 class Reject extends Error {
@@ -243,14 +248,47 @@ async function defaultCheckHomepage() {
 
 const siteName = (property, names) => String((property.client_id ? names.get(property.client_id) : property.label) || property.label || "");
 
+// 챗GPT·제미나이 매일 묻기 자료(설정·기간 안의 요청 줄·충전 금액 상태). 표가 아직 없으면(대표 SQL 실행 전) 빈 것으로 본다 —
+// 화면의 다른 부분은 그대로 열리고, 매일 묻기는 '시작 전'으로 보인다.
+async function loadAi(env, ids) {
+  try {
+    const [settings, asks, account] = await Promise.all([
+      env.store.listAiSettings(ids),
+      env.store.listAiAsks(ids, addDays(env.todayKst, -(WINDOW_DAYS - 1))),
+      env.store.getAiAccount(),
+    ]);
+    return { settings, asks, account };
+  } catch (error) {
+    if (!isSetupMissing(error)) throw error;
+    return { settings: [], asks: [], account: null };
+  }
+}
+
 async function buildSites(env, properties, advertisers) {
   const names = new Map(advertisers.map((row) => [row.id, row.name]));
   const starts = properties.map((property) => siteWindow(property, env)?.prevStart).filter(Boolean).sort();
-  const rows = await env.store.loadSiteRows(properties.map((property) => property.id), {
-    dailyFrom: starts[0] ?? env.todayKst,
-    logsFrom: addDays(env.todayKst, -(LOG_DAYS + 1)),
-  });
-  return properties.map((property) => buildSite({ property, clientName: names.get(property.client_id) ?? "", ...rows[property.id] }, env));
+  const ids = properties.map((property) => property.id);
+  const [rows, ai] = await Promise.all([
+    env.store.loadSiteRows(ids, { dailyFrom: starts[0] ?? env.todayKst, logsFrom: addDays(env.todayKst, -(LOG_DAYS + 1)) }),
+    loadAi(env, ids),
+  ]);
+  env.aiAccount = ai.account;
+  const sites = properties.map((property) => buildSite({ property, clientName: names.get(property.client_id) ?? "", ...rows[property.id] }, env));
+  // 찾는 이름을 아직 정하지 않은 곳: 광고주 홈페이지는 광고주 이름으로 찾는다. 우리 홈페이지는 이름표('우리 홈페이지')가 업체 이름이 아니라서 비워 둔다.
+  // 광고주 이름이 찾는 이름으로 쓸 수 없는 모양(한 글자·30자 넘음)이어도 비워 둔다 — 화면이 먼저 이름을 적게 한다.
+  const inputs = sites.map((site, index) => ({
+    name: properties[index].client_id && usableName(site.name) ? site.name : "",
+    setting: ai.settings.find((row) => row.property_id === site.id) ?? null,
+    questions: site.questions,
+    asks: ai.asks.filter((row) => row.property_id === site.id),
+    halted: ai.account?.state === "out",
+    nowMs: env.nowMs,
+  }));
+  // 숫자를 먼저 세어 펼쳐 보일 답을 고른 뒤, 그 답의 원문만 읽어 싣는다(요청 줄 목록에는 원문이 없다).
+  const drafts = inputs.map((input) => buildAuto(input));
+  const sampleIds = drafts.flatMap((draft) => draft.sampleIds);
+  const answers = sampleIds.length ? await env.store.getAiAnswers(sampleIds) : null;
+  return sites.map((site, index) => ({ ...site, auto: answers ? buildAuto({ ...inputs[index], answers }).auto : drafts[index].auto }));
 }
 
 async function siteOf(env, id) {
@@ -283,6 +321,7 @@ function googleSetup(searchConsole) {
 
 async function listAll(env) {
   const [properties, advertisers, searchConsole] = await Promise.all([env.store.listProperties(), env.store.listAdvertisers(), env.searchConsole()]);
+  const sites = await buildSites(env, properties, advertisers);
   return {
     ok: true,
     today: env.todayKst,
@@ -290,7 +329,9 @@ async function listAll(env) {
     google: googleSetup(searchConsole),
     stage: { publicEnabled: false },
     advertisers: addable(advertisers, properties),
-    sites: await buildSites(env, properties, advertisers),
+    sites,
+    // 충전 금액은 모든 홈페이지가 함께 쓴다. 충전하러 가는 주소는 서버 설정(MI_AI_TOPUP_URL)에 있을 때만 싣는다.
+    aiBalance: balanceView(env.aiAccount, env.aiTopup),
   };
 }
 
@@ -479,12 +520,82 @@ async function saveQuestions(env, property, input) {
     if (questions.includes(question)) throw new Reject(400, "같은 질문은 한 번만 넣어 주세요.");
     questions.push(question);
   }
+  // 매일 묻기가 켜져 있으면 이 질문들이 바깥(수집 업체)으로 나간다: 업체 이름·전화번호·이메일·홈페이지 주소가 든 질문은 받지 않는다.
+  const setting = await aiSetting(env, property.id);
+  if (setting?.state === "on") {
+    const guard = await aiGuard(env, property);
+    const problem = questions.map((question) => questionProblem(question, setting.names, guard)).find(Boolean);
+    if (problem) throw new Reject(400, problem);
+  }
   if (!questions.length) {
     const had = (await env.store.loadSiteRows([property.id]))[property.id]?.questions.length;
     if (!had) throw new Reject(400, "먼저 질문을 넣어 주세요.");
   }
   await env.store.saveQuestions(property.id, questions);
   return { message: questions.length ? "질문을 저장했습니다." : "질문을 뺐습니다. 지난 기록은 남아 있습니다." };
+}
+
+// ───────── 챗GPT·제미나이 매일 묻기: 찾는 이름·질문 저장, 켜기, 끄기
+
+// 설정 줄. 표가 아직 없으면(대표 SQL 실행 전) 없는 것으로 본다.
+async function aiSetting(env, id) {
+  try {
+    return (await env.store.listAiSettings([id]))[0] ?? null;
+  } catch (error) {
+    if (!isSetupMissing(error)) throw error;
+    return null;
+  }
+}
+
+// 질문에 실리면 안 되는 것: 등록한 홈페이지 주소와 광고주 이름(찾는 이름을 별칭만 적어 둔 곳도 실제 이름이 바깥으로 나가지 않게).
+async function aiGuard(env, property) {
+  const advertiser = property.client_id ? (await env.store.listAdvertisers()).find((row) => row.id === property.client_id) : null;
+  return { host: property.site_host, extra: [String(advertiser?.name ?? "")].filter(Boolean) };
+}
+
+async function setupAuto(env, property, body) {
+  const guard = await aiGuard(env, property);
+  const checked = checkSetup({ names: body.names, questions: body.questions, guard });
+  // field = 고칠 칸('names' 또는 보낸 질문의 번호). 화면이 그 칸에 문구를 붙인다.
+  if (checked.message) throw new Reject(400, checked.message, { field: checked.field });
+  const before = (await env.store.listAiSettings([property.id]))[0] ?? null;
+  await env.store.saveAiSettings(property.id, { names: checked.names });
+  try {
+    await env.store.saveQuestions(property.id, checked.questions);
+  } catch (error) {
+    // 질문을 저장하지 못했다: 이름도 되돌린다(이름만 바뀐 설정이 남지 않게). 처음 정하던 곳은 이름을 비운다.
+    await env.store.saveAiSettings(property.id, { names: Array.isArray(before?.names) ? before.names : [] }).catch(() => {});
+    throw error;
+  }
+  // 받아 둔 답을 지금 찾는 이름으로 다시 판정한다(화면의 숫자가 '지금 찾는 이름'의 숫자이게). 달라진 줄만 고친다.
+  // 이름이 그대로여도 한다: 지난번 판정이 도중에 끊겼으면 같은 이름으로 다시 저장하는 것만으로 마저 맞춰진다.
+  if (before) await rejudgeNames({ store: env.store, propertyId: property.id, names: checked.names, nowMs: env.nowMs });
+  return { message: "저장했습니다." };
+}
+
+async function switchAuto(env, property, enable) {
+  const setting = (await env.store.listAiSettings([property.id]))[0] ?? null;
+  if (!enable) {
+    if (setting?.state !== "on") throw new Reject(409, "이미 꺼져 있습니다.");
+    await env.store.saveAiSettings(property.id, { state: "stopped", stopped_on: env.todayKst });
+    return { message: "껐습니다. 지난 숫자는 남아 있습니다." };
+  }
+  if (property.paused === true) throw new Reject(409, TEXT.paused);
+  if (setting?.state === "on") return { message: "켜져 있습니다." };
+  const questions = [...((await env.store.loadSiteRows([property.id]))[property.id]?.questions ?? [])]
+    .sort((a, b) => a.position - b.position).map((row) => String(row.question ?? ""));
+  if (!questions.length) throw new Reject(400, TEXT.aiQuestions);
+  // 찾는 이름: 정해 둔 것, 없으면 광고주 이름. 우리 홈페이지는 이름표가 업체 이름이 아니라서 먼저 적어야 한다.
+  const guard = await aiGuard(env, property);
+  let names = Array.isArray(setting?.names) ? setting.names : [];
+  if (!names.length) names = guard.extra.filter(usableName);
+  if (!names.length) throw new Reject(400, TEXT.aiNames);
+  // 켜는 순간 질문이 바깥으로 나가기 시작한다: 저장할 때와 같은 검사를 한 번 더 한다(손으로 넣어 둔 질문에 업체 이름이 들어 있을 수 있다).
+  const checked = checkSetup({ names, questions, guard });
+  if (checked.message) throw new Reject(400, checked.field === "names" ? TEXT.aiNames : checked.message);
+  if (!env.aiReady()) throw new Reject(409, TEXT.aiKey);
+  await env.store.saveAiSettings(property.id, { names: checked.names, state: "on", stopped_on: null, ...(setting?.started_at ? {} : { started_at: env.now }) });
+  return { message: "켰습니다." };
 }
 
 function logKey(item) {
@@ -611,6 +722,12 @@ async function act(env, body) {
       if (!removed) throw new Reject(404, "기록을 찾을 수 없습니다.");
       return withSite({ message: "기록을 지웠습니다." });
     }
+    case "auto-setup":
+      return withSite(await setupAuto(env, property, body));
+    case "auto-on":
+      return withSite(await switchAuto(env, property, true));
+    case "auto-off":
+      return withSite(await switchAuto(env, property, false));
     case "check-exclude":
       return withSite(await excludeCheck(env, property, body.key, true));
     case "check-restore":
@@ -623,7 +740,7 @@ async function act(env, body) {
 /**
  * @param {Request} request
  * @param {{ supabaseAdmin?: object }} ctx
- * @param {{ store?: object, searchConsole?: object, checkHomepage?: Function, catalog?: Function, nowMs?: number }} deps 시험·화면 시험대용
+ * @param {{ store?: object, searchConsole?: object, checkHomepage?: Function, catalog?: Function, nowMs?: number, aiReady?: Function, aiTopup?: string }} deps 시험·화면 시험대용
  */
 export async function handleSiteVisibilityRequest(request, ctx, deps = {}) {
   if (new URL(request.url).pathname !== SITE_VISIBILITY_PATH) return reply(request, { ok: false, message: "Not found" }, 404);
@@ -643,6 +760,10 @@ export async function handleSiteVisibilityRequest(request, ctx, deps = {}) {
     catalog: deps.catalog ?? describeFinding,
     searchConsole: async () => (searchConsole ??= await defaultSearchConsole()),
     checkHomepage: async () => (checkHomepage ??= await defaultCheckHomepage()),
+    // 매일 묻기: 수집 업체 값(MI_AI_ASK_KEY)이 서버에 있는가 · 충전하러 가는 주소(MI_AI_TOPUP_URL). 값 자체는 응답에 싣지 않는다.
+    aiReady: deps.aiReady ?? (() => createAiVendor({ key: process.env.MI_AI_ASK_KEY }).configured),
+    aiTopup: deps.aiTopup ?? process.env.MI_AI_TOPUP_URL ?? "",
+    aiAccount: null,
   };
   let action = "";
   try {

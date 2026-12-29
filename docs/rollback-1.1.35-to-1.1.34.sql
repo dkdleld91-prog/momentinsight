@@ -55,7 +55,7 @@ begin
     or (current_row.runtime_version is not null and (
       current_row.runtime_version is distinct from '1.1.35'
       or current_row.runtime_fingerprint is distinct from
-        '5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd'
+        'e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c'
     ))
     or current_row.cadence_mode is distinct from 'baseline'
     or current_row.cadence_minutes is distinct from 10
@@ -94,7 +94,7 @@ begin
     from public.naver_shopping_finite_window_targets
     where runtime_version is distinct from '1.1.35'
        or runtime_fingerprint is distinct from
-         '5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd'
+         'e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c'
   ) then
     raise exception 'naver_shopping_rollback_1_1_34_finite_target_identity_mismatch';
   end if;
@@ -104,7 +104,7 @@ begin
       runtime_fingerprint =
         '5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf'
   where runtime_version = '1.1.35'
-    and runtime_fingerprint = '5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd';
+    and runtime_fingerprint = 'e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c';
   get diagnostics target_updated_count = row_count;
 
   if target_updated_count <> prior_target_count then
@@ -157,14 +157,19 @@ begin
     and cadence_mode = 'baseline'
     and cadence_minutes = 10
     and (runtime_version is null or (runtime_version = '1.1.35'
-      and runtime_fingerprint = '5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd'));
+      and runtime_fingerprint = 'e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c'));
   get diagnostics coordination_updated_count = row_count;
 
   if coordination_updated_count <> 1 then
     raise exception 'naver_shopping_rollback_1_1_34_coordination_mismatch';
   end if;
 
-  -- 옛 서버는 새 묶음을 모른다. 끝맺지 못한 것은 못 잰 것으로 닫는다.
+  -- 옛 서버는 새 묶음을 모른다. 끝맺지 못한 것은 못 잰 것으로 닫고, 한 쪽도 못 연 [300위까지 보기]는 부탁을 되살린다.
+  update public.naver_rank_trackers as tracker
+  set light_requested_at = coalesce(tracker.light_requested_at, clock_timestamp())
+  from public.naver_shopping_light_runs as lost, jsonb_array_elements(lost.members) as member
+  where lost.state = 'open' and lost.opened_pages = 0 and coalesce((member ->> 'asked')::boolean, false)
+    and tracker.id = (member ->> 'trackerId')::uuid;
   update public.naver_shopping_light_runs
   set state = 'interrupted', settled_at = clock_timestamp(), error_code = 'light_rollback'
   where state = 'open';

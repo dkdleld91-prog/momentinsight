@@ -29,7 +29,7 @@ const KEYWORD = "아이폰16 프로 필름";
 const PRIMARY = "12356459438";
 const OPTION_16PRO = "99900000001";
 const OPTION_15 = "99900000002";
-const RUNTIME_1_1_35_FINGERPRINT = "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd";
+const RUNTIME_1_1_35_FINGERPRINT = "e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c";
 
 function signedRequest(payload) {
   const body = JSON.stringify({

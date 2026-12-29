@@ -440,14 +440,16 @@ test("하나 남은 검색어가 되풀이해 안 읽혀도 전체를 잠그지 
   assert.equal(pc.opened.length - again, 6);
   assert.equal(pc.opened.at(-1).keyword, "키워드1");
   // 멈추게 한 추적을 멈춰 두고 같은 검색어를 새로 등록해도 앞으로 오지 않는다.
-  await db.query("update public.naver_rank_trackers set status = 'paused' where id = $1", [uuid(1)]);
+  await db.exec("update public.naver_rank_trackers set status = 'paused' where sort_order in (1, 9)");
+  await add(db, 12, { keyword: "키워드1", rank: null, last: null, next: "2027-01-08T00:00:00Z" });
   await db.exec("update public.naver_shopping_worker_coordination set light_halt_reason = null, light_halted_at = null, circuit_state = 'closed', circuit_reason = null");
-  await db.exec("update public.naver_rank_trackers set next_check_at = '2027-01-08T00:00:00Z' where sort_order in (2, 9)");
+  await db.exec("update public.naver_rank_trackers set next_check_at = '2027-01-08T00:00:00Z' where sort_order = 2");
   clock.go(15 * MINUTE);
   const fresh = await call(db, "mi_begin_naver_shopping_light_run", { ...LIGHT_BEGIN_POLICY, p_worker_id: PRIMARY, p_worker_role: "primary", p_lane_token: crypto.randomUUID(), p_run_id: crypto.randomUUID(), p_run_trigger: "rank-remote", p_runtime_version: runtimeVersion, p_runtime_fingerprint: runtimeFingerprint });
   assert.equal(fresh.keyword, "키워드2");
   await db.exec("update public.naver_rank_trackers set next_check_at = '2027-01-08T23:00:00Z' where sort_order = 2");
-  await db.query("update public.naver_rank_trackers set status = 'active' where id = $1", [uuid(1)]);
+  await db.exec("update public.naver_rank_trackers set status = 'active' where sort_order in (1, 9)");
+  await db.exec("update public.naver_rank_trackers set status = 'paused' where sort_order = 12");
   // 그 뒤에 한 번이라도 잘 쟀으면, 다른 까닭으로 실패해도 원래 순서로 돌아온다.
   await db.query("update public.naver_rank_trackers set last_checked_at = now() + interval '1 minute', last_error = 'provider_row_invalid', next_check_at = '2027-01-08T22:00:00Z' where keyword = '키워드1' and $1::uuid is not null", [uuid(1)]);
   clock.set("2027-01-09 08:00");

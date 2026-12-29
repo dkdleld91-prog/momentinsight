@@ -122,7 +122,7 @@ begin
   update public.naver_shopping_finite_window_targets
   set runtime_version = '1.1.35',
       runtime_fingerprint =
-        '5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd'
+        'e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c'
   where runtime_version = '1.1.34'
     and runtime_fingerprint = '5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf';
   get diagnostics target_updated_count = row_count;
@@ -204,7 +204,7 @@ as $$
 declare
   expected_runtime_version constant text := '1.1.35';
   expected_runtime_fingerprint constant text :=
-    '5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd';
+    'e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c';
   updated_count integer := 0;
   normalized_stage text := pg_catalog.lower(pg_catalog.btrim(coalesce(p_stage, '')));
   normalized_kind text := nullif(

@@ -6,7 +6,7 @@ const FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/;
 export const N30_TARGET_WORKER_ID = "windows-desktop-primary";
 export const N30_TARGET_RUNTIME_VERSION = "1.1.35";
 export const N30_TARGET_RUNTIME_FINGERPRINT =
-  "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd";
+  "e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c";
 
 function requireUtcTimestamp(value, fieldName) {
   if (typeof value !== "string" || !ISO_UTC_PATTERN.test(value) || !Number.isFinite(Date.parse(value))) {

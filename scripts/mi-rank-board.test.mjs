@@ -91,6 +91,13 @@ test("오늘 못 잰 줄의 움직임은 오늘 그림의 '많이 떨어진 것'
   assert.equal(summarize([row([shot(0, 9, 10), shot(1, 9, 10)]), row([shot(1, 9, 50), shot(2, 9, 5)], { id: "b" })], 1).dropped.length, 0, "어제 밀려난 것을 오늘 밀려났다고 하지 않는다");
   assert.equal(/가장 많이/u.test(report(rows, rows, 1, today, "").svg), false, "80위 밖으로 나간 것은 얼마나 떨어졌는지 다 알 수 없어 '가장'이라 하지 않는다");
 });
+test("며칠째 새 기록이 없으면 '첫 쪽 안 0개'가 아니라 새 순위가 없다고 적는다", () => {
+  const rows = [row([shot(STALE + 1, 9, 5), shot(STALE + 2, 9, 9)])];
+  assert.equal(board.test.lastDay(rows, today), "12.25");
+  assert.equal(report(rows, rows, 1, today, "").tally, "12.25 뒤로 새 순위가 없어요 · 그때까지의 순위");
+  assert.equal(board.test.lastDay([...rows, row([shot(STALE, 9, 5)])], today), "");
+  assert.equal(board.test.lastDay([row([])], today), "", "아직 한 번도 못 잰 것은 따로 적는다");
+});
 test("가장 높은 순위는 하루에 여러 번 잰 것까지 본다", () => {
   const one = row([shot(0, 9, 2), { ...miss(0, 15, 80) }, shot(1, 9, 10)]);
   assert.match(board.test.statistics(one, today), /가장 높은 순위 <b>2위<\/b> \(12\.29\)/u);

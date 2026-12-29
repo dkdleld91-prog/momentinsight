@@ -88,10 +88,10 @@
     return day >= 0 && day < SPAN - 1 ? { day, before: name(same[turn]), after: name(same[0]) } : null;
   }
   // 아직 한 번도 못 잰 줄에 적는 말. 수집을 멈춘 동안에는 '재는 중'이라고 하지 않는다.
-  const waitWord = (env) => (env.stopped ? "아직 없음" : "재는 중");
+  const waitWord = (env, paused) => (env.stopped || paused ? "아직 없음" : "재는 중");
   function rowOf(tracker, env, today, now) {
     const history = historyOf(tracker, today, now);
-    return { tracker, id: String(tracker.id), keyword: String(tracker.keyword || ""), title: env.title(tracker), mall: env.mall(tracker), group: env.groupName(tracker), failed: Boolean(env.failed(tracker)), paused: tracker.status === "paused" || tracker.status === "completed", wait: waitWord(env), renamed: renamedOf(tracker, today, now), ...history };
+    return { tracker, id: String(tracker.id), keyword: String(tracker.keyword || ""), title: env.title(tracker), mall: env.mall(tracker), group: env.groupName(tracker), failed: Boolean(env.failed(tracker)), paused: tracker.status === "paused" || tracker.status === "completed", wait: waitWord(env, tracker.status === "paused" || tracker.status === "completed"), renamed: renamedOf(tracker, today, now), ...history };
   }
   // 없는 날을 다른 날로 채우지 않는다. '300위 밖'은 301위로 셈하지 않는다.
   // 한쪽이 '80위까지만 본 날'이고 다른 쪽이 250위이면 오르내림을 알 수 없다: 견주지 않는다.
@@ -120,6 +120,8 @@
   const wants = (row, mode, period) => mode === "all" || compare(row, period).kind === KIND_OF[mode];
   // newest: 가장 최근에 잰 날. 목록을 거른 뒤에 셀 때는 거르기 전의 날을 넘긴다.
   const newestOf = (rows) => Math.min(...rows.map((row) => (row.base < 0 ? SPAN : row.base)));
+  // 잰 적은 있는데 모두 며칠째 새 기록이 없으면 마지막으로 잰 날, 아니면 "".
+  const lastDay = (rows, today) => { const base = newestOf(rows); return base > STALE && base < SPAN ? dayInfo(today - base).label : ""; };
   function summarize(rows, period, newest = newestOf(rows)) {
     // compared: 센 것 모두 같은 날의 기록과 견주나. 하나라도 없거나 날이 다르면(오늘 아직 못 잰 것이 섞임) 두 날의 개수를 견줄 수 없어 '하루 전 N개'를 적지 않는다.
     let day = null;
@@ -227,7 +229,7 @@
     return `<span class="rb-move"><b class="rb-delta is-${made.kind}${made.delta ? "" : " is-words"}" title="${esc(label)}" aria-label="${esc(label)}">${made.text}</b>${reference}</span>`;
   }
   function flowCell(row, today, env, animate) {
-    if (row.base < 0) return `<div class="rb-short is-wait">${env.stopped ? "다시 켜면 재요" : "첫 순위는 하루 안에 나와요"}</div>`;
+    if (row.base < 0) return `<div class="rb-short is-wait">${env.stopped || row.paused ? "다시 켜면 재요" : "첫 순위는 하루 안에 나와요"}</div>`;
     const ranked = row.values.slice(0, 30).filter(Number.isFinite).length;
     // 지금은 순위 밖이어도 한 달 가운데 이레 넘게 보였으면 흐름을 그대로 보여 준다(오늘은 맨 아래 빈 점).
     if (row.values[row.base] !== OUT || ranked >= 7) return plot(row, today, false, animate);
@@ -384,14 +386,16 @@
     if (sort) sort.value = state.sort;
     const { inside, previous, compared, entered, dropped } = summarize(shown, state.period, newestOf(rows));
     const first = dropped[0];
-    put(card, "[data-rb-overview]", rows.length ? `<strong>첫 쪽<span class="rb-wide">(40위)</span> 안 ${inside}개</strong>${compared ? ` <small>${word} ${previous}개</small>` : ""}${first ? `<small class="rb-lost"><i>첫 쪽에서 밀려남: </i><b>${esc(first.row.keyword)}</b> <span>${first.before}→${first.nowWord}${dropped.length > 1 ? ` 외 ${dropped.length - 1}개` : ""}${entered ? ` · 들어온 것 ${entered}개` : ""}</span></small>` : ""}` : "");
+    // 며칠째 새 기록이 없으면 '0개'가 아니라 없다고 적는다.
+    const lately = lastDay(shown, today);
+    put(card, "[data-rb-overview]", lately ? `<strong>${lately} 뒤로 새 순위가 없어요</strong>` : rows.length ? `<strong>첫 쪽<span class="rb-wide">(40위)</span> 안 ${inside}개</strong>${compared ? ` <small>${word} ${previous}개</small>` : ""}${first ? `<small class="rb-lost"><i>첫 쪽에서 밀려남: </i><b>${esc(first.row.keyword)}</b> <span>${first.before}→${first.nowWord}${dropped.length > 1 ? ` 외 ${dropped.length - 1}개` : ""}${entered ? ` · 들어온 것 ${entered}개` : ""}</span></small>` : ""}` : "");
     card.classList.toggle("is-editing", state.edit);
     card.classList.toggle("is-sorted", state.sort !== "manual");
     card.classList.toggle("is-empty", !rows.length);
     const edit = card.querySelector("[data-rb-edit]");
     if (edit) { edit.setAttribute("aria-pressed", String(state.edit)); edit.innerHTML = state.edit ? `${icon("check", 16)}완료` : `${icon("edit", 16)}편집`; }
     const latest = Math.max(0, ...rows.map((row) => (row.base < 0 ? 0 : row.readings[row.base][row.readings[row.base].length - 1].at)));
-    put(card, "[data-rb-latest]", latestWords(latest, today, rows.length, view.env.stopped));
+    put(card, "[data-rb-latest]", latestWords(latest, today, rows.length, view.env.stopped || rows.every((row) => row.paused)));
     put(card, ".rb-lead", view.env.stopped ? "광고 뺀 순위" : "광고 빼고 · 매일 자동으로 재요");
     const outside = shown.find((row) => row.base >= 0 && row.values[row.base] === OUT && row.depths[row.base] !== WHOLE);
     put(card, "[data-rb-key]", outside ? keyWords(outside.depths[outside.base]) : "");
@@ -546,7 +550,8 @@
     const kinds = fresh.map((row) => compare(row, period).kind);
     const count = (kind) => kinds.filter((one) => one === kind).length;
     const old = rows.length - fresh.length;
-    const tally = [`첫 쪽(40위) 안 ${inside}개${compared ? `(${word} ${previous}개)` : ""}`, `오른 것 ${count("up")}`, `떨어진 것 ${count("down")}`, count("attention") && `순위 밖 ${count("attention")}${fresh.some((row) => compare(row, period).kind === "down" && row.values[row.base] === OUT) ? "(떨어진 것 빼고)" : ""}`, count("flat") && `그대로 ${count("flat")}`, old && measured.length && `지난 기록 ${old}(셈에서 뺌)`].filter(Boolean).join(" · ");
+    const lately = lastDay(rows, today);
+    const tally = lately ? `${lately} 뒤로 새 순위가 없어요 · 그때까지의 순위` : [`첫 쪽(40위) 안 ${inside}개${compared ? `(${word} ${previous}개)` : ""}`, `오른 것 ${count("up")}`, `떨어진 것 ${count("down")}`, count("attention") && `순위 밖 ${count("attention")}${fresh.some((row) => compare(row, period).kind === "down" && row.values[row.base] === OUT) ? "(떨어진 것 빼고)" : ""}`, count("flat") && `그대로 ${count("flat")}`, old && measured.length && `지난 기록 ${old}(셈에서 뺌)`].filter(Boolean).join(" · ");
     const shots = [rise, fall].filter(Boolean);
     // 고르지 않은 키워드 이름은 받는 사람에게 보일 까닭이 없다. 고른 것 가운데 아직 못 잰 것만 이름을 적는다.
     const left = chosen.filter((row) => !rows.includes(row)).map((row) => row.keyword);
@@ -639,5 +644,5 @@
     return report(order.filter((row) => ids.has(row.id)), view.rows, view.state.period, view.today, shop);
   }
 
-  global.MiRankBoard = { render, reportOf, statusOf, FILTERS, PERIODS, SORTS, icon, test: { todayOf, historyOf, renamedOf, rowOf, compare, summarize, wants, sortRows, report, latestWords, dayInfo, dayNo, deepLook, statistics, outWord, OUT, NONE, STALE, LATE, WHOLE } };
+  global.MiRankBoard = { render, reportOf, statusOf, FILTERS, PERIODS, SORTS, icon, test: { todayOf, historyOf, renamedOf, rowOf, compare, summarize, wants, sortRows, report, latestWords, lastDay, dayInfo, dayNo, deepLook, statistics, outWord, OUT, NONE, STALE, LATE, WHOLE } };
 })(typeof window === "undefined" ? globalThis : window);

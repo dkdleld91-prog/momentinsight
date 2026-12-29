@@ -24,7 +24,7 @@ const OLD_RUNTIME = Object.freeze({
 });
 const NEW_RUNTIME = Object.freeze({
   version: "1.1.35",
-  fingerprint: "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd",
+  fingerprint: "e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c",
 });
 
 function functionSql(source, name) {

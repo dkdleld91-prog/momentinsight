@@ -22,7 +22,7 @@ const migration = fs.readFileSync(path.join(migrationDirectory, migrationName), 
 
 const EXPECTED_RUNTIME = Object.freeze({
   version: "1.1.35",
-  fingerprint: "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd",
+  fingerprint: "e7355498a48dd35c579939b0eadc2b510a96ab68b2c4f0788d56cd8ec819123c",
 });
 // 아직 만들어지지 않은 런타임.  리터럴이 되살아나면 이 픽스처가 먼저 깨진다.
 const FUTURE_RUNTIME = Object.freeze({

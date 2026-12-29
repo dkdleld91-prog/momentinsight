@@ -792,7 +792,7 @@ async function runLightCollection({ env, log, action, lanePayload, workerRole, p
         await note.write({ runId, laneToken, errorCode: "light_run_interrupted", page: soFar.lightWindow.pages });
         const answer = await ask({ action: "light-read", window: soFar });
         if (answer.done === true) {
-          saved = answer.already === true ? 1 : Number(answer.committed || 0);
+          saved = Number(answer.committed || 0);
           return true;
         }
         if (answer.done === false && answer.next === true) return false;

@@ -943,7 +943,7 @@ async function openLightPage(ctx, body) {
 async function loadLightRun(ctx, control) {
   const { data, error } = await ctx.supabaseAdmin
     .from("naver_shopping_light_runs")
-    .select("run_id, worker_id, lane_token, state, keyword, depth, members, opened_pages, collection_id")
+    .select("run_id, worker_id, lane_token, state, keyword, depth, members, opened_pages, collection_id, committed_count")
     .eq("run_id", control.runId)
     .maybeSingle();
   if (error) throw workerError("LOCAL_WORKER_LIGHT_UNAVAILABLE", 503);
@@ -963,7 +963,7 @@ async function readLightWindow(ctx, body) {
   if (!run) throw workerError("LOCAL_WORKER_LIGHT_RUN_CLOSED", 409);
   const window = validateLightLocalWorkerWindow(body?.window, { keyword: run.keyword, depth: run.depth });
   const { pages } = window.lightWindow;
-  if (run.state === "done" && run.collection_id === window.collectionId) return { done: true, already: true };
+  if (run.state === "done" && run.collection_id === window.collectionId) return { done: true, already: true, committed: Number(run.committed_count || 0) };
   if (run.state !== "open") throw workerError("LOCAL_WORKER_LIGHT_RUN_CLOSED", 409);
   if (pages !== Number(run.opened_pages)) throw workerError("LOCAL_WORKER_LIGHT_PAGES_MISMATCH", 409);
 

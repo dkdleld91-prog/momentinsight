@@ -15,6 +15,7 @@
 <script src="/mi-news-board.js?v=unify-v4-20261226" defer></script>
 <script src="/mi-news-home.js?v=unify-v4-20261226" defer></script>
 <link rel="stylesheet" href="/mi-skin.css?v=unify-v4-20261226" />
+<link rel="stylesheet" href="/mi-rank-board.css?v=rb-v1-20261230" />
 <script src="/mi-skin.js?v=unify-v4-20261226" defer></script>
 <section id="mi-clean" class="mi-client-wrap is-locked">
   <style>
@@ -8054,53 +8055,48 @@
           <header class="mi-screen-head">
             <div>
               <span class="mi-kicker">마케팅 도구</span>
-              <h1>네이버쇼핑 대표 오가닉 순위를 30일 기록합니다.</h1>
-              <p>정확 상품과 관련 원부 중 숫자가 더 낮은 쪽을 높은 순위로 보고 하루 2~3회 차례로 기록합니다. 광고 제외 40개 보기 기준의 페이지와 페이지 내 순위도 함께 표시합니다.</p>
+              <h1>쇼핑 순위</h1>
             </div>
-            <span class="mi-badge">30일 추적</span>
           </header>
 
-          <article class="mi-card mi-card-pad mi-rank-card" data-rank-card>
-            <div class="mi-card-head">
-              <div>
-                <span class="mi-kicker">네이버 오가닉 순위</span>
-                <h2>30일 대표 순위 추적을 시작합니다.</h2>
-                <p>정확 상품과 관련 원부를 함께 비교해 더 높은 오가닉 순위의 최근 30일 변화를 관리합니다.</p>
-                <p class="mi-code-status mi-rank-catalog-guide" style="margin-top:6px;">검색 결과에 원부(가격비교) 카드로만 노출되는 상품이면 https://search.shopping.naver.com/catalog/원부번호 형태의 원부 URL로 등록하세요.</p>
-              </div>
-              <span class="mi-period">30일 기록</span>
+          <article class="mi-rb" data-rank-card>
+            <div class="rb-head">
+              <button class="rb-status" type="button" data-rb-status aria-expanded="false"><i></i><span data-rb-status-text>자동 추적</span><span data-rb-latest></span><svg class="rb-icon rb-i-chev" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+              <span class="rb-scope" data-rank-fixed-range><span class="rb-lead">광고 빼고 · 매일 자동으로 재요</span><span data-rb-key></span></span>
+              <p data-rank-status aria-live="polite"></p>
             </div>
-            <div class="mi-rank-form is-tracking">
-              <input class="mi-input" data-rank-keyword aria-label="순위 추적 키워드" placeholder="키워드" />
-              <input class="mi-input" data-rank-url aria-label="네이버 상품 URL 또는 원부(카탈로그) URL" placeholder="상품 URL 또는 원부(카탈로그) URL 붙여넣기" />
-              <span class="mi-rank-fixed-range" data-rank-fixed-range aria-label="조회 범위 상위 300개">상위 300개</span>
-              <button class="mi-button" type="button" data-rank-run>순위 추적</button>
-            </div>
-            <p class="mi-code-status" style="margin-top:10px;" data-rank-status aria-live="polite">키워드와 상품 URL 또는 원부(카탈로그) URL을 입력하면 최근 30일 순위 기록을 표시합니다. 검색 결과에 원부(가격비교) 카드로만 노출되는 상품은 원부 URL로 등록하세요.</p>
-            <div class="mi-rank-grid">
-              <div class="mi-rank-panel mi-rank-history">
-                <h3>상품별 일별 대표 순위</h3>
-                <div class="mi-rank-filterbar" data-rank-filter-panel>
-                  <input class="mi-input" data-rank-filter-search aria-label="순위 추적 검색" placeholder="키워드, 상품명, 상품번호 검색" />
-                  <label class="mi-rank-group-filter" data-rank-filter-group-wrap>
-                    <span>그룹</span>
-                    <select class="mi-input" data-rank-filter-group aria-label="순위 추적 그룹 필터">
-                      <option value="">전체 그룹</option>
-                    </select>
-                  </label>
-                  <div class="mi-rank-filter-actions" role="group" aria-label="순위 추적 상태 필터">
-                    <button class="mi-rank-filter-button is-active" type="button" data-rank-filter-status="all">전체</button>
-                    <button class="mi-rank-filter-button" type="button" data-rank-filter-status="attention">확인 필요</button>
-                    <button class="mi-rank-filter-button" type="button" data-rank-filter-status="improved">상승</button>
-                    <button class="mi-rank-filter-button" type="button" data-rank-filter-status="dropped">하락</button>
-                  </div>
-                  <span class="mi-rank-filter-count" data-rank-filter-count>0개 표시</span>
-                </div>
-                <p class="mi-rank-filter-help">전체 그룹은 모든 추적을 보여주고, 그룹을 선택하면 해당 그룹만 정리해서 볼 수 있습니다.</p>
-                <div data-rank-history>
-                  <div class="mi-rank-state">추적 등록 후 상품별 일별 대표 순위판이 생성됩니다.</div>
-                </div>
+            <div data-rb-status-panel hidden></div>
+            <div class="rb-entry" data-rb-entry hidden>
+              <div class="rb-entry-fields">
+                <label class="rb-field"><svg class="rb-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5"/></svg><input data-rank-keyword aria-label="순위 추적 키워드" placeholder="키워드(손님이 검색하는 말)" autocomplete="off" /></label>
+                <label class="rb-field"><svg class="rb-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4.8 4.8 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a4.8 4.8 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg><input data-rank-url aria-label="상품 또는 가격비교 페이지 주소" placeholder="상품 주소 또는 가격비교 페이지 주소" autocomplete="off" /></label>
+                <button class="rb-btn is-primary" type="button" data-rank-run>키워드 추가</button>
+                <button class="rb-btn" type="button" data-rb-entry-close>닫기</button>
               </div>
+              <p class="rb-help">네이버 쇼핑에서 가격비교로만 보이면 가격비교 페이지 주소(https://search.shopping.naver.com/catalog/번호)를 넣어 주세요. 내 상품과 가격비교 중 높은 순위를 보여요.</p>
+            </div>
+            <div class="rb-tools">
+              <div class="rb-filters" role="group" aria-label="순위 변화로 고르기">
+                <button class="rb-card is-blue" type="button" data-rb-card="all" data-rank-filter-status="all" aria-pressed="true"><span><span class="rb-dot">전체</span><small></small></span><strong>0</strong></button>
+                <button class="rb-card is-green" type="button" data-rb-card="improved" data-rank-filter-status="improved" aria-pressed="false"><span><span class="rb-dot">오른 것</span><small></small></span><strong>0</strong></button>
+                <button class="rb-card is-red" type="button" data-rb-card="dropped" data-rank-filter-status="dropped" aria-pressed="false"><span><span class="rb-dot">떨어진 것</span><small></small></span><strong>0</strong></button>
+                <button class="rb-card is-orange" type="button" data-rb-card="attention" data-rank-filter-status="attention" aria-pressed="false"><span><span class="rb-dot">순위 밖</span><small></small></span><strong>0</strong></button>
+              </div>
+              <div class="rb-compare"><span>비교할 날</span><div class="rb-periods" role="group" aria-label="비교할 날"><button type="button" data-rb-period="1" aria-pressed="true">하루 전</button><button type="button" data-rb-period="7" aria-pressed="false">1주 전</button><button type="button" data-rb-period="28" aria-pressed="false">4주 전</button></div></div>
+            </div>
+            <div class="rb-bar" data-rank-filter-panel>
+              <div class="rb-overview" data-rb-overview aria-live="polite"></div>
+              <button class="rb-btn rb-phone" type="button" data-rb-tools="find" aria-expanded="false" aria-label="상품 찾기"><svg class="rb-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5"/></svg></button>
+              <button class="rb-btn rb-phone" type="button" data-rb-tools="more" aria-expanded="false" aria-label="목록 도구 더보기"><svg class="rb-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="3" cy="10" r="1.700"/><circle cx="10" cy="10" r="1.700"/><circle cx="17" cy="10" r="1.700"/></svg></button>
+              <label class="rb-field rb-find"><svg class="rb-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5"/></svg><input type="search" data-rank-filter-search aria-label="키워드, 상품명, 상품번호 검색" placeholder="찾기" autocomplete="off" /></label>
+              <label class="rb-group-wrap" data-rank-filter-group-wrap><select class="rb-select rb-group-select" data-rank-filter-group aria-label="그룹 고르기"><option value="">전체 그룹</option></select></label>
+              <select class="rb-select rb-sort" data-rb-sort aria-label="키워드 정렬"><option value="manual">내가 정한 순서</option><option value="down">많이 떨어진 순</option><option value="up">많이 오른 순</option><option value="rank">순위 높은 순</option></select>
+              <button class="rb-btn" type="button" data-rb-edit aria-pressed="false">편집</button>
+              <button class="rb-btn is-blue" type="button" data-rb-save title="지금 보이는 키워드를 그림으로 저장"><svg class="rb-icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-4.5-4L12 15.5l4.500-4.500M4 16v4h16v-4"/></svg>이미지 저장</button>
+              <button class="rb-btn is-primary" type="button" data-rb-add aria-expanded="false">+ <span>키워드 </span>추가</button>
+            </div>
+            <div data-rank-history>
+              <div class="mi-rank-state">순위 목록을 불러오는 중이에요.</div>
             </div>
             <!-- 그룹상품 옵션 확인 버튼 설치 안내(2026-11-01 광고주 사용, 관리자 화면과 같은 칸): 그룹상품 번호 편집창이 열릴 때
                  창 안으로 옮긴다(initRankOptionProductEditor). 아래 표식 사이 링크는 tools/naver-option-check 빌드(embed 옵션)가
@@ -8366,6 +8362,7 @@
   </a>
 
   <script src="/seo-evaluation.js?v=seo-v13-20260726"></script>
+  <script src="/mi-rank-board.js?v=rb-v1-20261230"></script>
   <script src="/mi-personal-calendar.js?v=cal-v7-20260827"></script>
   <script src="/mi-google-nudge.js?v=gnudge-v6-20260908"></script>
   <script src="/mi-capture.js?v=cap-v3-20260909" defer></script>
@@ -11169,7 +11166,7 @@
 
       function compactRankSnapshotForCache(snapshot) {
         var compact = {};
-        ["id", "trackerId", "checkedAt", "rank", "page", "position", "matched", "checkedCount", "requestedMaxRank", "complete", "partial", "total", "message", "source", "createdAt"].forEach(function (key) {
+        ["id", "trackerId", "checkedAt", "rank", "page", "position", "matched", "checkedCount", "checkedDepth", "requestedMaxRank", "complete", "partial", "total", "message", "source", "createdAt"].forEach(function (key) {
           if (snapshot && snapshot[key] !== undefined) compact[key] = snapshot[key];
         });
         if (snapshot && snapshot.item) {
@@ -11539,9 +11536,9 @@
         };
       }
 
-      // N30 '갱신 지연' 기준 시간(2026-11-02 점검 F05, 대표 승인). 최근 실측 평균 갱신 간격이 추적당 약 6시간(하루 약
-      // 4.2회)이라 24시간이면 네 바퀴를 놓친 것이다. 마지막 갱신이 이보다 오래된 운영 중 추적만 '갱신 지연'으로 센다.
-      var RANK_N30_UPDATE_DELAY_HOURS = 24;
+      // N30 '갱신 지연' 기준 시간. 1.1.35(2026-12-30)부터 키워드마다 하루 한 번(순위가 있으면 저녁에도) 잰다. 아침 8시부터
+      // 10분에 하나씩이라 차례가 어제보다 몇 시간 늦을 수 있어, 30시간이 넘으면 하루를 놓친 것으로 본다.
+      var RANK_N30_UPDATE_DELAY_HOURS = 30;
 
       // 운영 중 N30 추적의 마지막 갱신(아직 첫 확인 전이면 등록 시각)이 기준 시간을 넘었는지. 시각을 모르면 지연으로 단정하지 않는다.
       function rankTrackerUpdateDelayed(tracker, now) {
@@ -11610,8 +11607,8 @@
                 : active + "개 운영 · " + (pending ? pending + "개 첫 확인 대기 · " : "") + delayed + "개 갱신 지연 · " + errors + "개 확인")));
         var scheduleNote = isPlaceLane
           ? "하루 2~3회 자동 갱신"
-          : (delayed ? RANK_N30_UPDATE_DELAY_HOURS + "시간 넘게 갱신 안 됨" : (pending ? "첫 순위 확인 전 " + pending + "개" : "모두 " + RANK_N30_UPDATE_DELAY_HOURS + "시간 안에 갱신"));
-        var nextNote = workerStopped ? "총관리자 검증 후 재개" : (workerVerifying ? "오가닉 300개 검증 중" : (workerCoolingDown ? "이후 대기 1건 자동 재시도" : scheduleNote));
+          : (delayed ? RANK_N30_UPDATE_DELAY_HOURS + "시간 넘게 갱신 안 됨" : (pending ? "첫 순위 확인 전 " + pending + "개" : "매일 아침 8시부터 차례로 갱신"));
+        var nextNote = workerStopped ? "총관리자 검증 후 재개" : (workerVerifying ? "1건 확인하는 중" : (workerCoolingDown ? "이후 대기 1건 자동 재시도" : scheduleNote));
         return '<div class="mi-rank-auto-center">' +
           '<div class="mi-rank-auto-head"><span class="mi-rank-auto-status' + statusClass + '">' + escapeHtml(statusLabel) +
           '</span><strong>자동추적</strong><small>' + escapeHtml(summaryText) + '</small></div>' +
@@ -11702,7 +11699,7 @@
       function renderRankKeywordVolume(tracker) {
         var text = rankKeywordVolumeText(tracker);
         var ready = tracker.keywordVolumeStatus === "ok" || tracker.keywordVolumeStatus === "range";
-        return '<span class="mi-rank-keyword-volume' + (ready ? "" : " is-muted") + '" data-rank-volume-id="' + escapeHtml(tracker.id) + '" title="키워드검색량 ' + escapeHtml(text) + '">키워드검색량 ' + escapeHtml(text) + '</span>';
+        return '<span class="mi-rank-keyword-volume' + (ready ? "" : " is-muted") + '" data-rank-volume-id="' + escapeHtml(tracker.id) + '" title="월간 키워드 검색량 ' + escapeHtml(text) + '">월 검색 ' + escapeHtml(text) + '</span>';
       }
 
       function rankTrackerProductUrl(tracker) {
@@ -12140,7 +12137,10 @@
       // '300위 밖' 배지 문구. 받은 30일 기록 안에 순위가 있던 측정이 있으면 가장 최근 것을
       // '마지막 발견 n일 전 · n위'로 덧붙인다(기록이 없으면 붙이지 않는다).
       function rankTrackerOutsideLabel(tracker) {
-        var label = (rankTrackerRankValue(tracker && tracker.maxRank) || 300) + "위 밖";
+        // 1.1.35: 날마다 보는 깊이가 다르다(80 · 200 · 300위). 마지막에 확인한 만큼만 말한다.
+        var latest = ((tracker && tracker.snapshots) || [])[0];
+        var label = latest && latest.checkedDepth === "all" ? "검색에 없음"
+          : (rankTrackerRankValue(latest && latest.checkedDepth) || rankTrackerRankValue(latest && latest.checkedCount) || rankTrackerRankValue(tracker && tracker.maxRank) || 300) + "위 밖";
         var found = ((tracker && tracker.snapshots) || []).filter(function (snapshot) {
           return Boolean(snapshot && snapshot.checkedAt && rankTrackerRankValue(snapshot.rank));
         })[0];
@@ -12879,8 +12879,8 @@
       // PNG/JPG 변환(대표 요청 2026-09-09 "SVG 말고 PNG·JPG로, 다운로드 안 되는 광고주가 많다"): foreignObject 캔버스는 사파리·아이폰·
       // 외부 이미지가 섞이면 오염돼 SVG 로 떨어졌다 → html2canvas(/mi-capture.js, 누를 때만 로드)로 먼저 그리고, 실패하면 기존 경로, 그것도
       // 실패하면 호출부가 SVG 로 마무리한다. 시트는 화면 밖 스테이지(opacity 0)에 있어 복제본에서만 보이게 돌린다.
-      async function rankExportImageBlob(rendered, svg, width, height) {
-        if (typeof window.miCaptureElementBlob === "function") {
+      async function rankExportImageBlob(rendered, svg, width, height, drawn) {
+        if (!drawn && typeof window.miCaptureElementBlob === "function") {
           try {
             var captured = await window.miCaptureElementBlob(rendered.sheet, {
               background: "#f7f9fc",
@@ -12954,6 +12954,7 @@
           setStatus(statusNode, "이미지로 저장할 순위 추적 항목을 먼저 체크해주세요.", "is-warn");
           return;
         }
+        if (window.MiRankBoard && card.classList.contains("mi-rb")) { await saveRankBoardImage(card, selectedTrackers); return; }
         setStatus(statusNode, "선택한 순위 항목을 공유 이미지로 만드는 중입니다.", "");
         var rendered = renderRankExportSheet(card, selectedTrackers);
         await new Promise(function (resolve) { window.requestAnimationFrame(resolve); });
@@ -12996,10 +12997,123 @@
         }
       }
 
+      function rankDeepCheckAvailable() {
+        return false;
+      }
+
+      // 쇼핑 순위 목록 화면(2026-12-30, 시안 13판). 그리는 것은 관리자 · 광고주 화면이 함께 쓰는 /mi-rank-board.js 가 맡고, 여기서는
+      // 이 화면의 도우미 함수를 넘기기만 한다. 목록 읽기 · 저장 · 순서 · 그룹 · 삭제 · 갱신은 예전 그대로 initRankTracking 이 한다.
+      // 파일을 받지 못했으면(MiRankBoard 없음) renderRankHistory 가 예전 카드 목록으로 그린다.
+      function rankBoardEnv(card, node, trackers, workerStatus) {
+        var selected = pruneRankSelected(card, trackers);
+        var text = card.getAttribute("data-rank-filter-text") || "";
+        var summary = document.createElement("template");
+        summary.innerHTML = trackers.length ? rankTrackerOpsSummary(trackers, null, workerStatus) : "";
+        var stall = summary.content.querySelector("[data-rank-stall-banner]");
+        var banner = stall ? stall.outerHTML : "";
+        if (stall) stall.remove();
+        var signal = window.MiRankBoard.statusOf(trackers, workerStatus && workerStatus.state, rankTrackerNeedsAttention, function (tracker) { return rankTrackerUpdateDelayed(tracker); });
+        var statusButton = card.querySelector("[data-rb-status]");
+        if (statusButton) {
+          statusButton.hidden = !trackers.length;
+          statusButton.classList.toggle("is-warn", signal.tone === "warn");
+          statusButton.classList.toggle("is-error", signal.tone === "error");
+          card.querySelector("[data-rb-status-text]").textContent = signal.text;
+        }
+        var panel = card.querySelector("[data-rb-status-panel]");
+        if (panel) {
+          panel.innerHTML = signal.panel;
+          if (!trackers.length) { panel.hidden = true; if (statusButton) statusButton.setAttribute("aria-expanded", "false"); }
+        }
+        return {
+          stopped: Boolean(workerStatus && workerStatus.state === "stopped"),
+          mode: card.getAttribute("data-rank-filter-mode") || "all",
+          group: card.getAttribute("data-rank-filter-group") || "",
+          selected: selected,
+          collapsed: rankCollapsedGroupSet(card),
+          banner: banner,
+          bulkBar: selected.size ? renderRankBulkBar(card, trackers) : "",
+          matches: function (tracker) { return rankTrackerMatchesFilter(tracker, text, "all", ""); },
+          title: rankTrackerTitle,
+          mall: rankTrackerMallName,
+          productId: rankTrackerProductId,
+          productUrl: rankTrackerProductUrl,
+          keywordUrl: rankTrackerKeywordUrl,
+          volumeHtml: renderRankKeywordVolume,
+          groupName: rankTrackerGroupName,
+          groupLabel: rankGroupDisplayName,
+          isDefaultGroup: isRankDefaultGroup,
+          failed: rankTrackerNeedsAttention,
+          failText: function (tracker) { return (rankTrackerActionNote(tracker) || {}).label || "최근 확인이 실패했습니다"; },
+          catalogHint: function (tracker) { return Boolean(rankTrackerCatalogHint(tracker)); },
+          facts: function (tracker) {
+            return rankTrackerCadenceParts(tracker).slice(0, 1);
+          },
+          notes: function (tracker) {
+            var hint = rankTrackerCatalogHint(tracker);
+            var message = tracker.currentRank && !tracker.optionProductCount && !rankTrackerNeedsAttention(tracker) ? "" : rankTrackerCardMessage(tracker);
+            // '80위 밖'은 줄에 이미 적혀 있어 같은 말을 한 번 더 적지 않는다.
+            if (/^\d+위까지 확인했지만 대상 상품을 찾지 못했습니다\.$/.test(message)) message = "";
+            return renderRankOptionHitLine(rankTrackerOptionState(tracker)) +
+              (hint || message ? '<div class="rb-notes">' + (hint ? '<p>' + escapeHtml(hint.note) + '</p>' : "") + (message ? '<p>' + escapeHtml(message) + '</p>' : "") + '</div>' : "");
+          },
+          // [300위까지 보기]는 하루 10번을 모든 광고주가 나눠 써서 대표 · 운영팀 화면에만 있다(서버도 같은 기준으로 막는다).
+          canAsk: rankDeepCheckAvailable(),
+          asking: card.getAttribute("data-rank-asking") || "",
+          optionButtons: function (tracker) { return renderRankOptionOpsPills(tracker, rankTrackerOptionState(tracker)); },
+          redraw: function () { renderRankHistory(node, trackers); },
+          clearSelection: function () { setRankSelectedSet(card, new Set()); },
+          save: function (list) { saveRankBoardImage(card, list); }
+        };
+      }
+
+      // 카드 메시지. 관리자용 꼬리 두 가지(스토어 확인 없이 기록 · 순위에 못 쓴 번호)는 관리자 세션 화면에서만 보인다(2차 수정 #10).
+      function rankTrackerCardMessage(tracker) {
+        var message = tracker.lastMessage || ((tracker.snapshots || [])[0] || {}).message || "";
+        if (typeof message !== "string" || rankTrackerOptionState(tracker).admin) return message;
+        return message.split(" 스토어를 확인하지 못해 확인 없이 기록했습니다.").join("")
+          .replace(/ 옵션 [0-9]+개 중 [0-9]+개는 결과에 보였지만 (?:같은 상품으로 확인되지 않아|순위 확인을 통과하지 못해) 순위에 쓰지 않았습니다\./g, "");
+      }
+
+      // 그림 제목에 적을 이름(아직 모르면 비운다).
+      function rankBoardShopName() {
+        var name = String((readState() || {}).client || "");
+        return name === defaultState.client ? "" : name;
+      }
+
+      // 보내는 그림: 화면을 찍지 않고 같은 기록으로 새로 그린다(폭 1080px PNG). 운영용 안내 · 상품번호 · 그룹은 넣지 않는다.
+      async function saveRankBoardImage(card, trackers) {
+        var statusNode = card.querySelector("[data-rank-status]");
+        if (!trackers.length) { setStatus(statusNode, "화면에 펼쳐진 키워드가 없습니다. 그룹을 펼치거나 편집에서 골라 주세요.", "is-warn"); return; }
+        if (trackers.length > 60) { setStatus(statusNode, "한 그림에 60개까지 담을 수 있습니다. 그룹이나 편집에서 골라 나눠 저장해 주세요.", "is-warn"); return; }
+        var made = window.MiRankBoard.reportOf(card, trackers, rankBoardShopName());
+        if (!made) return;
+        setStatus(statusNode, "그림을 만드는 중입니다.", "");
+        try {
+          var exported = await rankExportImageBlob({ sheet: null }, made.svg, made.width, made.height, true);
+          var link = showRankDownloadReady(card, exported.blob, rankExportFileName(trackers).replace(/\.png$/i, "." + exported.ext), made.count);
+          if (link) link.click();
+          setStatus(statusNode, made.count + "개 키워드를 그림으로 저장했습니다." + (made.count < trackers.length ? " 아직 순위가 없는 " + (trackers.length - made.count) + "개는 뺐습니다." : ""), "is-ok");
+        } catch (error) {
+          var fallback = showRankDownloadReady(card, new Blob([made.svg], { type: "image/svg+xml;charset=utf-8" }), rankExportFileName(trackers).replace(/\.png$/i, ".svg"), made.count);
+          if (fallback) fallback.click();
+          setStatus(statusNode, "PNG 로 바꾸지 못해 SVG 파일로 저장했습니다. 크롬에서 다시 시도해 주세요.", "is-warn");
+        }
+      }
+
       function renderRankHistory(node, trackers) {
         if (!node) return;
         var card = node.closest("[data-rank-card]");
         var workerStatus = rankWorkerStatusFromCard(card);
+        if (window.MiRankBoard && card) {
+          updateRankGroupFilterPanel(card, trackers || [], card.getAttribute("data-rank-filter-group") || "");
+          window.MiRankBoard.render(node, trackers || [], rankBoardEnv(card, node, trackers || [], workerStatus));
+          return;
+        }
+        if (card && card.querySelector("[data-rb-entry]")) {
+          card.querySelector("[data-rb-entry]").hidden = false;
+          card.querySelectorAll("[data-rb-entry-close], .rb-tools, .rb-bar, [data-rb-status]").forEach(function (part) { part.hidden = true; });
+        }
         var filterText = card ? card.getAttribute("data-rank-filter-text") || "" : "";
         var filterMode = card ? card.getAttribute("data-rank-filter-mode") || "all" : "all";
         var filterGroup = card ? card.getAttribute("data-rank-filter-group") || "" : "";
@@ -14545,13 +14659,23 @@
           if (!refreshButton) return;
           resetDeleteConfirm();
           refreshButton.disabled = true;
-          setStatus(rankStatus, "선택한 상품 순위를 수동 갱신 중입니다.", "");
+          setStatus(rankStatus, "요청을 보내는 중입니다.", "");
           var refreshTrackerId = refreshButton.getAttribute("data-rank-refresh");
+          var askingCard = refreshButton.closest("[data-rank-card]");
+          // 지금 묻고 있는 상품들(빈칸으로 나눔). 여럿을 잇달아 눌러도 저마다 막혀 있게 한다.
+          var askingOthers = function () { return askingCard ? (askingCard.getAttribute("data-rank-asking") || "").split(" ").filter(function (id) { return id && id !== refreshTrackerId; }) : []; };
+          if (askingCard) askingCard.setAttribute("data-rank-asking", askingOthers().concat(refreshTrackerId).join(" "));
           try {
             var payload = await requestRankTrackers("POST", {
               action: "check",
               trackerId: refreshTrackerId
             });
+            // 1.1.35: [300위까지 보기]의 답(요청함 · 이미 있음 · 오늘 몫을 다 씀 · 멈춰 둠)은 서버 문장 그대로 알린다.
+            if (payload && payload.ok === true && payload.deepCheck) {
+              setStatus(rankStatus, payload.message, payload.queuedForLocalWorker === true ? "" : "is-warn");
+              await loadRankTrackers(true, true);
+              return;
+            }
             // 중앙 자동 순환 응답(queuedForLocalWorker)은 작업기를 깨운 신호일 뿐이라 서버 문장 대신 중립 안내를 쓴다(F14).
             if (payload && payload.ok === true && payload.queuedForLocalWorker === true) {
               var refreshNotice = rankRefreshRequestNotice(payload.tracker || rankTrackers.find(function (tracker) {
@@ -14566,6 +14690,11 @@
             setStatus(rankStatus, "수동 갱신 연결을 확인해주세요.", "is-warn");
           } finally {
             refreshButton.disabled = false;
+            if (askingCard) {
+              askingCard.setAttribute("data-rank-asking", askingOthers().join(" "));
+              var askedAgain = askingCard.querySelector('[data-rank-refresh="' + refreshTrackerId + '"]');
+              if (askedAgain) askedAgain.disabled = false;
+            }
           }
         });
       }

@@ -150,9 +150,9 @@ test("구역은 플레이스 구역 뒤·meta-ads 앞에 있고 data-coupang-ran
   // 대상 알약 문구·마크업은 공용 스크립트 그대로(N30·N 플레이스와 같은 '대상 광고주 · …'), 자리만 오른쪽(배지 자리)으로 옮겼다.
   assert.ok(sectionSource.includes('</div><span class="mi-target-echo" data-mi-target-echo>대상 광고주 확인 중</span></header>'));
   assert.doesNotMatch(sectionSource, /관리자 확인용|mi-badge|수집기 PC가 켜져 있을 때만 잽니다/u);
-  // N30 화면 머리는 그대로다(C30 만 바꾼다).
+  // N30 화면 머리는 13판(2026-12-30)에서 배지 없이 대상 알약만 남겼다.
   const n30Head = between(adminSource, '<section class="mi-view" data-mi-admin-view="naver-rank-tracking" id="mi-admin-naver-rank-tracking">', "</header>");
-  assert.ok(n30Head.includes('<span class="mi-badge">관리자 확인용</span>'));
+  assert.equal(n30Head.includes("mi-badge"), false);
   assert.ok(n30Head.includes('<span class="mi-target-echo" data-mi-target-echo>대상 광고주 확인 중</span>'));
 });
 

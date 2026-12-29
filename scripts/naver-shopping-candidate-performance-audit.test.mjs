@@ -64,10 +64,10 @@ function isExactFiniteNeutralFailureFixture(fixture) {
 }
 
 test("builds one fixed-wall read-only candidate audit with the full integrity contract", () => {
-  assert.equal(N30_TARGET_RUNTIME_VERSION, "1.1.34");
+  assert.equal(N30_TARGET_RUNTIME_VERSION, "1.1.35");
   assert.equal(
     N30_TARGET_RUNTIME_FINGERPRINT,
-    "5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf",
+    "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd",
   );
   const sql = buildN30CandidatePerformanceAuditSql(validOptions);
 

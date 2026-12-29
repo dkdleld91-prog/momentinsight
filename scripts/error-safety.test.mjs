@@ -272,7 +272,8 @@ test("the rank worker failure contract matches what the cron handler really retu
   } } });
   const failures = [
     await cron.hybridWorkerFailure(ctx({ primary_seen_at: at(90), last_success_at: at(90) }), now),
-    await cron.hybridWorkerFailure(ctx({ primary_seen_at: at(1), last_success_at: at(90) }), now),
+    // 1.1.35: 하루 1~2번만 재므로, 기다리는 것을 읽지 못하면 25시간 넘게 저장이 없을 때만 멈춤이다.
+    await cron.hybridWorkerFailure(ctx({ primary_seen_at: at(1), last_success_at: at(26 * 60) }), now),
     await cron.hybridWorkerFailure(ctx(null), now),
     cron.hybridWorkerOutdatedFailure({ lastRunRuntimeVersion: "0.0.1", lastSignatureAt: now.toISOString(), now: now.getTime() }),
   ];

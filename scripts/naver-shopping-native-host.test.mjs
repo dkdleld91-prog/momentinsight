@@ -2658,7 +2658,7 @@ test("Chrome extension restores the direct eight-page price-comparison route wit
   const localWorkerContract = fs.readFileSync(new URL("../src/server/naver-shopping/local-worker-contract.mjs", import.meta.url), "utf8");
   const manifest = JSON.parse(fs.readFileSync(path.join(extensionDirectory, "manifest.json"), "utf8"));
 
-  assert.equal(manifest.version, "1.1.34");
+  assert.equal(manifest.version, "1.1.35");
   assert.deepEqual(manifest.host_permissions, ["https://search.shopping.naver.com/*"]);
   assert.match(serviceWorker, /function searchUrl\(keyword, pageIndex\)/u);
   assert.match(serviceWorker, /new URL\("https:\/\/search\.shopping\.naver\.com\/search\/all"\)/u);
@@ -3859,6 +3859,7 @@ test("page-eight status and verification cleanup failures still emit collection_
       statusAttempts.push(detail);
       if (detail === "page 8/8") throw new Error("storage_write_failed");
     }
+    async function verificationState() { return { blockedUntil: 0, tabId: 0 }; }
     async function clearVerificationState() {
       clearAttempts += 1;
       throw new Error("storage_cleanup_failed");
@@ -4482,6 +4483,7 @@ test("collector tab release never throws and leaves the tab rather than closing 
       function searchUrl(keyword, pageIndex) { return \`https://search.shopping.naver.com/search/all?pagingIndex=\${pageIndex}\`; }
       async function waitForTabComplete() {}
       async function saveStatus() {}
+      async function verificationState() { return { blockedUntil: 0, tabId: 0 }; }
       async function clearVerificationState() {}
       async function surfaceVerificationTab(tabId) { return tabId; }
       ${serviceWorker.slice(bestEffortStart, collectEnd)}
@@ -4502,6 +4504,25 @@ test("collector tab release never throws and leaves the tab rather than closing 
     assert.deepEqual(collectionWindowCalls(lonely, "tabs.remove"), [], label);
     assert.equal(lonely.windowMap.get(7).tabIds.length, 1, label);
   }
+});
+
+test("1.1.35: 보안 확인을 본 지 1시간이 안 됐으면 한 쪽씩 불러도 열지 않고, 막힌 표시도 지우지 않는다", async () => {
+  const fake = fakeCollectionChrome();
+  let page = 0;
+  const runtime = loadCollectionWindowRuntime(fake, {
+    readNextData: async () => { page += 1; if (page === 2) throw new Error("naver_verification_required"); return "next-data"; },
+  });
+  const one = (index) => runtime.collectPages(collectionWindowRequest(), async () => {}, { pageStart: index, pageEnd: index });
+  await one(1);
+  await assert.rejects(one(2), /naver_verification_required/u);
+  const blockedUntil = fake.local.momentInsightRankBlockedUntil;
+  assert.ok(blockedUntil > Date.now());
+  const urls = () => JSON.stringify(fake.calls).split("pagingIndex=").length - 1;
+  const opened = urls();
+  for (const index of [3, 1]) await assert.rejects(one(index), /naver_verification_cooldown/u);
+  assert.equal(urls(), opened, "주소를 하나도 더 열지 않는다");
+  assert.equal(page, 2);
+  assert.equal(fake.local.momentInsightRankBlockedUntil, blockedUntil);
 });
 
 test("verification keeps the collector tab open and its later cleanup parks instead of closing", async () => {
@@ -4859,6 +4880,7 @@ test("collector parking goes on after a rejected about:blank update and never ch
       function searchUrl(keyword, pageIndex) { return \`https://search.shopping.naver.com/search/all?pagingIndex=\${pageIndex}\`; }
       async function waitForTabComplete() {}
       async function saveStatus() {}
+      async function verificationState() { return { blockedUntil: 0, tabId: 0 }; }
       async function clearVerificationState() {}
       async function surfaceVerificationTab(tabId) { return tabId; }
       ${cut("async function saveCollectionProgress(pageIndex)", 'async function saveStatus(status, detail = "")')}
@@ -5069,6 +5091,7 @@ test("collection_error carries the sanitized Chrome text beside the unchanged co
       async function waitForTabComplete() {}
       async function readNextData() { return "page"; }
       async function saveStatus() {}
+      async function verificationState() { return { blockedUntil: 0, tabId: 0 }; }
       async function clearVerificationState() {}
       async function surfaceVerificationTab(tabId) { return tabId; }
       ${slice("async function saveCollectionProgress(pageIndex)", 'async function saveStatus(status, detail = "")')}
@@ -5277,7 +5300,7 @@ test("Chrome worker removes legacy controller tabs and only surfaces Naver verif
   const verificationSurfaceSource = serviceWorker.slice(verificationSurfaceStart, verificationSurfaceEnd);
   const nonVerificationSurfaceSource = `${serviceWorker.slice(0, verificationSurfaceStart)}${serviceWorker.slice(verificationSurfaceEnd)}`;
 
-  assert.equal(manifest.version, "1.1.34");
+  assert.equal(manifest.version, "1.1.35");
   assert.match(verificationGuardSource, /if \(trigger === "manual"\) return false/u);
   assert.match(verificationGuardSource, /await verificationState\(\)/u);
   assert.match(verificationGuardSource, /verification\.blockedUntil > Date\.now\(\)/u);
@@ -5456,7 +5479,7 @@ test("native host rejects an unknown run trigger before runtime handoff", () => 
   const body = Buffer.from(JSON.stringify({
     action: "run",
     trigger: "unknown-trigger",
-    runtimeVersion: "1.1.34",
+    runtimeVersion: "1.1.35",
     serviceWorkerSha256: "0".repeat(64),
   }), "utf8");
   const header = Buffer.alloc(4);

@@ -29,7 +29,7 @@ const KEYWORD = "아이폰16 프로 필름";
 const PRIMARY = "12356459438";
 const OPTION_16PRO = "99900000001";
 const OPTION_15 = "99900000002";
-const RUNTIME_1_1_34_FINGERPRINT = "5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf";
+const RUNTIME_1_1_35_FINGERPRINT = "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd";
 
 function signedRequest(payload) {
   const body = JSON.stringify({
@@ -37,7 +37,7 @@ function signedRequest(payload) {
     workerId: WORKER_ID,
     laneToken: LANE_TOKEN,
     runId: RUN_ID,
-    runtimeVersion: "1.1.34",
+    runtimeVersion: "1.1.35",
     runtimeFingerprint: "a".repeat(64),
     runTrigger: "rank-catch-up",
   });
@@ -705,14 +705,14 @@ test("T16 submit 중 옵션 판정은 외부 요청(네이버 상품·스토어 
   });
 });
 
-test("T15 런타임 지문·워커 무변경: 1.1.34 지문 그대로, 지문 부품·워커 진입점은 새 판정 모듈을 모른다", () => {
-  const { fingerprint } = calculateN30RuntimeFingerprint({ repositoryRoot: root, version: "1.1.34" });
-  assert.equal(fingerprint, RUNTIME_1_1_34_FINGERPRINT);
+test("T15 런타임 지문·워커 무변경: 1.1.35 지문 그대로, 지문 부품·워커 진입점은 새 판정 모듈을 모른다", () => {
+  const { fingerprint } = calculateN30RuntimeFingerprint({ repositoryRoot: root, version: "1.1.35" });
+  assert.equal(fingerprint, RUNTIME_1_1_35_FINGERPRINT);
   const migration = fs.readFileSync(
-    path.join(root, "supabase/migrations/20260929205303_naver_shopping_runtime_1_1_34_dead_lease_and_live_service_worker.sql"),
+    path.join(root, "supabase/migrations/20261230130000_naver_shopping_runtime_1_1_35_light_collection.sql"),
     "utf8",
   );
-  assert.ok(migration.includes(RUNTIME_1_1_34_FINGERPRINT));
+  assert.ok(migration.includes(RUNTIME_1_1_35_FINGERPRINT));
   assert.equal(N30_RUNTIME_COMPONENTS.includes("src/server/naver-rank-option-group.mjs"), false);
   assert.equal(N30_RUNTIME_COMPONENTS.includes("src/server/handlers/naver-shopping-local-worker.mjs"), false);
   assert.equal(N30_RUNTIME_COMPONENTS.includes("src/server/handlers/naver-rank-trackers.mjs"), false);

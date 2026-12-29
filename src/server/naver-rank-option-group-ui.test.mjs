@@ -2489,7 +2489,7 @@ test("U17 버튼 설치 안내(A7·2026-11-01 칩): 정적 HTML 표식 사이 �
     const between = source.slice(source.indexOf(start) + start.length, source.indexOf(end));
     assert.match(between, /^<a class="mi-rank-option-bookmarklet" data-rank-option-bookmarklet href="javascript:[^"]*" title="즐겨찾기 줄로 끌어다 놓으세요">모먼트 옵션 확인<\/a>$/u,
       `${label}: 링크 태그·글자는 그대로(즐겨찾기 이름이 '모먼트 옵션 확인'으로 남는다)`);
-    const cardFrom = source.indexOf('<article class="mi-card mi-card-pad mi-rank-card" data-rank-card>');
+    const cardFrom = source.indexOf('<article class="mi-rb" data-rank-card>');
     const cardTo = source.indexOf("</article>", cardFrom);
     const installFrom = source.indexOf('<details class="mi-rank-option-install" data-rank-option-install hidden>');
     assert.ok(cardFrom > 0 && installFrom > cardFrom && source.indexOf(start) > installFrom && source.indexOf(end) < cardTo, `${label}: N 30일 카드 안의 접힌 안내`);

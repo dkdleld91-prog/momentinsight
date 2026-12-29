@@ -85,13 +85,13 @@
       "id": "operation-product-30-day",
       "file": "src/pages/admin.html",
       "name": "initRankTracking",
-      "sha256": "cbb30f710f1dbb6b22aeb6ad38ea0dfad4cedc6c0fa5829ef3a838ee52f12267"
+      "sha256": "bb8ab24a165399326971f7fafb2f4c82b55fb119a974ac9bdfce0d8e0885df6f"
     },
     {
       "id": "advertiser-product-30-day",
       "file": "src/pages/client.html",
       "name": "initRankTracking",
-      "sha256": "b3289684f29e0fab055fb9967d6835331aa8f1dfcc601184264b3a72b2aef538"
+      "sha256": "f819bc24197dc8848fb81fed6db6c918198c41cb277b381815667de80537f858"
     },
     {
       "id": "operation-place-30-day",
@@ -172,17 +172,17 @@
     {
       "id": "product-tracker-server",
       "file": "src/server/handlers/naver-rank-trackers.mjs",
-      "sha256": "2c7edb6bc36aab5fe6c58241335a5b63e440a1310067e0a41fcef19a1f031bd1"
+      "sha256": "e7e1bca37bce4d1e6760848f060914861b4cce1bd7f6437d63f54c8d6a8ba7a1"
     },
     {
       "id": "product-organic-rank-server",
       "file": "src/server/handlers/naver-shopping-rank.mjs",
-      "sha256": "01e90e1f31e59687045208c01b1207810ea71b0bfc45f598a7b6d5067a6a6461"
+      "sha256": "5761efa4baf79bae1889b2a030fd08a5bf5ea7c90cd1702e7bb16f44aa114e9e"
     },
     {
       "id": "product-rank-cron-server",
       "file": "src/server/handlers/naver-rank-cron.mjs",
-      "sha256": "c5b792bfccdb81680f7ff4f25dfe14da183f2c5bcae15d4bb9c457825eb1344d"
+      "sha256": "7a38890d1a98081fd0c5581251bb5986784af4488a7d3aaac241c277feb05f9f"
     },
     {
       "id": "place-tracker-server",
@@ -207,7 +207,7 @@
     {
       "id": "shopping-collector-contract",
       "file": "tools/naver-shopping-rank-collector/src/contract.mjs",
-      "sha256": "d4da494ec1422043ec1404f488cead2b891ab346284fbb681242c7f397104e1e"
+      "sha256": "3e95296d08e0443a7fb0ddea9ee90369d339704dce51d2af86e432d6bc278bff"
     },
     {
       "id": "shopping-collector-provider",
@@ -339,7 +339,7 @@
     {
       "id": "shopping-local-worker-contract",
       "file": "src/server/naver-shopping/local-worker-contract.mjs",
-      "sha256": "a6d33ac5bbaf116b5d026bba88ea0eac664c6b29f864907790e26518b4e2f83d"
+      "sha256": "42643e62867e14ed0d44a83df3cb4f77914a2d0cc549481aa10bf8ecbca2a49a"
     },
     {
       "id": "shopping-local-worker-schedule",
@@ -349,7 +349,7 @@
     {
       "id": "shopping-local-worker-handler",
       "file": "src/server/handlers/naver-shopping-local-worker.mjs",
-      "sha256": "6dc673c495c3f3ec9a72af20cfddbd46564478a1540518b0b4a1d624cb27c6e5"
+      "sha256": "827b053af58ee1475d03d9b70a0a99f6fae11d9f329564444ea8b287bd5948bc"
     },
     {
       "id": "product-option-group-match",
@@ -369,7 +369,7 @@
     {
       "id": "shopping-local-worker-runner",
       "file": "scripts/naver-shopping-local-worker.mjs",
-      "sha256": "dae6d8a2c67b330865dc7c1097854f39e0c2c970b91d9cb8fb2d270370ad3ad5"
+      "sha256": "a1e3e2ac1d05b7a3a42b30e2acb4d3003bfd38103d487775f85b8384c86a6d14"
     },
     {
       "id": "shopping-cloud-worker",
@@ -580,12 +580,12 @@
     {
       "id": "shopping-chrome-native-host",
       "file": "scripts/naver-shopping-native-host.mjs",
-      "sha256": "fe908d8e9fe6de8059d884677144b870a98793fd2ea273015f27c00a5d97dd6b"
+      "sha256": "5914e6704630e24413fe98cc9cf612a408c5a947c1826410c06a21b6c48e1842"
     },
     {
       "id": "shopping-chrome-native-host-core",
       "file": "scripts/naver-shopping-native-host-core.mjs",
-      "sha256": "128f0a2e1ef5526e1f5a159936084f3561bb62f7378b3be199da016ab873bcd0"
+      "sha256": "8bfdb96425ab185d74f545aa2d8421498108b8ff24b13c89f2b6a5691a01a6e4"
     },
     {
       "id": "shopping-chrome-native-host-wrapper",
@@ -630,12 +630,12 @@
     {
       "id": "shopping-chrome-extension-manifest",
       "file": "tools/naver-shopping-chrome-extension/manifest.json",
-      "sha256": "b109976469cee3ed5bdd36385ddc1869998a8d4e22df78a04931e37ad37af5ab"
+      "sha256": "157cd6a4b52d8994920e5ae1e682b792f7d3ad3012ad7e14f9780d9d38ce00d9"
     },
     {
       "id": "shopping-chrome-extension-worker",
       "file": "tools/naver-shopping-chrome-extension/service-worker.js",
-      "sha256": "7b7347a4de5060bd654e9035ff6711d2974cbe8247817279468e040e8a6d11c7"
+      "sha256": "753717386107fb3f6a4411c721ad140e2ae0cb51cc08daeac2e11b6a806484c4"
     },
     {
       "id": "shopping-local-worker-session-boundary",
@@ -988,6 +988,18 @@
       "id": "naver-rank-option-checked-at",
       "file": "supabase/migrations/20261031120000_naver_rank_option_checked_at.sql",
       "sha256": "7a399368c036d4e2f1b87dabaeff1ebe1c1b2467793055af60a9bd07ee7278bf",
+      "rankMigration": true
+    },
+    {
+      "id": "shopping-light-collection",
+      "file": "supabase/migrations/20261230120000_naver_shopping_light_collection.sql",
+      "sha256": "c3201c77809e237cdbd4695629813ab13ab6cc5d0234d0cd57e30986dd3961bd",
+      "rankMigration": true
+    },
+    {
+      "id": "shopping-runtime-1-1-35-light-collection",
+      "file": "supabase/migrations/20261230130000_naver_shopping_runtime_1_1_35_light_collection.sql",
+      "sha256": "86dbb4efead1fa56f8eeb2d801efeb1668cae1a05d18eb9f407fc04fd082f907",
       "rankMigration": true
     }
   ]

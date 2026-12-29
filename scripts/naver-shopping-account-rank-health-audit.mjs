@@ -2,9 +2,9 @@ const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/u;
 
 export const N30_ACCOUNT_HEALTH_AGENCY_CODE = "mml93-a01";
 export const N30_ACCOUNT_HEALTH_WORKER_ID = "windows-desktop-primary";
-export const N30_ACCOUNT_HEALTH_RUNTIME_VERSION = "1.1.34";
+export const N30_ACCOUNT_HEALTH_RUNTIME_VERSION = "1.1.35";
 export const N30_ACCOUNT_HEALTH_RUNTIME_FINGERPRINT =
-  "5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf";
+  "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd";
 
 function requireObservedAt(value) {
   if (typeof value !== "string" || !ISO_UTC_PATTERN.test(value) || !Number.isFinite(Date.parse(value))) {

@@ -58,6 +58,7 @@ function harness({ data = fixture(), env = config(), clock = () => NOW, fetchHoo
       if (response !== undefined) return response;
     }
     if (url.pathname === "/rest/v1/naver_rank_trackers") return json(structuredClone(data.trackers));
+    if (url.pathname === "/rest/v1/naver_shopping_light_runs") return json(structuredClone(data.runs || []));
     assert.equal(url.pathname, "/rest/v1/naver_shopping_scheduler_events");
     return json(structuredClone(url.searchParams.get("event_type") === "eq.tracker_committed" ? data.terminals : data.events));
   } });
@@ -321,4 +322,31 @@ test("a missing candidate timestamp cannot be sorted behind a valid older succes
   candidate.snapshots[0].collection_id = "pw-chrome-other-unknown";
   data.trackers.push(candidate);
   assert.equal((await lookupOne(data)).category.reason, "evidence_unproven");
+});
+
+test("가벼운 수집(1.1.35)의 저장도 묶음 기록표와 맞으면 분류에 쓴다. 맞지 않으면 쓰지 않는다", async () => {
+  const light = () => {
+    const data = fixture();
+    Object.assign(data.trackers[0].snapshots[0], { checked_count: 40, light_version: "light-window-v1" });
+    data.terminals = [];
+    data.events = [];
+    data.runs = [{ run_id: ID.run, state: "done", keyword: "온열 찜질기", members: [{ trackerId: ID.tracker, depth: 200 }], claimed_at: iso(-150_000), settled_at: iso(-50_000), collection_id: COLLECTION, checked_count: 40 }];
+    return data;
+  };
+  const good = await lookupOne(light());
+  assert.deepEqual([good.category.status, good.category.middle, good.category.small], ["single", "냉온/찜질용품", "찜질기"]);
+  assert.deepEqual(good.calls.map(({ url }) => url.pathname.split("/").at(-1)), ["naver_rank_trackers", "naver_shopping_light_runs"], "예전 원장은 읽지 않는다");
+  for (const spoil of [
+    (data) => { data.runs = []; },
+    (data) => { data.runs[0].members = [{ trackerId: ID.cycle, depth: 200 }]; },
+    (data) => { data.runs[0].keyword = "다른 말"; },
+    (data) => { data.runs[0].checked_count = 80; },
+    (data) => { data.runs[0].settled_at = iso(-90_000); },
+    (data) => { data.runs.push({ ...data.runs[0], run_id: ID.claim }); },
+    (data) => { delete data.trackers[0].snapshots[0].light_version; },
+  ]) {
+    const data = light();
+    spoil(data);
+    assert.equal((await lookupOne(data)).category.status, "needs_confirmation", spoil.toString());
+  }
 });

@@ -253,6 +253,7 @@ const shoppingEvidenceV2ThirdPassRuntime1131Migration = read("supabase/migration
 const shoppingFiniteCrossPageRuntime1132Migration = read("supabase/migrations/20260919020000_naver_shopping_runtime_1_1_32_finite_cross_page_repeats.sql");
 const shoppingRuntime1133Migration = read("supabase/migrations/20260928022048_naver_shopping_runtime_1_1_33_collection_window_and_probe.sql");
 const shoppingRuntime1134Migration = read("supabase/migrations/20260929205303_naver_shopping_runtime_1_1_34_dead_lease_and_live_service_worker.sql");
+const shoppingRuntime1135Migration = read("supabase/migrations/20261230130000_naver_shopping_runtime_1_1_35_light_collection.sql");
 // account-priority 트리거 게이트의 최종 재선언(2026-09-03 핫픽스 정식 편입본).
 // 게이트를 재선언하는 마이그레이션이 새로 생기면 아래 파일명 대조가 실패하므로,
 // 런타임 범프 때 이 상수와 무버전 리터럴 검사를 함께 갱신·검토해야 한다.
@@ -341,9 +342,11 @@ const shoppingWorkerRuntime1132Fingerprint =
   "62ad583be7a9d57b8fce77b91f810b324d57cedcbb9a120676deeb9a703681cc";
 const shoppingWorkerRuntime1133Fingerprint =
   "b0b47390774e8b935542773eec960779533f4b6e71b73a6dd603c58391a3d36e";
-const shoppingWorkerRuntime1134Fingerprint = calculateN30RuntimeFingerprint({
+const shoppingWorkerRuntime1134Fingerprint =
+  "5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf";
+const shoppingWorkerRuntime1135Fingerprint = calculateN30RuntimeFingerprint({
   repositoryRoot: process.cwd(),
-  version: "1.1.34",
+  version: "1.1.35",
 }).fingerprint;
 const shoppingErrorTaxonomyLookupBranch = shoppingErrorTaxonomyHardeningMigration.match(
   /if normalized_scope = 'lookup' then[\s\S]*?\n  end if;/u,
@@ -1417,7 +1420,7 @@ const checks = {
     && source.includes("가격비교로 열기")),
   rankTrackingKeywordVolumeVisible: [adminSource, clientSource].every((source) => source.includes("renderRankKeywordVolume")
     && source.includes("keywordVolumeLabel")
-    && source.includes("키워드검색량")
+    && source.includes('">월 검색 \' + escapeHtml(text)')
     && source.includes("mi-rank-keyword-volume"))
     && rankServer.includes("keywordVolumeLabel")
     && rankServer.includes("fetchSearchAdKeywordVolume")
@@ -1799,7 +1802,7 @@ const checks = {
     && shoppingChromeWorker.includes("NAVER_ACCESS_COOLDOWN_CODES")
     && shoppingNativeHostWrapper.includes('MI_NAVER_SHOPPING_LOCAL_WORKER_MAX_JOBS="1"')
     && shoppingChromeWorker.includes('failed > 0 ? "partial" : "completed"'),
-  shoppingRemoteWakeIsAtomicAndOneJobBounded: shoppingChromeManifest.version === "1.1.34"
+  shoppingRemoteWakeIsAtomicAndOneJobBounded: shoppingChromeManifest.version === "1.1.35"
     && shoppingChromeManifest.icons?.[16] === "icon16.png"
     && shoppingChromeManifest.icons?.[128] === "icon128.png"
     && shoppingChromeWorker.includes('["rank-remote", { delayInMinutes: 1, periodInMinutes: 1 }]')
@@ -1812,9 +1815,9 @@ const checks = {
     && shoppingChromeWorker.includes('port.postMessage(nativeReadyAcknowledgement(message))')
     && shoppingChromeWorker.includes('return { action: "ready_ack", collectionProtocol: COLLECTION_PROTOCOL }')
     && shoppingChromeWorker.includes('port.postMessage({ action: "run", trigger, ...runtimeIdentity })')
-    && shoppingLocalWorker.includes('const EXPECTED_RUNTIME_VERSION = "1.1.34";')
-    && shoppingLocalWorkerHandler.includes('const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.34";')
-    && rankServer.includes('const SHOPPING_WORKER_EXPECTED_RUNTIME_VERSION = "1.1.34";')
+    && shoppingLocalWorker.includes('const EXPECTED_RUNTIME_VERSION = "1.1.35";')
+    && shoppingLocalWorkerHandler.includes('const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.35";')
+    && rankServer.includes('const SHOPPING_WORKER_EXPECTED_RUNTIME_VERSION = "1.1.35";')
     && shoppingChromeWorker.includes("chrome.runtime.getManifest().version")
     && shoppingChromeWorker.includes('crypto.subtle.digest(\n        "SHA-256"')
     && shoppingNativeHost.includes("async function runtimeIdentity(start)")
@@ -1855,6 +1858,10 @@ const checks = {
     && shoppingLocalWorker.includes('return workerRole === "primary"')
     && shoppingLocalWorker.includes("if (wake.wake !== true && !halfOpenProbe) {")
     && shoppingLocalWorker.includes("if (probeTrackerId || autoRecovery) effectiveMaxJobs = 1;")
+    // 1.1.35: 서버가 무엇을 볼지 정하고, 무거운 부름은 서버가 거절한다.
+    && shoppingLocalWorker.includes('action: "light-begin"')
+    && shoppingLocalWorkerHandler.includes("LOCAL_WORKER_LIGHT_ONLY")
+    && shoppingLocalWorkerHandler.includes("MI_NAVER_SHOPPING_HEAVY_COLLECTION")
     && shoppingLocalWorker.includes('action: "claim-lane"')
     && shoppingLocalWorker.includes('action: "release-lane"')
     && shoppingLocalWorker.includes('action: "block-lane"')
@@ -2129,7 +2136,9 @@ const checks = {
     && shoppingRankLookupLeasePrecisionMigration.includes("date_trunc('milliseconds', processing_started_at)")
     && shoppingRankLookupLeasePrecisionMigration.includes('to service_role')
     && shoppingRankLookupJobs.includes('requestShoppingWorkerWake(ctx, "rank-lookup")')
-    && rankServer.includes('requestShoppingWorkerWake(ctx, "tracker-refresh-all")')
+    // 1.1.35: 전체 갱신은 기기를 깨우지 않는다. 급한 것은 줄마다 [300위까지 보기](하루 10번 · 관리자)로만 부탁한다.
+    && !rankServer.includes('"tracker-refresh-all"')
+    && rankServer.includes("requestDeepCheck(ctx, data, { allowed: deepCheckAllowed(access, request.headers) })")
     && rankServer.includes('loadShoppingWorkerStatus')
     && rankServer.includes('"naver_shopping_worker_coordination"')
     && [adminSource, clientSource].every((source) =>
@@ -2376,8 +2385,16 @@ const checks = {
     && shoppingRuntime1134Migration.includes("create or replace function public.mi_report_naver_shopping_worker_progress(")
     && !shoppingRuntime1134Migration.includes("create or replace function public.mi_commit_naver_shopping_worker_result(")
     && shoppingRuntime1134Migration.includes("security invoker")
-    && shoppingCandidatePerformanceAudit.includes('export const N30_TARGET_RUNTIME_VERSION = "1.1.34";')
-    && shoppingCandidatePerformanceAudit.includes(shoppingWorkerRuntime1134Fingerprint)
+    && shoppingRuntime1135Migration.includes("current_row.runtime_version is distinct from '1.1.34'")
+    && shoppingRuntime1135Migration.includes(shoppingWorkerRuntime1134Fingerprint)
+    && shoppingRuntime1135Migration.includes("set runtime_version = '1.1.35'")
+    && shoppingRuntime1135Migration.includes(shoppingWorkerRuntime1135Fingerprint)
+    && shoppingRuntime1135Migration.includes("expected_runtime_version constant text := '1.1.35'")
+    && shoppingRuntime1135Migration.includes("create or replace function public.mi_report_naver_shopping_worker_progress(")
+    && !shoppingRuntime1135Migration.includes("create or replace function public.mi_commit_naver_shopping_worker_result(")
+    && shoppingRuntime1135Migration.includes("security invoker")
+    && shoppingCandidatePerformanceAudit.includes('export const N30_TARGET_RUNTIME_VERSION = "1.1.35";')
+    && shoppingCandidatePerformanceAudit.includes(shoppingWorkerRuntime1135Fingerprint)
     && !shoppingStableFiniteWindowMigration.includes("__N30_RUNTIME_1_1_14_FINGERPRINT__")
     && !shoppingStableFiniteWindowRuntime1116Migration.includes("__N30_RUNTIME_1_1_16_FINGERPRINT__")
     && !shoppingNextDataSchemaDriftRecoveryMigration.includes("__N30_RUNTIME_1_1_16_FINGERPRINT__")
@@ -2416,7 +2433,7 @@ const checks = {
     && migrationRuntimeLiteralAudit.carriers[0].function
       === "public.mi_report_naver_shopping_worker_progress"
     && migrationRuntimeLiteralAudit.carriers[0].fingerprints
-      .includes(shoppingWorkerRuntime1134Fingerprint),
+      .includes(shoppingWorkerRuntime1135Fingerprint),
   // 런타임 리터럴을 걷어낸 재선언본 자체의 계약 고정.  세 RPC 만 재선언하고,
   // 호출자 런타임은 형식 검사로만 받으며(실제 일치는 coordination 현재값 대조가
   // 지킨다), 실행 권한은 service_role 로만 남는다.
@@ -2540,7 +2557,7 @@ const checks = {
     && shoppingLocalWorker.includes("processedCount !== job.claims.length")
     && shoppingNativeHostCore.includes("native_host_request_id_mismatch")
     && serverIndex.includes("LOCAL_WORKER_BODY_MAX_BYTES"),
-  shoppingManualExtensionQueuesEntireTrackerSite: shoppingChromeManifest.version === "1.1.34"
+  shoppingManualExtensionQueuesEntireTrackerSite: shoppingChromeManifest.version === "1.1.35"
     && shoppingChromeWorker.includes('port.postMessage({ action: "run", trigger, ...runtimeIdentity })')
     && shoppingChromeWorker.includes('setTimeout(() => finish(new Error("native_host_timeout")), 30 * 60_000)')
     && shoppingLocalWorkerHandler.includes("WORKER_COLLECTION_LEASE_SECONDS = 35 * 60")
@@ -2862,7 +2879,7 @@ const checks = {
     && shoppingRankServer.includes("selectRepresentativeExposure")
     && shoppingRankServer.includes("exactProductRank")
     && shoppingRankServer.includes("representativeProductId"),
-  naverRankTrackingUsesBestExactOrCatalog: [adminSource, clientSource].every((source) => source.includes("정확 상품과 관련 원부를 함께 비교해 더 높은 오가닉 순위")
+  naverRankTrackingUsesBestExactOrCatalog: [adminSource, clientSource].every((source) => source.includes("내 상품과 가격비교 중 높은 순위를 보여요.")
     && source.includes("function rankSnapshotSourceLabel")
     && source.includes('source === "related_catalog"')
     && source.includes('" · " + currentSource'))

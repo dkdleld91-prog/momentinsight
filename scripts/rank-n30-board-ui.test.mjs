@@ -783,8 +783,8 @@ const n30 = {
     snapshots: [{ checkedAt: iso(-2 * HOUR), rank: 12 }, { checkedAt: iso(-8 * HOUR), rank: 20 }] },
   failed: { id: "e", status: "failed", currentRank: 12, lastCheckedAt: iso(-2 * HOUR), nextCheckAt: PAST_SLOT, createdAt: iso(-20 * DAY), retryCount: 0,
     lastMessage: "네이버쇼핑 오가닉 300위 중 12위", snapshots: [{ checkedAt: iso(-2 * HOUR), rank: 12 }] },
-  stale: { id: "s", status: "active", currentRank: 9, lastCheckedAt: iso(-30 * HOUR), nextCheckAt: iso(3 * HOUR), createdAt: iso(-20 * DAY), retryCount: 0,
-    lastMessage: "ok", snapshots: [{ checkedAt: iso(-30 * HOUR), rank: 9 }] },
+  stale: { id: "s", status: "active", currentRank: 9, lastCheckedAt: iso(-31 * HOUR), nextCheckAt: iso(3 * HOUR), createdAt: iso(-20 * DAY), retryCount: 0,
+    lastMessage: "ok", snapshots: [{ checkedAt: iso(-31 * HOUR), rank: 9 }] },
   pausedStale: { id: "p", status: "paused", currentRank: 9, lastCheckedAt: iso(-5 * DAY), nextCheckAt: PAST_SLOT, createdAt: iso(-20 * DAY), retryCount: 0,
     lastMessage: "ok", snapshots: [{ checkedAt: iso(-5 * DAY), rank: 9 }] },
 };
@@ -861,7 +861,7 @@ for (const [label, source] of PAGES) {
     assert.deepEqual(parts({ snapshots: [] }), ["마지막 갱신 아직 없음"]);
   });
 
-  test(`${label}: N30 상단 요약 — 확인 필요는 수집 실패만, next_check_at 대신 마지막 갱신 24시간 기준 '갱신 지연'`, () => {
+  test(`${label}: N30 상단 요약 — 확인 필요는 수집 실패만, next_check_at 대신 마지막 갱신 30시간 기준 '갱신 지연'`, () => {
     // 아직 한 번도 확인되지 않은 추적(등록 24시간 안)은 정상·지연과 따로 센다(Codex 검토 반영: 시각을 모르면 '모두 24시간 안' 단정 금지).
     const withFirst = opsSummary(source, label, [n30.ranked, n30.first, n30.outside, n30.outsideSeen]);
     assert.equal(withFirst.pill, "정상 운영");
@@ -875,14 +875,14 @@ for (const [label, source] of PAGES) {
     assert.equal(healthy.metrics[0].label, "최근 갱신");
     assert.deepEqual(healthy.metrics.slice(1).map(({ label: name, value, tone }) => [name, value, tone]),
       [["갱신 상태", "정상", "is-ok"], ["확인 필요", "0개", "is-ok"]]);
-    assert.equal(healthy.metrics[1].note, "모두 24시간 안에 갱신");
+    assert.equal(healthy.metrics[1].note, "매일 아침 8시부터 차례로 갱신");
     for (const banned of ["갱신 대기", "다음 갱신", "개 대기"]) assert.equal(healthy.html.includes(banned), false, `N30 요약에 '${banned}' 없음`);
 
     const delayed = opsSummary(source, label, [n30.ranked, n30.stale, n30.pausedStale, { ...n30.first, createdAt: iso(-2 * DAY) }]);
     assert.equal(delayed.pill, "갱신 지연 2개", "운영 중 추적만 센다(일시중지 제외, 첫 확인 전은 등록 시각 기준)");
     assert.equal(delayed.pillTone, "is-warn");
     assert.equal(delayed.small, "3개 운영 · 2개 갱신 지연 · 0개 확인");
-    assert.deepEqual([delayed.metrics[1].value, delayed.metrics[1].note, delayed.metrics[1].tone], ["지연 2개", "24시간 넘게 갱신 안 됨", "is-warn"]);
+    assert.deepEqual([delayed.metrics[1].value, delayed.metrics[1].note, delayed.metrics[1].tone], ["지연 2개", "30시간 넘게 갱신 안 됨", "is-warn"]);
 
     const failing = opsSummary(source, label, [n30.ranked, n30.outside, n30.retrying, n30.failed]);
     assert.equal(failing.pill, "확인 필요");
@@ -1006,8 +1006,8 @@ test("admin.html·client.html 의 N30 화면 신뢰 함수(2026-11-02)는 글자
     assert.equal(htmlFunction(adminSource, name, "admin"), htmlFunction(clientSource, name, "client"), name);
   }
   const constant = (source) => /\n {6}var RANK_N30_UPDATE_DELAY_HOURS = (\d+);\n/u.exec(source)?.[1];
-  assert.equal(constant(adminSource), "24");
-  assert.equal(constant(clientSource), "24");
+  assert.equal(constant(adminSource), "30");
+  assert.equal(constant(clientSource), "30");
   const notice = (source) => {
     const body = lockedFunction(source, "initRankTracking");
     const start = body.indexOf("        function rankRefreshRequestNotice(");

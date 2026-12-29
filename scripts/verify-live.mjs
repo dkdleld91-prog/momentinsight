@@ -11,7 +11,7 @@
 // 인증 실패로 끝나고, 정상 배포가 fetch_failed 로 오진된다. 체크아웃이 방금 끝나
 // 신선하다는 것을 호출자가 보증할 때만 fetch 를 건너뛴다.
 import { execFileSync } from "node:child_process";
-import { WORKER_COMMIT_STALL_MINUTES } from "../src/server/naver-shopping/worker-runtime-expectation.mjs";
+import { WORKER_COMMIT_DAY_MINUTES } from "../src/server/naver-shopping/worker-runtime-expectation.mjs";
 
 const BASE = String(process.env.MI_VERIFY_LIVE_BASE_URL || "https://insight.momentlabs.co.kr").replace(/\/+$/, "");
 // 정렬된 8키 계약. 4키(ok, lastSuccessAt, stalledMinutes, queueStalled)는 워치독
@@ -99,8 +99,8 @@ const activeProduct = rankHealth.body?.trackers?.activeProduct;
 const activeProductValid = Number.isInteger(activeProduct) && activeProduct >= 0;
 // 활성 상품이 있을 때만 최근 commit 이 필수다. activeProduct=0인 정상 무작업 환경은
 // 마지막 commit 이 없거나 오래된 것이 자연스럽지만, 음수/비정수 관측은 계약 위반이다.
-// 헬스의 commitStalled 가 "WORKER_COMMIT_STALL_MINUTES(45)분 이상"이므로 신선 상한은
-// 미만(<)이다(2026-09-27). 2026-09-29(1.1.34)부터 헬스의 커밋 나이는 코디네이션 last_success_at 과
+// 1.1.35(2026-12-30)부터 키워드마다 하루 1~2번만 재므로 커밋이 몇 시간 없는 것은 정상이다. 멈춤은 헬스의
+// commitStalled("잴 차례인데 45분 이상 커밋 없음")가 말하고, 여기 신선 상한은 하루(25시간) 미만(<)이다. 2026-09-29(1.1.34)부터 헬스의 커밋 나이는 코디네이션 last_success_at 과
 // 상품 추적기 MAX(last_checked_at) 중 최신 기준이라 유한 창 커밋도 신선으로 센다(여기 판정은 불변).
 const productCommitFresh = activeProductValid
   && productLane?.commitStalled === false
@@ -109,7 +109,7 @@ const productCommitFresh = activeProductValid
       || (Number.isInteger(lastCommitAgeMinutes) && lastCommitAgeMinutes >= 0))
     : (Number.isInteger(lastCommitAgeMinutes)
       && lastCommitAgeMinutes >= 0
-      && lastCommitAgeMinutes < WORKER_COMMIT_STALL_MINUTES));
+      && lastCommitAgeMinutes < WORKER_COMMIT_DAY_MINUTES));
 const rankContractHealthy = rankHealth.status === 200
   && rankKeys.length === RANK_HEALTH_KEYS.length
   && rankKeys.every((key, index) => key === RANK_HEALTH_KEYS[index])
@@ -124,7 +124,7 @@ record(
     + ` workerOutdated=${String(rankHealth.body?.workerOutdated)}`
     + ` commitStalled=${String(productLane?.commitStalled)}`
     + ` activeProduct=${String(activeProduct)}`
-    + ` lastCommitAgeMinutes=${String(lastCommitAgeMinutes)} max=${WORKER_COMMIT_STALL_MINUTES}`
+    + ` lastCommitAgeMinutes=${String(lastCommitAgeMinutes)} max=${WORKER_COMMIT_DAY_MINUTES}`
     + ` keys=[${rankKeys.join(",")}]`,
 );
 

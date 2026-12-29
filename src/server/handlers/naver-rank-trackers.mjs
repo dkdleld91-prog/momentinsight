@@ -12,6 +12,8 @@ import {
   shoppingRankSourceStatus,
 } from "../naver-shopping/source-status.mjs";
 import { requestShoppingWorkerWake } from "../naver-shopping/worker-wake.mjs";
+import { requestDeepCheck } from "../naver-shopping/deep-check-request.mjs";
+import { LIGHT_BEGIN_POLICY, lightWaitingFrom } from "../naver-shopping/light-plan.mjs";
 import {
   DEFAULT_RANK_KEYWORD_LIMIT,
   RANK_KEYWORD_LIMIT_CODE,
@@ -111,7 +113,7 @@ const SHOPPING_WORKER_BLOCK_CODES = new Set([
   "naver_verification_required",
 ]);
 const SHOPPING_WORKER_CIRCUIT_STATES = new Set(["closed", "open", "half_open"]);
-const SHOPPING_WORKER_EXPECTED_RUNTIME_VERSION = "1.1.34";
+const SHOPPING_WORKER_EXPECTED_RUNTIME_VERSION = "1.1.35";
 const SHOPPING_WORKER_TOTAL_PAGES = 8;
 const SHOPPING_WORKER_CONTROL_ACTIONS = new Set([
   "worker-stop",
@@ -822,6 +824,12 @@ function optionSkipExtras(request, access) {
   return { optionSkipVisible: !optionEditForbidden(request, access) };
 }
 
+// 1.1.35: 그날 어디까지 봤는지. 80 · 200 · 300 = 그 순위까지, "all" = 검색에 나온 상품을 모두. 예전 기록에는 없다.
+function checkedDepth(lightWindow) {
+  if (![80, 200, 300].includes(lightWindow?.depth)) return {};
+  return { checkedDepth: lightWindow.end === "market_end" ? "all" : lightWindow.depth };
+}
+
 function snapshotPayload(row, trackerProductId = "", options = {}) {
   const item = optionSkipPayloadItem(
     withoutGroupCandidates(displayProductRankItem(row.item, trackerProductId)),
@@ -836,6 +844,7 @@ function snapshotPayload(row, trackerProductId = "", options = {}) {
     position: row.position,
     matched: row.matched,
     checkedCount: row.checked_count,
+    ...checkedDepth(row.item?.lightWindow),
     total: row.total,
     item: options.compactItem === true ? compactSnapshotItem(item) : item,
     message: optionTraceMessage(row.message, options.optionSkipVisible === true),
@@ -1266,12 +1275,45 @@ export async function loadShoppingWorkerStatus(ctx, now = Date.now()) {
   }
 }
 
+// 가벼운 수집(1.1.35)의 오늘: 연 쪽 수 · 잰 묶음 · 쉬는 때 · 마지막으로 연락한 기기의 판. 못 읽어도 나머지 상태는 그대로 보여 준다.
+async function loadLightOperations(ctx, currentTime) {
+  try {
+    const day = new Date(currentTime + 9 * 60 * 60_000).toISOString().slice(0, 10);
+    const [lane, runs] = await Promise.all([
+      ctx.supabaseAdmin.from("naver_shopping_worker_coordination").select("light_seen, light_halted_at, light_pause_until").eq("lane_key", "global").maybeSingle(),
+      ctx.supabaseAdmin.from("naver_shopping_light_runs").select("state, opened_pages").eq("run_day", day).limit(500),
+    ]);
+    if (lane.error || runs.error || !lane.data) return null;
+    const seen = Object.values(lane.data.light_seen && typeof lane.data.light_seen === "object" ? lane.data.light_seen : {})
+      .filter((one) => one && Number.isFinite(Date.parse(one.at || "")))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    const latest = seen.find((one) => one.role === "primary") || seen[0] || {};
+    const list = runs.data || [];
+    const count = (...states) => list.filter((run) => states.includes(run.state)).length;
+    return {
+      pagesToday: list.reduce((sum, run) => sum + normalizeWorkerInteger(run.opened_pages), 0),
+      pageCap: LIGHT_BEGIN_POLICY.p_page_cap,
+      doneToday: count("done"),
+      failedToday: count("failed", "halted", "interrupted"),
+      running: count("open") > 0,
+      haltedAt: normalizeWorkerIso(lane.data.light_halted_at),
+      pauseUntil: normalizeWorkerIso(lane.data.light_pause_until),
+      refused: latest.refused === true,
+      version: normalizeWorkerText(latest.version, 40),
+      fingerprint: normalizeWorkerText(latest.fingerprint, 160),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function loadShoppingWorkerOperations(ctx, now = Date.now()) {
   const currentTime = Number(now) || Date.now();
   try {
     const { data, error } = await ctx.supabaseAdmin.rpc("mi_get_naver_shopping_worker_operations");
     if (error) throw error;
     const source = normalizeWorkerRpcObject(data);
+    const light = await loadLightOperations(ctx, currentTime);
     const circuitStateValue = normalizeWorkerText(workerValue(source, "circuit_state", "circuitState"), 20).toLowerCase();
     const circuitState = SHOPPING_WORKER_CIRCUIT_STATES.has(circuitStateValue) ? circuitStateValue : "closed";
     const primarySeenAt = normalizeWorkerIso(workerValue(source, "primary_seen_at", "primarySeenAt"));
@@ -1286,8 +1328,8 @@ export async function loadShoppingWorkerOperations(ctx, now = Date.now()) {
     const oldestPendingTime = Date.parse(oldestPendingAt || "");
     const jobStartedTime = Date.parse(jobStartedAt || "");
     const stabilityStartedTime = Date.parse(stabilityStartedAt || "");
-    const runtimeVersion = normalizeWorkerText(workerValue(source, "runtime_version", "runtimeVersion"), 40);
-    const runtimeFingerprint = normalizeWorkerText(workerValue(source, "runtime_fingerprint", "runtimeFingerprint"), 160);
+    const runtimeVersion = light?.version || normalizeWorkerText(workerValue(source, "runtime_version", "runtimeVersion"), 40);
+    const runtimeFingerprint = light?.fingerprint || normalizeWorkerText(workerValue(source, "runtime_fingerprint", "runtimeFingerprint"), 160);
     const lastCheckedCount = normalizeWorkerInteger(workerValue(source, "last_checked_count", "lastCheckedCount"));
     const lastSource = normalizeWorkerText(workerValue(source, "last_source", "lastSource"), 100);
     const successStreak = normalizeWorkerInteger(workerValue(source, "success_streak", "successStreak"));
@@ -1319,8 +1361,17 @@ export async function loadShoppingWorkerOperations(ctx, now = Date.now()) {
       && Number.isFinite(leaseTime) && leaseTime <= currentTime) {
       alerts.push({ code: "lease_expired", severity: "warning", message: "만료된 작업 레인이 남아 있어 다음 실행에서 회수해야 합니다." });
     }
-    if (Number.isFinite(oldestPendingTime) && oldestPendingTime < currentTime - 15 * 60_000) {
-      alerts.push({ code: "queue_delayed", severity: "warning", message: "가장 오래된 대기 작업이 15분을 넘었습니다." });
+    // 아침 8시에 모두 차례가 되고 9분에 하나씩 재므로 몇 시간 기다리는 것은 정상이다. 여는 시간으로 8시간을 넘겨야 밀린 것이다.
+    const waitingFrom = lightWaitingFrom(oldestPendingTime, currentTime);
+    if (waitingFrom !== null && waitingFrom < currentTime - 8 * 60 * 60_000) {
+      alerts.push({ code: "queue_delayed", severity: "warning", message: "차례가 된 지 8시간이 넘도록 못 잰 키워드가 있습니다." });
+    }
+    if (light?.refused) {
+      alerts.push({ code: "runtime_refused", severity: "error", message: "순위 PC에 설치된 프로그램이 등록된 것과 달라 재지 못하고 있습니다. PC에서 업데이트 한 줄을 다시 실행해 주세요." });
+    }
+    // 마지막 8쪽은 시험 1건 몫이라 저절로는 여기까지만 연다.
+    if (light && light.pagesToday >= light.pageCap - 12) {
+      alerts.push({ code: "page_budget", severity: "warning", message: "오늘 열 수 있는 쪽을 거의 다 썼습니다. 남은 키워드는 내일 아침에 먼저 잽니다. 날마다 이러면 키워드를 줄이거나 하루 쪽 수를 다시 정해야 합니다." });
     }
     if (failureStreak >= 2) {
       alerts.push({ code: "repeated_failure", severity: "error", message: "동일 유형 실패가 2회 연속 확인되었습니다." });
@@ -1334,6 +1385,7 @@ export async function loadShoppingWorkerOperations(ctx, now = Date.now()) {
 
     return {
       available: true,
+      light,
       circuit: {
         state: circuitState,
         reason: normalizeWorkerText(workerValue(source, "circuit_reason", "circuitReason"), 160),
@@ -2361,6 +2413,7 @@ async function createTracker(request, ctx, body, access = {}) {
     // A new tracker enters the scheduler as an unverified, due row. The DB
     // scheduler gives last_checked_at=null rows the first slot; this request
     // must not pre-claim a lease or race that deterministic cycle selection.
+    // 1.1.35: 한 번도 재지 않은 추적은 다음 차례에 가장 먼저, 300위까지 잰다(하루 10개. 넘으면 80위까지 먼저).
     const remoteWakeRequested = await requestShoppingWorkerWake(ctx, "tracker-create");
     const queuedTracker = await attachTrackerGroup(ctx, { ...data, group_name: groupName });
     const snapshots = await loadSnapshots(ctx, [queuedTracker.id], PRODUCT_RANK_HISTORY_MAX_SNAPSHOTS);
@@ -2430,6 +2483,12 @@ async function claimTrackerForManualCheck(ctx, tracker, agencyCode) {
   return data ? { tracker: data, leaseStartedAt } : null;
 }
 
+// [300위까지 보기]는 모든 광고주가 하루 10번을 나눠 쓴다. 그래서 대표 · 운영팀만 누를 수 있다.
+function deepCheckAllowed(access, headers) {
+  const role = optionSessionRole(headers);
+  return role ? role === "owner" || role === "team" : access?.admin === true;
+}
+
 async function checkOne(request, ctx, body, access = {}) {
   const agencyCode = requestAgencyCode(request, body);
   const trackerId = normalizeText(body.trackerId || body.id);
@@ -2456,10 +2515,12 @@ async function checkOne(request, ctx, body, access = {}) {
   }
 
   if (isHybridLocalWorkerMode(rankConfig)) {
-    // Manual refresh is only a wake signal for the durable 24-hour queue.
-    // Never claim this tracker or rewrite next_check_at: doing so would move a
-    // recently completed keyword ahead of older work and break cycle order.
-    const remoteWakeRequested = await requestShoppingWorkerWake(ctx, "tracker-check");
+    // 1.1.35: 사람이 누른 [300위까지 보기]. '먼저 볼 것' 표시만 남긴다(하루 10번 · 관리자만).
+    // Never claim this tracker or rewrite next_check_at here: 정해진 차례와 진행 중인 일은 순위 기기 쪽만 바꾼다.
+    const asked = await requestDeepCheck(ctx, data, { allowed: deepCheckAllowed(access, request.headers) });
+    const remoteWakeRequested = asked.queued
+      ? await requestShoppingWorkerWake(ctx, "tracker-check")
+      : false;
     const tracker = await attachTrackerGroup(ctx, data);
     const snapshots = await loadSnapshots(ctx, [tracker.id], PRODUCT_RANK_HISTORY_MAX_SNAPSHOTS);
     const keywordVolumes = await loadKeywordVolumes([tracker.keyword]);
@@ -2471,9 +2532,10 @@ async function checkOne(request, ctx, body, access = {}) {
       retryable: false,
       retryAfter: 0,
       preserved: true,
-      queuedForLocalWorker: true,
+      queuedForLocalWorker: asked.queued,
       remoteWakeRequested,
-      message: "중앙 Chrome 자동 순환을 깨웠습니다. 기존 순서와 격리 시각을 유지하며 차례가 되면 300위까지 갱신합니다.",
+      deepCheck: asked.status,
+      message: asked.message,
       tracker: trackerPayload(
         tracker,
         snapshots.get(tracker.id) || [],
@@ -2705,7 +2767,7 @@ async function syncDueTrackers(request, ctx, body, access) {
       queuedForLocalWorker: remaining > 0,
       remoteWakeRequested,
       message: remaining
-        ? `중앙 Chrome 300위 갱신 대기 ${remaining}건입니다.`
+        ? `순위 확인 차례를 기다리는 키워드가 ${remaining}개 있습니다.`
         : "갱신 대기 항목이 없습니다.",
       summary: {
         checked: 0,
@@ -2770,10 +2832,8 @@ async function queueRefreshAllTrackers(request, ctx, access) {
     .in("agency_code", scope);
   if (error) throw error;
 
-  // Active trackers already belong to the durable cycle. A refresh request
-  // wakes the worker once, but must not rewrite scheduling, quarantine, or
-  // processing leases. This keeps both tenant order and the global cursor
-  // unchanged even when advertisers click repeatedly.
+  // 1.1.35: '전체 다시 재기'는 없앴다(한꺼번에 많이 여는 일을 만들지 않는다). 예전 화면을 띄워 둔 사람이 눌러도
+  // 아무것도 바꾸지 않고, 언제 재는지만 알려 준다.
   const trackers = Array.isArray(data) ? data : [];
   const nowMs = Date.now();
   const total = trackers.length;
@@ -2783,16 +2843,14 @@ async function queueRefreshAllTrackers(request, ctx, access) {
       && Date.parse(tracker.processing_until) > nowMs
   )).length;
   const alreadyQueued = Math.max(0, total - alreadyProcessing);
-  const remoteWakeRequested = total > 0
-    ? await requestShoppingWorkerWake(ctx, "tracker-refresh-all")
-    : false;
+  const remoteWakeRequested = false;
   return json(request, {
     ok: true,
     ...rankSource,
     queuedForLocalWorker: total > 0,
     remoteWakeRequested,
     message: total
-      ? `현재 계정의 운영 중 순위 ${total}개를 중앙 자동 갱신에 등록했습니다.`
+      ? "순위는 매일 정해진 시간에 자동으로 잽니다. 급한 키워드는 그 줄의 [300위까지 보기]를 눌러 주세요."
       : "갱신할 운영 중 순위 추적 항목이 없습니다.",
     summary: {
       total,
@@ -3018,7 +3076,7 @@ function shoppingWorkerControlMessage(action, result, mode = "") {
   if (rejected && reason === "canary_mismatch") return "고정 테스트 항목이 일치하지 않아 실행하지 않았습니다.";
   if (rejected) return "운영 안전 조건을 충족하지 않아 요청을 적용하지 않았습니다.";
   if (action === "worker-stop") return "자동 순위 수집을 안전하게 정지하고 마지막 정상 순위를 보존합니다.";
-  if (action === "worker-canary") return "테스트 1건 검증을 요청했습니다. 오가닉 300개 검증 성공 때만 자동 수집을 재개합니다.";
+  if (action === "worker-canary") return "테스트 1건 검증을 요청했습니다. 그 1건을 제대로 재면 자동 수집을 다시 시작합니다.";
   if (action === "worker-cadence" && mode === "baseline") return "기본 10분 안전 간격으로 복귀했습니다.";
   if (action === "worker-cadence") return "검증된 후보 간격을 적용했습니다.";
   return "운영 제어 요청을 처리했습니다.";

@@ -6,9 +6,13 @@ import {
   normalizeText,
   trustedCollectorWindow,
 } from "../handlers/naver-shopping-rank.mjs";
-import { STABLE_FINITE_WINDOW_PROOF_VERSION } from "../../../tools/naver-shopping-rank-collector/src/contract.mjs";
+import {
+  STABLE_FINITE_WINDOW_PROOF_VERSION,
+  validateLightWindowMark,
+} from "../../../tools/naver-shopping-rank-collector/src/contract.mjs";
 
 export const LOCAL_WORKER_ORGANIC_LIMIT = 300;
+const LOCAL_WORKER_PAGE_SIZE = 40;
 export const LOCAL_WORKER_BODY_MAX_BYTES = 4 * 1024 * 1024;
 export const LOCAL_WORKER_ENDPOINT_PATH = "/api/naver-shopping-local-worker";
 export const STABLE_FINITE_CANARY_TRACKER_ID = "c0ccded2-9bf7-488e-af8d-00898c0a1ff8";
@@ -86,6 +90,21 @@ function boundedDuration(value, fallback, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, parsed));
 }
 
+function assertFreshWindow(trusted, options = {}) {
+  const nowMs = Number(options.nowMs ?? Date.now());
+  const maxAgeMs = boundedDuration(options.maxAgeMs, DEFAULT_MAX_WINDOW_AGE_MS, 60_000, 60 * 60_000);
+  const futureToleranceMs = boundedDuration(
+    options.futureToleranceMs,
+    DEFAULT_FUTURE_TOLERANCE_MS,
+    0,
+    5 * 60_000,
+  );
+  const collectedAtMs = finiteTime(trusted.collectedAt, "local_worker_collected_at_invalid");
+  if (collectedAtMs < nowMs - maxAgeMs || collectedAtMs > nowMs + futureToleranceMs) {
+    throw contractError("local_worker_window_stale");
+  }
+}
+
 export function validateLocalWorkerJob(payload = {}, options = {}) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw contractError("local_worker_job_invalid");
@@ -126,6 +145,29 @@ export function validateLocalWorkerJob(payload = {}, options = {}) {
   };
 }
 
+// 1.1.35 가벼운 창: 지금까지 연 쪽을 순서대로 이은 것. 다 봤는지(찾음 · 정한 깊이 · 상품이 더 없음)는 서버가 이 창만 보고 정한다.
+export function validateLightLocalWorkerWindow(payload, options = {}) {
+  const keyword = normalizeText(options.keyword);
+  if (!keyword) throw contractError("local_worker_keyword_missing");
+  const trusted = trustedCollectorWindow(payload, {
+    keyword,
+    maxRank: LOCAL_WORKER_ORGANIC_LIMIT,
+    light: true,
+  });
+  let lightWindow;
+  try {
+    lightWindow = validateLightWindowMark(trusted.lightWindow, trusted);
+  } catch {
+    throw contractError("local_worker_light_window_invalid");
+  }
+  if (lightWindow.depth !== options.depth) throw contractError("local_worker_light_depth_mismatch");
+  if (!COLLECTION_ID_PATTERN.test(trusted.collectionId)) {
+    throw contractError("local_worker_collection_id_invalid");
+  }
+  assertFreshWindow(trusted, options);
+  return { ...trusted, lightWindow };
+}
+
 export function validateStrictLocalWorkerWindow(payload, options = {}) {
   const keyword = normalizeText(options.keyword);
   if (!keyword) throw contractError("local_worker_keyword_missing");
@@ -155,18 +197,7 @@ export function validateStrictLocalWorkerWindow(payload, options = {}) {
     throw contractError("local_worker_collection_id_invalid");
   }
 
-  const nowMs = Number(options.nowMs ?? Date.now());
-  const maxAgeMs = boundedDuration(options.maxAgeMs, DEFAULT_MAX_WINDOW_AGE_MS, 60_000, 60 * 60_000);
-  const futureToleranceMs = boundedDuration(
-    options.futureToleranceMs,
-    DEFAULT_FUTURE_TOLERANCE_MS,
-    0,
-    5 * 60_000,
-  );
-  const collectedAtMs = finiteTime(trusted.collectedAt, "local_worker_collected_at_invalid");
-  if (collectedAtMs < nowMs - maxAgeMs || collectedAtMs > nowMs + futureToleranceMs) {
-    throw contractError("local_worker_window_stale");
-  }
+  assertFreshWindow(trusted, options);
   return trusted;
 }
 

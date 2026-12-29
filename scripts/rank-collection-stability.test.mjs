@@ -1151,7 +1151,7 @@ test("F2: 핸들러가 의도된 정지 상태를 실제로 읽어 전달한다"
   assert.ok(healthHandlerSource.includes('const WORKER_COORDINATION_TABLE = "naver_shopping_worker_coordination";'));
   assert.ok(healthHandlerSource.includes("async function deliberateWorkerStop(ctx, now)"));
   // heartbeatAgeMinutes 의 두 재료를 같은 행에서 함께 읽는다 — 왕복은 늘리지 않는다.
-  assert.ok(healthHandlerSource.includes('.select("circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at")'));
+  assert.ok(healthHandlerSource.includes('.select("circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at, light_pause_until")'));
   assert.ok(healthHandlerSource.includes("const deliberateStop = deliberateWorkerStopFromRow(data, now);"));
   assert.ok(healthHandlerSource.includes("recoverySuppressed: workerRecoverySuppressedFromRow(data, now),"));
   assert.ok(healthHandlerSource.includes("controlHealthy: workerControlHealthyFromRow(data, now),"));
@@ -2121,7 +2121,9 @@ function stubHealthRest(router) {
   };
 }
 
-test("F2: 핸들러가 lanes·trackers 를 실제 조회 결과로 채운다(상품 죽음·플레이스 정상)", async () => {
+test("F2: 핸들러가 lanes·trackers 를 실제 조회 결과로 채운다(상품 죽음·플레이스 정상)", async (t) => {
+  // 멈춤은 여는 시간(아침 8시~밤 11시 40분)에만 센다(1.1.35). 시험을 새벽에 돌려도 같은 답이 나오게 낮으로 맞춘다.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T14:00:00+09:00") });
   const now = Date.now();
   const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
   assert.equal(KEYWORD_PAGE_ONE.length, RANK_KEYWORD_GROUP_PAGE_SIZE, "1페이지는 꽉 차야 2페이지를 부른다");
@@ -2253,7 +2255,9 @@ test("F2: 핸들러가 lanes·trackers 를 실제 조회 결과로 채운다(상
   }
 });
 
-test("F11: 핸들러가 오늘 장애를 실제 조회로 재현한다 — primary 신선·runs 없음·last_success 2시간 전", async () => {
+test("F11: 핸들러가 오늘 장애를 실제 조회로 재현한다 — primary 신선·runs 없음·last_success 2시간 전", async (t) => {
+  // 멈춤은 여는 시간(아침 8시~밤 11시 40분)에만 센다(1.1.35). 시험을 새벽에 돌려도 같은 답이 나오게 낮으로 맞춘다.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T14:00:00+09:00") });
   const now = Date.now();
   const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
   const stub = stubHealthRest((url, method) => {
@@ -2282,7 +2286,8 @@ test("F11: 핸들러가 오늘 장애를 실제 조회로 재현한다 — prima
     // 커밋이 없으니 last_checked_at 도 함께 멈춰 있다(장애 실측과 같은 모양).
     if (select === "last_checked_at") return jsonRows([{ last_checked_at: iso(product ? -2 * HOUR : -10 * 60 * 1000) }]);
     // 상품 실패 경로가 next_check_at 을 +5분씩 재갱신해 due 적체가 성립하지 않았다.
-    if (select === "next_check_at") return jsonRows([]);
+    // 1.1.35: '잴 차례인 것'(lte. 조회)은 있다 — 차례인데 커밋이 없어야 멈춤이다. 6시간 넘은 지연(lt. 조회)은 없다.
+    if (select === "next_check_at") return jsonRows(product && String(url.searchParams.get("next_check_at")).startsWith("lte.") ? [{ next_check_at: iso(-3 * HOUR) }] : []);
     if (select === "keyword") return jsonRows([]);
     return null;
   });
@@ -2333,6 +2338,7 @@ test("2026-09-27: 핸들러 — 주작업기 꺼짐·자동 사유 회로 open �
       const lastCheckedAt = product ? coordinationRow.last_success_at : new Date(Date.now() - 10 * 60 * 1000).toISOString();
       return jsonRows([{ last_checked_at: lastCheckedAt }]);
     }
+    if (product && String(url.searchParams.get("next_check_at")).startsWith("lte.")) return jsonRows([{ next_check_at: iso0927("19:00:00") }]);
     return jsonRows([]);
   });
   try {
@@ -2568,6 +2574,7 @@ test("2026-09-29 훈련 3: 핸들러 — 16:40:17 ok:false, 16:45:49 유한 창 
     if (url.searchParams.get("select") === "last_checked_at") {
       return jsonRows([{ last_checked_at: product ? productLastCheckedAt : new Date(Date.now() - 10 * 60 * 1000).toISOString() }]);
     }
+    if (product && String(url.searchParams.get("next_check_at")).startsWith("lte.")) return jsonRows([{ next_check_at: iso0929("15:00:00") }]);
     return jsonRows([]);
   });
   const reads = (table, select) => stub.calls.filter((call) => {

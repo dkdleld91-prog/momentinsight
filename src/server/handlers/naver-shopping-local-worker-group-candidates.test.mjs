@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 //   W3 옵션 번호가 있는 추적은 표시 없이도 그룹상품, 옵션이 잡히면 후보 없음
 //   W4 fail-soft: 후보 계산이 실패해도 순위 결과는 그대로 커밋
 //   W5 표시 칸 없음(대표 SQL 전)·옵션 칸까지 없음 → 한 번 더 읽고 수집 정상, 10분 기억
-//   W6 유한 창도 같은 규칙 · 외부 요청 0 · 런타임 1.1.34 지문 그대로
+//   W6 유한 창도 같은 규칙 · 외부 요청 0 · 런타임 1.1.35 지문 그대로
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SECRET = "test-local-worker-secret-that-is-longer-than-32-bytes";
@@ -35,7 +35,7 @@ const KEYWORD = "아이폰16 프로 필름";
 const PRIMARY = "12356459438";
 const OPTION_16PRO = "99900000001";
 const OPTION_15 = "99900000002";
-const RUNTIME_1_1_34_FINGERPRINT = "5db29dbd1ca354fb50756e073e57c52b2a95f978bea89ba57d7c8c1e41856daf";
+const RUNTIME_1_1_35_FINGERPRINT = "5de9e3296d29a3830ad21f76840a1ccae33ce72f1e4062272a8162ffe3d032bd";
 
 function signedRequest(payload) {
   const body = JSON.stringify({
@@ -43,7 +43,7 @@ function signedRequest(payload) {
     workerId: WORKER_ID,
     laneToken: LANE_TOKEN,
     runId: RUN_ID,
-    runtimeVersion: "1.1.34",
+    runtimeVersion: "1.1.35",
     runtimeFingerprint: "a".repeat(64),
     runTrigger: "rank-catch-up",
   });
@@ -453,7 +453,7 @@ test("W5 표시 칸이 없으면(대표 SQL 전) 옵션 칸까지 읽어 수집 
   });
 });
 
-test("W6 유한 창도 같은 규칙 · 외부 요청 0 · 런타임 1.1.34 지문 그대로", async () => {
+test("W6 유한 창도 같은 규칙 · 외부 요청 0 · 런타임 1.1.35 지문 그대로", async () => {
   await withWorkerEnv(async () => {
     const originalFetch = globalThis.fetch;
     const fetchCalls = [];
@@ -473,8 +473,8 @@ test("W6 유한 창도 같은 규칙 · 외부 요청 0 · 런타임 1.1.34 지�
     }
     assert.deepEqual(fetchCalls, [], "네이버·상품 페이지 요청 0");
   });
-  const { fingerprint } = calculateN30RuntimeFingerprint({ repositoryRoot: root, version: "1.1.34" });
-  assert.equal(fingerprint, RUNTIME_1_1_34_FINGERPRINT);
+  const { fingerprint } = calculateN30RuntimeFingerprint({ repositoryRoot: root, version: "1.1.35" });
+  assert.equal(fingerprint, RUNTIME_1_1_35_FINGERPRINT);
   for (const component of N30_RUNTIME_COMPONENTS) {
     const source = fs.readFileSync(path.join(root, component), "utf8");
     assert.equal(source.includes("group_product_marked") || source.includes("groupCandidates"), false, `${component} 는 후보를 알면 안 된다`);

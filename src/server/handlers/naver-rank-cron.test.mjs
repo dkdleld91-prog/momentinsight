@@ -58,6 +58,8 @@ function stubHybridCronEnvironment({
   coordinationStatus = 200,
   workerRunRows = [{ runtime_version: EXPECTED_WORKER_RUNTIME_VERSION }],
   productTrackerRows = [],
+  // 1.1.35: 잴 차례인 것. 기본은 오래 기다린 것이 있다(커밋이 없으면 멈춤이 되는 상태).
+  waitingRows = [{ next_check_at: "2026-07-31T23:00:00.000Z" }],
 }) {
   const previousEnv = Object.fromEntries(HYBRID_CRON_ENV_KEYS.map((key) => [key, process.env[key]]));
   const previousFetch = globalThis.fetch;
@@ -98,6 +100,12 @@ function stubHybridCronEnvironment({
         status: 200,
         headers: { "content-type": "application/json" },
       });
+    }
+    if (url.includes("/rest/v1/naver_rank_trackers") && url.includes("next_check_at=lte.")) {
+      return new Response(JSON.stringify(waitingRows), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("/rest/v1/naver_rank_trackers") && url.includes("light_requested_at=lte.")) {
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
     }
     if (url.includes("/rest/v1/naver_rank_trackers")) {
       return new Response(JSON.stringify(productTrackerRows), {
@@ -283,15 +291,25 @@ test("hybrid worker progress takes the newest of the two coordination stamps", (
   );
 });
 
+// 상품 추적기 표: 저장된 것은 없고, 08-01 아침 8시부터 기다리는 것이 하나 있다(1.1.35).
 function coordinationCtx(rows) {
   return {
     supabaseAdmin: {
-      from() {
-        return {
-          select() { return this; },
-          eq() { return this; },
-          async limit() { return { data: rows, error: null }; },
+      from(table) {
+        let wanted = "";
+        const chain = {
+          select(columns) { wanted = columns; return chain; },
+          eq() { return chain; },
+          not() { return chain; },
+          lte() { return chain; },
+          or() { return chain; },
+          order() { return chain; },
+          async limit() {
+            if (table !== "naver_rank_trackers") return { data: rows, error: null };
+            return { data: wanted === "next_check_at" ? [{ next_check_at: "2026-07-31T23:00:00.000Z" }] : [], error: null };
+          },
         };
+        return chain;
       },
     },
   };
@@ -528,17 +546,28 @@ const MINUTE_MS = 60_000;
 const agoIso = (ms) => new Date(AFTER_GRACE_0801.getTime() - ms).toISOString();
 
 // productRows: 배열(성공) · Error(체인 throw) · "postgrest_error"(error 필드). calls 에 표 이름을 남긴다.
-function productTrackerCtx(coordinationRows, productRows, calls = []) {
+// waiting: 잴 차례인 것의 예정 시각("" = 없음, Error = 읽기 실패). 기본은 3시간째 기다리는 것이 있다(1.1.35).
+function productTrackerCtx(coordinationRows, productRows, calls = [], waiting = agoIso(3 * 60 * MINUTE_MS)) {
   return {
     supabaseAdmin: {
       from(table) {
         calls.push(table);
         if (table === "naver_rank_trackers") {
+          let due = false;
+          let asked = false;
           const chain = {
-            select() { return chain; },
+            select(columns) { due = columns === "next_check_at"; asked = columns === "light_requested_at"; return chain; },
             not() { return chain; },
+            eq() { return chain; },
+            lte() { return chain; },
+            or() { return chain; },
             order() { return chain; },
             async limit() {
+              if (asked) return { data: [], error: null };
+              if (due) {
+                if (waiting instanceof Error) throw waiting;
+                return { data: waiting ? [{ next_check_at: waiting }] : [], error: null };
+              }
               if (productRows instanceof Error) throw productRows;
               if (productRows === "postgrest_error") return { data: null, error: { message: "permission denied" } };
               return { data: productRows, error: null };
@@ -593,8 +622,10 @@ test("1.1.34: last_success_at 이 비어 있으면 크론도 헬스처럼 상품
   const failure = (productRows) => hybridWorkerFailure(productTrackerCtx(noSuccess, productRows), AFTER_GRACE_0801);
   assert.equal(await failure(productRow(agoIso(10 * MINUTE_MS))), null);
   assert.equal((await failure(productRow(agoIso(50 * MINUTE_MS)))).code, NAVER_RANK_WORKER_NO_COMMIT);
-  assert.equal(await failure([]), null, "커밋 기록이 하나도 없으면 단정하지 않는다");
-  assert.equal(await failure(new Error("db_down")), null, "읽기 실패는 1.1.33 과 같다(단정하지 않음)");
+  // 1.1.35: 한 번도 성공하지 못했으면 기다린 시간으로 잰다(3시간째 기다리는 것이 있다). 기다리는 것이 없으면 단정하지 않는다.
+  assert.equal((await failure([])).code, NAVER_RANK_WORKER_NO_COMMIT);
+  assert.equal((await failure(new Error("db_down"))).code, NAVER_RANK_WORKER_NO_COMMIT);
+  assert.equal(await hybridWorkerFailure(productTrackerCtx(noSuccess, [], [], ""), AFTER_GRACE_0801), null);
 });
 
 test("1.1.34: 상품 추적기 표는 코디네이션 판정이 실패로 보일 때만 읽는다(정상 경로 왕복 불변)", async () => {
@@ -608,9 +639,10 @@ test("1.1.34: 상품 추적기 표는 코디네이션 판정이 실패로 보일
   const silent = [{ primary_seen_at: agoIso(61 * MINUTE_MS), last_success_at: agoIso(61 * MINUTE_MS) }];
   const noSuccess = [{ primary_seen_at: agoIso(MINUTE_MS), last_success_at: null }];
   assert.equal(await productReads(committing), 0, "커밋이 신선하면 추가 조회 0");
-  assert.equal(await productReads(noCommit), 1);
-  assert.equal(await productReads(silent), 1);
-  assert.equal(await productReads(noSuccess), 1, "last_success_at 이 비면 헬스와 같게 읽는다");
+  // 마지막 커밋 한 번 + 잴 차례인 것 한 번 + 사람이 부탁한 것 한 번(1.1.35)
+  assert.equal(await productReads(noCommit), 3);
+  assert.equal(await productReads(silent), 3);
+  assert.equal(await productReads(noSuccess), 3, "last_success_at 이 비면 헬스와 같게 읽는다");
   assert.equal(await productReads([]), 0, "코디네이션을 못 읽으면(unknown) 상품 표로 메우지 않는다");
   assert.equal(await productReads(noCommit, new Date("2026-08-01T00:30:00.000Z")), 0, "유예 안에서는 판정도 조회도 없다");
 });
@@ -663,11 +695,34 @@ test("1.1.34: 크론 핸들러 — last_success_at 2시간 전이라도 유한 �
       assert.equal(response.status, 202, JSON.stringify(body));
       assert.equal(body.ok, true);
       assert.equal(body.sourceStatus.shoppingRank.status, "worker_priority");
-      assert.equal(stub.calls.filter((url) => url.includes("/rest/v1/naver_rank_trackers")).length, 1);
+      assert.equal(stub.calls.filter((url) => url.includes("/rest/v1/naver_rank_trackers")).length, 3);
     } finally {
       stub.restore();
     }
   }
+});
+
+test("1.1.35: 잴 차례인 것이 없거나 방금 차례가 됐으면 커밋이 오래 없어도 실패가 아니다. 헬스와 같은 답이다", async () => {
+  const night = [{ primary_seen_at: agoIso(MINUTE_MS), last_success_at: agoIso(14 * 60 * MINUTE_MS) }];
+  for (const [waiting, code] of [["", null], [agoIso(44 * MINUTE_MS), null], [agoIso(45 * MINUTE_MS), NAVER_RANK_WORKER_NO_COMMIT], [new Error("db_down"), null]]) {
+    const failure = await hybridWorkerFailure(productTrackerCtx(night, productRow(agoIso(14 * 60 * MINUTE_MS)), [], waiting), AFTER_GRACE_0801);
+    assert.equal(failure?.code ?? null, code, String(waiting));
+    if (waiting instanceof Error) continue;
+    const health = rankCollectionHealthBody({ now: AFTER_GRACE_0801.getTime(), lanes: [], primarySeenAt: agoIso(MINUTE_MS), lastSuccessAt: night[0].last_success_at, productWaitingSince: waiting, trackers: { activeProduct: 37 } });
+    assert.equal(health.lanes.product.commitStalled, code !== null);
+  }
+  // 새벽에는 열지 않으므로 기다리는 것이 있어도 멈춤이 아니고, 밤에 차례가 된 것은 아침 8시부터 센다.
+  const at = async (iso, waiting) => (await hybridWorkerFailure(productTrackerCtx([{ primary_seen_at: iso, last_success_at: "2026-08-01T09:30:00.000Z" }], [], [], waiting), new Date(iso)))?.code ?? null;
+  assert.equal(await at("2026-08-01T17:00:00.000Z", "2026-08-01T12:00:00.000Z"), null, "새벽 2시");
+  assert.equal(await at("2026-08-02T03:00:00.000Z", "2026-08-01T12:00:00.000Z"), NAVER_RANK_WORKER_NO_COMMIT, "정오");
+  // 주 기기가 꺼져 있어도 대기 기기가 연락하고 있으면 침묵이 아니다.
+  const standbyAlive = [{ primary_seen_at: agoIso(9 * 60 * MINUTE_MS), last_success_at: agoIso(3 * 60 * MINUTE_MS), light_seen: { "mac-standby": { at: agoIso(MINUTE_MS) } } }];
+  assert.equal(await hybridWorkerFailure(productTrackerCtx(standbyAlive, [], [], ""), AFTER_GRACE_0801), null);
+  const allSilent = [{ ...standbyAlive[0], light_seen: { "mac-standby": { at: agoIso(31 * MINUTE_MS) } } }];
+  assert.equal((await hybridWorkerFailure(productTrackerCtx(allSilent, [], [], ""), AFTER_GRACE_0801)).code, NAVER_RANK_WORKER_SILENT);
+  const day = [{ primary_seen_at: agoIso(MINUTE_MS), last_success_at: agoIso(25 * 60 * MINUTE_MS) }];
+  assert.equal((await hybridWorkerFailure(productTrackerCtx(day, [], [], ""), AFTER_GRACE_0801)).code, NAVER_RANK_WORKER_NO_COMMIT, "25시간이면 차례와 상관없이 멈춤");
+  assert.equal((await hybridWorkerFailure(productTrackerCtx(day, [], [], new Error("db_down")), AFTER_GRACE_0801)).code, NAVER_RANK_WORKER_NO_COMMIT, "기다리는 것을 읽지 못해도 25시간은 본다");
 });
 
 // 헬스 commitStalled 와 크론 판정이 같은 입력에서 같은 답을 내는지 표로 대조한다. 한쪽만 재료를 바꾸면
@@ -683,7 +738,7 @@ test("1.1.34: 헬스 commitStalled 와 크론 판정은 같은 입력에서 같�
     { name: "상품 표식 없음", primary: agoIso(MINUTE_MS), success: agoIso(120 * MINUTE_MS), product: "", cron: NAVER_RANK_WORKER_NO_COMMIT, stalled: true },
     { name: "last_success_at 없음·상품 10분", primary: agoIso(MINUTE_MS), success: null, product: agoIso(10 * MINUTE_MS), cron: null, stalled: false },
     { name: "last_success_at 없음·상품 50분", primary: agoIso(MINUTE_MS), success: null, product: agoIso(50 * MINUTE_MS), cron: NAVER_RANK_WORKER_NO_COMMIT, stalled: true },
-    { name: "커밋 기록 없음", primary: agoIso(MINUTE_MS), success: null, product: "", cron: null, stalled: false },
+    { name: "커밋 기록 없음·3시간째 기다림(1.1.35)", primary: agoIso(MINUTE_MS), success: null, product: "", cron: NAVER_RANK_WORKER_NO_COMMIT, stalled: true },
     { name: "대기기 단독 유한 창 13분(09-19)", primary: agoIso(61 * MINUTE_MS), success: agoIso(61 * MINUTE_MS), product: agoIso(13 * MINUTE_MS), cron: null, stalled: false },
     { name: "침묵·모든 커밋 50분", primary: agoIso(61 * MINUTE_MS), success: agoIso(61 * MINUTE_MS), product: agoIso(50 * MINUTE_MS), cron: NAVER_RANK_WORKER_SILENT, stalled: true },
     { name: "상품 표식 +3분(무시)", primary: agoIso(MINUTE_MS), success: agoIso(120 * MINUTE_MS), product: ahead(3 * MINUTE_MS), cron: NAVER_RANK_WORKER_NO_COMMIT, stalled: true },
@@ -701,6 +756,7 @@ test("1.1.34: 헬스 commitStalled 와 크론 판정은 같은 입력에서 같�
       primarySeenAt: row.primary,
       lastSuccessAt: row.success || "",
       productLastCheckedAt: row.product,
+      productWaitingSince: agoIso(3 * 60 * MINUTE_MS),
       trackers: { activeProduct: 49 },
     });
     assert.equal(cron?.code ?? null, row.cron, `크론: ${row.name}`);

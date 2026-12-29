@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 
 import {
+  LIGHT_WINDOW_DEPTHS,
+  LIGHT_WINDOW_VERSION,
   RANK_EVIDENCE,
   SCHEMA_VERSION,
   SOURCE,
@@ -43,6 +45,8 @@ const RENDERED_ORDER_PAGE_NAVIGATION_BUDGET = 24;
 // treated as structural drift.
 const MAX_RENDERED_SEAM_OVERLAP_COUNT = 2;
 const DEADLINE_GUARD_MS = 3_000;
+const LIGHT_PAGE_PAUSE_MS = 6_000;
+const LIGHT_PAGE_PAUSE_JITTER_MS = 6_000;
 export const COLLECTION_PROTOCOL = "range-v1";
 
 export function assertNativeExchangeRequestId(response, expectedRequestId) {
@@ -163,7 +167,10 @@ function nativeWindowPayloadFromPages(rawRequest, rawPages, options = {}) {
   const request = validateRankRequest(rawRequest, { nowMs });
   if (request.limit !== REQUIRED_LIMIT) throw new ProviderError("native_host_limit_invalid");
   const pages = (Array.isArray(rawPages) ? rawPages : []).map(pagePayload);
-  if (pages.length !== MAX_PAGES) throw new ProviderError("native_host_pages_incomplete");
+  const light = options.light === true;
+  if (light ? pages.length < 1 || pages.length > MAX_PAGES : pages.length !== MAX_PAGES) {
+    throw new ProviderError("native_host_pages_incomplete");
+  }
   const receivedPageOrder = pages.map(({ pageIndex }) => pageIndex);
   pages.sort((left, right) => left.pageIndex - right.pageIndex);
 
@@ -280,13 +287,13 @@ function nativeWindowPayloadFromPages(rawRequest, rawPages, options = {}) {
   const finiteCandidate = state.items.length > 0
     && state.items.length < REQUIRED_LIMIT
     && options.allowStableFiniteCandidate === true;
-  if (state.items.length !== REQUIRED_LIMIT && !finiteCandidate) {
+  if (!light && state.items.length !== REQUIRED_LIMIT && !finiteCandidate) {
     throw new ProviderError("provider_partial_window", `${state.items.length}/${REQUIRED_LIMIT}`);
   }
-  if (renderedOrderCandidate && !marketTotalVerified) {
+  if (!light && renderedOrderCandidate && !marketTotalVerified) {
     throw new ProviderError("provider_stable_rendered_order_unproven", "market_total");
   }
-  if (finiteCandidate
+  if ((finiteCandidate || light)
     && sourceExhausted === true
     && marketTotalVerified === true
     && marketTotal !== state.items.length
@@ -340,6 +347,30 @@ function nativeWindowPayloadFromPages(rawRequest, rawPages, options = {}) {
       ].join("\n"), "utf8").digest("hex"),
     } : {}),
   };
+}
+
+// 1.1.35 가벼운 수집: 지금까지 연 쪽(1..k)을 이어 창 하나를 만든다. 같은 쪽을 다시 열지 않는다.
+// 순위 번호가 이어지면 엄격하게 읽고, 번호가 어긋나거나 앞 쪽과 겹치면 같은 자료를 화면에 보이는 순서로 읽는다.
+export function buildLightWindowFromPages(rawRequest, rawPages, { depth, nowMs } = {}) {
+  if (!LIGHT_WINDOW_DEPTHS.includes(depth)) throw new ProviderError("native_host_light_depth_invalid");
+  const read = (renderedOrderCandidate) => nativeWindowPayloadFromPages(rawRequest, rawPages, {
+    nowMs: nowMs ?? Date.now(),
+    light: true,
+    ...(renderedOrderCandidate ? { renderedOrderCandidate: true } : {}),
+  });
+  let mode = "strict";
+  let built;
+  try {
+    built = read(false);
+  } catch (error) {
+    if (!isNextDataRankDrift(error) && !overlapBoundary(error)) throw error;
+    mode = "rendered";
+    built = read(true);
+  }
+  return validateProviderWindow({
+    ...built.payload,
+    lightWindow: { version: LIGHT_WINDOW_VERSION, depth, pages: rawPages.length, mode },
+  }, built.request, { light: true });
 }
 
 export function buildNativeWindowFromPages(rawRequest, rawPages, options = {}) {
@@ -769,6 +800,48 @@ export function createChromeNativeProvider(options = {}) {
       } catch (error) {
         traceNoter({ trace })(`throw ${error?.code ?? error?.name ?? "error"}:${error?.detail ?? ""}`);
         attachFailureEvidence(error, request, passes, { trace, diff: error?.proofDiff });
+        throw error;
+      }
+    },
+    // 1.1.35 가벼운 수집. 허락받고(openPage) → 한 쪽 열고 → 지금까지 읽은 것을 보내 다 됐는지 묻고(readPage) → 아니라고 할 때만 다음 쪽으로 간다.
+    // 허락은 쉬고 난 뒤, 여는 바로 앞에서 받는다. 쪽 하나를 두 번 여는 일이 없고, 어떤 오류든 거기서 끝낸다.
+    async collectLight(request, { depth, openPage, readPage } = {}) {
+      if (!LIGHT_WINDOW_DEPTHS.includes(depth) || typeof openPage !== "function" || typeof readPage !== "function") {
+        throw new ProviderError("native_host_light_request_invalid");
+      }
+      const passes = [[]];
+      const trace = [];
+      const note = traceNoter({ trace });
+      // 정한 쪽보다 한 쪽까지 더. 더 볼지는 서버가 쪽마다 정하고, 허락(openPage) 없이는 열지 않는다.
+      const pageLimit = Math.min(MAX_PAGES, Math.ceil(depth / PAGE_SIZE) + 1);
+      const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+      const random = options.random || Math.random;
+      try {
+        for (let pageIndex = 1; pageIndex <= pageLimit; pageIndex += 1) {
+          // 확장의 쪽 사이 쉼(3.5~6초)은 한 번에 여러 쪽을 부를 때만 있다. 여기서는 더 천천히 쉰다.
+          if (pageIndex > 1) {
+            await sleep(LIGHT_PAGE_PAUSE_MS + Math.floor(random() * LIGHT_PAGE_PAUSE_JITTER_MS));
+          }
+          assertCollectionDeadline(request, options.nowMs?.() ?? Date.now());
+          await openPage(pageIndex);
+          const reply = await options.exchange({
+            type: "collect",
+            request,
+            pageStart: pageIndex,
+            pageEnd: pageIndex,
+          });
+          if (!reply || reply.type !== "collection" || !Array.isArray(reply.pages) || reply.pages.length !== 1) {
+            throw new ProviderError("native_host_collection_invalid");
+          }
+          passes[0].push(reply.pages[0]);
+          const window = buildLightWindowFromPages(request, passes[0], { depth, nowMs: options.nowMs?.() ?? Date.now() });
+          note(`light p${pageIndex} ${window.lightWindow.mode} ${window.checkedCount}/${window.marketTotal ?? "?"}`);
+          if (await readPage(window) === true) return window;
+        }
+        throw new ProviderError("provider_light_window_incomplete", `pages:${pageLimit}`);
+      } catch (error) {
+        note(`throw ${error?.code ?? error?.name ?? "error"}:${error?.detail ?? ""}`);
+        if (passes[0].length) attachFailureEvidence(error, request, passes, { trace });
         throw error;
       }
     },

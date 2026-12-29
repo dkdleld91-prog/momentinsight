@@ -18,6 +18,7 @@ import {
 } from "../naver-shopping/worker-runtime-expectation.mjs";
 import { prewarmShoppingRankProvider } from "../naver-shopping/provider-runtime.mjs";
 import { requestShoppingWorkerWake } from "../naver-shopping/worker-wake.mjs";
+import { oldestWaitingProduct, waitingAfterPause } from "../naver-shopping/collection-waiting.mjs";
 import { runDueTrackers } from "./naver-rank-trackers.mjs";
 
 const DEFAULT_CRON_BATCH = 1;
@@ -151,8 +152,10 @@ const WORKER_RUNS_TABLE = "naver_shopping_worker_runs";
 const WORKER_NONCE_TABLE = "naver_shopping_worker_nonces";
 const PRODUCT_TRACKER_TABLE = "naver_rank_trackers";
 
+// 1.1.35: 주 기기가 꺼져 있어도 대기 기기가 연락하고 있으면 침묵이 아니다(light_seen = 기기마다 마지막 연락).
 export function hybridWorkerProgressAt(row) {
-  const stamps = [row?.primary_seen_at, row?.last_success_at]
+  const seen = row?.light_seen && typeof row.light_seen === "object" ? Object.values(row.light_seen).map((one) => one?.at) : [];
+  const stamps = [row?.primary_seen_at, row?.last_success_at, ...seen]
     .map((value) => Date.parse(String(value || "")))
     .filter((value) => Number.isFinite(value));
   return stamps.length ? Math.max(...stamps) : 0;
@@ -166,11 +169,13 @@ export function hybridWorkerProgressAt(row) {
 async function hybridWorkerCoordinationRow(ctx) {
   if (!ctx?.supabaseAdmin) return null;
   try {
-    const { data, error } = await ctx.supabaseAdmin
+    const read = (columns) => ctx.supabaseAdmin
       .from(WORKER_COORDINATION_TABLE)
-      .select("primary_seen_at, last_success_at")
+      .select(columns)
       .eq("lane_key", "global")
       .limit(1);
+    let { data, error } = await read("primary_seen_at, last_success_at, light_seen, light_pause_until");
+    if (error && /light_|schema cache/iu.test(error.message || "")) ({ data, error } = await read("primary_seen_at, last_success_at"));
     if (error) return null;
     const row = Array.isArray(data) ? data[0] : data;
     return row || null;
@@ -212,7 +217,9 @@ export async function hybridWorkerSignal(ctx, date = new Date()) {
 // 행이 없거나 표식이 파싱되지 않으면 null(단정하지 않음)이다.
 // 2026-09-29(1.1.34): 세 번째 인자는 상품 추적기 표 MAX(last_checked_at) 이다(없으면 1.1.33 과 같다).
 // 유한 창 커밋은 last_success_at 을 갱신하지 않으므로 헬스와 같은 두 재료로 판정한다.
-export function hybridWorkerNoCommitFailure(row, date = new Date(), productLastCheckedAt = "") {
+// 2026-12-30(1.1.35): 하루 1~2번만 재므로 네 번째 인자(잴 차례인데 가장 오래 기다린 것의 예정 시각)까지 봐야 멈춤이다.
+// "" = 기다리는 것이 없음, null = 읽지 못함(25시간 넘게 커밋이 없는 것만 본다), undefined = 넘기지 않음(예전처럼 커밋 나이만 본다).
+export function hybridWorkerNoCommitFailure(row, date = new Date(), productLastCheckedAt = "", waitingSince = undefined) {
   if (!row) return null;
   const nowMs = date instanceof Date ? date.getTime() : Number(date);
   if (!Number.isFinite(nowMs)) return null;
@@ -220,13 +227,14 @@ export function hybridWorkerNoCommitFailure(row, date = new Date(), productLastC
     primarySeenAt: row.primary_seen_at,
     lastSuccessAt: row.last_success_at,
     lastCheckedAt: productLastCheckedAt,
+    waitingSince,
     now: nowMs,
   });
   if (!stalled) return null;
   return {
     code: NAVER_RANK_WORKER_NO_COMMIT,
     status: "worker_no_commit",
-    message: `중앙 Chrome 자동 순환 작업기가 레인은 계속 확보하는데 ${WORKER_COMMIT_STALL_MINUTES}분 이상 수집 성공을 한 건도 기록하지 못했습니다. 수집 게이트 상태를 확인해주세요.`,
+    message: `순위를 잴 차례인데 중앙 작업기가 ${WORKER_COMMIT_STALL_MINUTES}분 이상 수집 성공을 한 건도 기록하지 못했습니다. 수집 게이트 상태를 확인해주세요.`,
   };
 }
 
@@ -251,10 +259,10 @@ export async function hybridWorkerProductLastCheckedAt(ctx) {
 
 // 코디네이션 행(과 선택 인자 상품 MAX(last_checked_at))에서 나오는 실패 한 가지 또는 null. 순수 함수다.
 // 진척(SILENT 축)과 커밋(NO_COMMIT 축)이 같은 상품 표식을 함께 쓴다.
-function hybridWorkerProgressFailure(row, date, productLastCheckedAt = "") {
+function hybridWorkerProgressFailure(row, date, productLastCheckedAt = "", waitingSince = undefined) {
   const signal = hybridWorkerSignalFromRow(row, date, productLastCheckedAt);
   // 진척이 active 여도 끝이 아니다 — 커밋 축(F11)이 남아 있다. 커밋이 45분 안이면 null 이다.
-  if (signal === "active") return hybridWorkerNoCommitFailure(row, date, productLastCheckedAt);
+  if (signal === "active") return hybridWorkerNoCommitFailure(row, date, productLastCheckedAt, waitingSince);
   if (signal === "unknown") {
     return {
       code: NAVER_RANK_WORKER_SIGNAL_UNKNOWN,
@@ -355,10 +363,10 @@ export async function hybridWorkerFailure(ctx, date = new Date()) {
   // 하고 새로 만들지 않는다(SILENT → null/SILENT, NO_COMMIT → null/NO_COMMIT).
   // 예외 하나: last_success_at 이 비어 있으면(신규 배치 등) 코디네이션만으로는 커밋 축을 단정하지
   // 않으므로, 헬스와 같게 상품 표 하나로 판정한다(그때만 null → NO_COMMIT 이 될 수 있다).
-  // 읽기 실패면 1.1.33 과 같은 판정이다.
-  const productLastCheckedAt = await hybridWorkerProductLastCheckedAt(ctx);
-  if (productLastCheckedAt === null) return coordinationOnly;
-  return hybridWorkerProgressFailure(row, date, productLastCheckedAt);
+  // 1.1.35: 가벼운 수집은 저장할 때마다 last_success_at 을 찍으므로 상품 표를 읽지 못해도 기다리는 것과 함께 판정한다.
+  const productLastCheckedAt = (await hybridWorkerProductLastCheckedAt(ctx)) ?? "";
+  const waitingSince = await oldestWaitingProduct(ctx, date.getTime()).catch(() => null);
+  return hybridWorkerProgressFailure(row, date, productLastCheckedAt, waitingAfterPause(waitingSince, row?.light_pause_until, [row?.last_success_at, productLastCheckedAt], date.getTime()));
 }
 
 function safeCount(value) {

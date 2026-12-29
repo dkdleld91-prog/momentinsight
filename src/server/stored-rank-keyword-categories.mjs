@@ -4,6 +4,9 @@ import { readBoundedJson } from "./category-source-utils.mjs";
 
 export const STORED_CATEGORY_SOURCE = "stored_rank_snapshot_categories";
 const DAY = 86_400_000;
+// 1.1.35 가벼운 수집: 하루 한 번, 차례에 따라 몇 시간 늦게 재기도 한다.
+const LIGHT_FRESH = 1.5 * DAY;
+const LIGHT_WINDOW_VERSION = "light-window-v1";
 const MAX_TRACKERS = 60;
 const MAX_BATCHES = 2;
 const CACHE_LIMIT = 64;
@@ -47,7 +50,18 @@ function signature(items) {
   return JSON.stringify(items.map((p) => [p?.productId, p?.category2, p?.category3, p?.isOrganic, p?.isAd]));
 }
 
-function categoryFor(keyword, scope, trackers, terminals, events, now) {
+// 가벼운 수집의 저장은 묶음 기록표 한 줄이 증거다: 그 자료 번호로 끝난 묶음이 하나뿐이고, 이 검색어를 재며 이 추적을 담고 있었다.
+function provenLightRow(row, tracker, keyword, runs, now) {
+  const found = runs.filter((run) => run.collection_id === row.collection_id);
+  const run = found[0];
+  const compact = (value) => String(value || "").trim().toLowerCase().replace(/\s+/gu, "");
+  return found.length === 1 && run.state === "done" && compact(run.keyword) === compact(keyword)
+    && Array.isArray(run.members) && run.members.some((member) => member?.trackerId === tracker.id)
+    && row.checked_count >= 5 && row.checked_count <= 300 && row.checked_count === run.checked_count
+    && time(run.claimed_at) <= time(row.checked_at) && time(row.checked_at) <= time(run.settled_at) && time(run.settled_at) <= now + 60_000;
+}
+
+function categoryFor(keyword, scope, trackers, terminals, events, runs, now) {
   const candidates = trackers.filter((t) => storedKeywordKey(t.keyword) === keyword);
   if (!candidates.length) return unknown("no_stored_evidence", now);
   // Never skip a newer missing/invalid snapshot to cherry-pick an old success.
@@ -59,15 +73,20 @@ function categoryFor(keyword, scope, trackers, terminals, events, now) {
   const s = selected.snapshot;
   const checked = time(s.checked_at);
   const captured = time(s.collected_at);
-  if (!Number.isFinite(checked) || !Number.isFinite(captured) || captured > checked || checked > now + 60_000 || now - captured > DAY || captured > now + 60_000) return unknown("stale_source", now);
+  if (!Number.isFinite(checked) || !Number.isFinite(captured) || captured > checked || checked > now + 60_000 || now - captured > (s.light_version === LIGHT_WINDOW_VERSION ? LIGHT_FRESH : DAY) || captured > now + 60_000) return unknown("stale_source", now);
   const mirrors = snapshots.filter((entry) => entry.snapshot.collection_id === s.collection_id);
   for (const { tracker: t, snapshot: row } of mirrors) {
+    const light = row.light_version === LIGHT_WINDOW_VERSION;
     if (!UUID.test(t.id) || row.tracker_id !== t.id || !UUID.test(row.id)
-      || row.source !== "naver_shopping_results_collector" || row.checked_count !== 300
+      || row.source !== "naver_shopping_results_collector" || (!light && row.checked_count !== 300)
       || typeof row.collection_id !== "string" || !/^pw-chrome-[a-zA-Z0-9-]{1,140}$/u.test(row.collection_id)
       || row.evidence_collection_id !== row.collection_id || time(row.collected_at) !== captured
       || !Array.isArray(row.top_items) || row.top_items.length !== 5
       || signature(row.top_items) !== signature(s.top_items)) return unknown("evidence_unproven", now);
+    if (light) {
+      if (!provenLightRow(row, t, keyword, runs, now)) return unknown("evidence_unproven", now);
+      continue;
+    }
     const commits = terminals.filter((e) => e.tracker_id === t.id && e.collection_id === row.collection_id);
     if (commits.length !== 1) return unknown("evidence_unproven", now);
     const commit = commits[0];
@@ -159,7 +178,7 @@ export function createStoredRankCategoryLookup({ env = process.env, fetchImpl = 
         const timeout = new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error("source_timeout")); }, Math.max(1, stopAt - now())); });
         const reads = (async () => {
           const trackers = await read("naver_rank_trackers", {
-            select: "id,keyword,agency_code,snapshots:naver_rank_snapshots(id,tracker_id,checked_at,collected_at:item->>collectedAt,evidence_collection_id:item->>collectionId,checked_count,collection_id,source,top_items)",
+            select: "id,keyword,agency_code,snapshots:naver_rank_snapshots(id,tracker_id,checked_at,collected_at:item->>collectedAt,evidence_collection_id:item->>collectionId,light_version:item->lightWindow->>version,checked_count,collection_id,source,top_items)",
             agency_code: `eq.${scope.agencyCode}`, keyword: inValues(values), limit: String(MAX_TRACKERS + 1),
             "snapshots.order": "checked_at.desc,id.desc", "snapshots.limit": "1",
           }, MAX_TRACKERS);
@@ -170,7 +189,12 @@ export function createStoredRankCategoryLookup({ env = process.env, fetchImpl = 
           const collectionIds = [...new Set(trackers.flatMap((t) => (Array.isArray(t.snapshots) ? t.snapshots : []).map((s) => s.collection_id)).filter((v) => typeof v === "string" && /^pw-chrome-[a-zA-Z0-9-]{1,140}$/u.test(v)))];
           let terminals = [];
           let events = [];
-          if (collectionIds.length) {
+          let runs = [];
+          const lightIds = collectionIds.filter((id) => trackers.some((t) => t.snapshots.some((s) => s.collection_id === id && s.light_version === LIGHT_WINDOW_VERSION)));
+          if (lightIds.length) {
+            runs = await read("naver_shopping_light_runs", { select: "run_id,state,keyword,members,claimed_at,settled_at,collection_id,checked_count", collection_id: inValues(lightIds), state: "eq.done", limit: String(MAX_TRACKERS + 1) }, MAX_TRACKERS);
+          }
+          if (collectionIds.length > lightIds.length) {
             const columns = "event_id,event_type,occurred_at,tracker_id,agency_code,claim_id,cycle_id,run_id,group_fingerprint,collection_id,checked_count";
             terminals = await read("naver_shopping_scheduler_events", { select: columns, tracker_id: inValues(trackers.map((t) => t.id)), collection_id: inValues(collectionIds), agency_code: `eq.${scope.agencyCode}`, event_type: "eq.tracker_committed", limit: String(MAX_TRACKERS + 1) }, MAX_TRACKERS);
             if (terminals.some((e) => e.agency_code !== scope.agencyCode || !trackers.some((t) => t.id === e.tracker_id)
@@ -178,7 +202,7 @@ export function createStoredRankCategoryLookup({ env = process.env, fetchImpl = 
             const claims = [...new Set(terminals.map((e) => e.claim_id).filter((id) => UUID.test(id || "")))];
             if (claims.length) events = await read("naver_shopping_scheduler_events", { select: columns, claim_id: inValues(claims), or: `(agency_code.eq.${scope.agencyCode},and(event_type.eq.group_claimed,agency_code.is.null))`, event_type: "in.(tracker_claimed,group_claimed)", limit: String(MAX_TRACKERS * 2 + 1) }, MAX_TRACKERS * 2);
           }
-          return values.map((keyword) => ({ keyword, category: categoryFor(keyword, scope, trackers, terminals, events, now()) }));
+          return values.map((keyword) => ({ keyword, category: categoryFor(keyword, scope, trackers, terminals, events, runs, now()) }));
         })();
         return await Promise.race([reads, timeout]);
       } catch (error) {
@@ -189,7 +213,7 @@ export function createStoredRankCategoryLookup({ env = process.env, fetchImpl = 
     try {
       const value = await work;
       const successful = value.filter((r) => r.category.status !== "needs_confirmation");
-      const expiry = Math.min(now() + (successful.length === value.length ? 300_000 : 30_000), ...successful.map((r) => time(r.category.checkedAt) + DAY));
+      const expiry = Math.min(now() + (successful.length === value.length ? 300_000 : 30_000), ...successful.map((r) => time(r.category.checkedAt) + LIGHT_FRESH));
       if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
       cache.set(key, { value: structuredClone(value), expiresAt: expiry });
       return value;

@@ -18,9 +18,9 @@ const MAX_MESSAGE_BYTES = 24 * 1024 * 1024;
 // native exchange below the 35-minute server lease but above that bounded
 // visible-browser schedule.
 const RESPONSE_TIMEOUT_MS = 14 * 60_000;
-// 09:00/15:00 are customer-facing expectation windows. The internal catch-up
-// alarm is the continuous whole-site cycle: it idempotently makes every active
-// tracker due, then the bounded worker claims only the oldest remaining job.
+// 1.1.35: every trigger claims at most one due keyword (light collection). The
+// catch-up alarm no longer makes the whole site due; the server decides what is
+// due today, how deep to look and when the daily page budget is spent.
 const WHOLE_SITE_QUEUE_TRIGGERS = new Set(["manual", "rank-catch-up"]);
 const CHROME_RUN_TRIGGERS = new Set([
   "manual",
@@ -297,6 +297,7 @@ async function main() {
   });
   const summary = await runLocalShoppingWorker({
     provider,
+    collectionMode: "light",
     runtimeIdentity: identity,
     registerProgressSink(sink) {
       progressSink = typeof sink === "function" ? sink : null;

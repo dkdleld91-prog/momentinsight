@@ -1,3 +1,5 @@
+import { lightWaitingFrom } from "./light-plan.mjs";
+
 // 윈도우 수집 작업기가 "살아 있는데 서버에 거부당하고 있는" 상태만 골라내는 순수 판정기.
 // I/O 도 supabase 도 없다. 조회는 호출자가 하고 여기서는 두 신호로 판단만 한다.
 //
@@ -23,11 +25,11 @@
 
 // 게이트 상수의 관측자 쪽 사본. 원본(naver-shopping-local-worker.mjs)은 export 하지
 // 않는다 — scripts/check-release-baseline.mjs 와 scripts/check-server-contract.mjs 가
-// `const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.34";` 문자열을 그대로 검사하기 때문에
+// `const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.35";` 문자열을 그대로 검사하기 때문에
 // export 키워드를 붙이는 순간 두 릴리스 게이트가 깨진다. 사본이 낡는 위험은
 // scripts/rank-collection-stability.test.mjs 의 드리프트 가드가 원본 소스를 정규식으로
 // 파싱해 이 값과 대조하는 방식으로 막는다.
-export const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.34";
+export const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.35";
 
 // 서명이 이 창 안에 들어와 있어야 "아직 켜진 채 거부당하는 중"이라고 본다.
 // 30분 = HYBRID_WORKER_SILENCE_MINUTES(naver-rank-cron.mjs) 와 같은 길이로 맞춘다.
@@ -191,10 +193,24 @@ export function commitAgeMinutes(input = {}) {
 // 억제는 호출자(rank-collection-health.mjs)가 건다. 크론(naver-rank-cron.mjs)은 진척이 active
 // 일 때만 이 판정을 부르므로 "진척 없음"은 계속 SILENT 가 먼저 받는다.
 export function workerCommitStalledFromSignals(input = {}) {
-  const commitAge = commitAgeMinutes({
-    lastSuccessAt: input.lastSuccessAt,
-    lastCheckedAt: input.lastCheckedAt,
-    now: input.now,
-  });
-  return commitAge !== null && commitAge >= WORKER_COMMIT_STALL_MINUTES;
+  const gap = collectionGapMinutes(input);
+  return gap !== null && gap >= WORKER_COMMIT_STALL_MINUTES;
+}
+
+// 1.1.35 가벼운 수집(2026-12-30): 키워드마다 하루 1~2번만 재고 밤에는 열지 않으므로, 밤이나 오후에 커밋이 몇 시간 없는 것이 정상이다.
+// 그래서 멈춤은 '잴 차례가 된 추적이 여는 시간에 기다린 시간'과 '커밋이 없는 시간' 가운데 짧은 쪽으로 잰다.
+//   waitingSince — 지금 잴 차례이거나 사람이 부탁한 상품 추적 가운데 가장 오래 기다린 것. "" = 기다리는 것이 없음, null = 읽지 못함.
+//   커밋 기록이 아예 없으면(새로 켠 뒤 한 번도 성공하지 못함) 기다린 시간만으로 잰다.
+//   하루(25시간)가 넘도록 커밋이 하나도 없으면 차례와 상관없이 커밋 나이 그대로다(실패가 다음 날로 계속 밀리는 경우). 기다리는 것을 읽지 못해도 이것은 본다.
+// waitingSince 를 넘기지 않으면(undefined) 예전처럼 커밋 나이 그대로다.
+export const WORKER_COMMIT_DAY_MINUTES = 25 * 60;
+export function collectionGapMinutes(input = {}) {
+  const now = Number(input.now ?? Date.now());
+  const age = commitAgeMinutes({ lastSuccessAt: input.lastSuccessAt, lastCheckedAt: input.lastCheckedAt, now: input.now });
+  if (input.waitingSince === undefined || (age !== null && age >= WORKER_COMMIT_DAY_MINUTES)) return age;
+  if (input.waitingSince === null) return null;
+  const since = lightWaitingFrom(parsedInstant(input.waitingSince), now);
+  if (since === null) return age === null ? null : 0;
+  const waited = Math.max(0, Math.floor((now - since) / 60_000));
+  return age === null ? waited : Math.min(age, waited);
 }

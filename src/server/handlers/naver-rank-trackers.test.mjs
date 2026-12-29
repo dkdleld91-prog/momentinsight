@@ -184,7 +184,7 @@ test("product-rank status reduces an open circuit to a safe client summary", asy
 
 test("owner operations normalize control-plane evidence and derive release gates", async () => {
   const canaryTrackerId = "10000000-0000-4000-8000-000000000001";
-  const operations = await loadShoppingWorkerOperations({
+  const load = (oldestPendingAt, now = "2026-08-10T09:00:00.000Z") => loadShoppingWorkerOperations({
     supabaseAdmin: {
       async rpc(name) {
         assert.equal(name, "mi_get_naver_shopping_worker_operations");
@@ -196,7 +196,7 @@ test("owner operations normalize control-plane evidence and derive release gates
             pending_count: 5,
             lookup_pending_count: 2,
             tracker_pending_count: 3,
-            oldest_pending_at: "2026-08-10T08:40:00.000Z",
+            oldest_pending_at: oldestPendingAt,
             runtime_version: "1.0.48",
             runtime_fingerprint: "sha256:test",
             current_stage: "collecting",
@@ -219,7 +219,8 @@ test("owner operations normalize control-plane evidence and derive release gates
         };
       },
     },
-  }, Date.parse("2026-08-10T09:00:00.000Z"));
+  }, Date.parse(now));
+  const operations = await load("2026-08-09T23:00:00.000Z");
 
   assert.equal(operations.available, true);
   assert.equal(operations.queue.pendingCount, 5);
@@ -231,6 +232,35 @@ test("owner operations normalize control-plane evidence and derive release gates
   assert.equal(operations.controls.canRunCanary, true);
   assert.equal(operations.controls.canaryTrackerId, canaryTrackerId);
   assert.deepEqual(operations.alerts.map((alert) => alert.code).sort(), ["queue_delayed", "runtime_mismatch"]);
+  // 오후 1시 반(여는 시간으로 5시간 반)까지 못 잰 것은 차례를 기다리는 것이고, 밤에는 재지 않으므로 밀린 것이 아니다.
+  const codes = async (...args) => (await load(...args)).alerts.map((alert) => alert.code);
+  assert.equal((await codes("2026-08-09T23:00:00.000Z", "2026-08-10T04:30:00.000Z")).includes("queue_delayed"), false);
+  assert.equal((await codes("2026-08-09T23:00:00.000Z", "2026-08-10T16:00:00.000Z")).includes("queue_delayed"), false);
+  assert.equal((await codes(null)).includes("queue_delayed"), false);
+});
+
+test("operations show today's light collection: pages, runs and the version of the machine that last called", async () => {
+  const table = { naver_shopping_worker_coordination: { data: { light_seen: {
+    mac: { role: "standby", version: "1.1.35", fingerprint: "b".repeat(64), at: "2027-01-05T00:20:00Z" },
+    pc: { role: "primary", version: "1.1.35", fingerprint: "a".repeat(64), at: "2027-01-05T00:10:00Z" },
+  }, light_halted_at: null, light_pause_until: "2027-01-05T03:00:00Z" }, error: null },
+  naver_shopping_light_runs: { data: [{ state: "done", opened_pages: 2 }, { state: "failed", opened_pages: 1 }, { state: "open", opened_pages: 1 }], error: null } };
+  const asked = [];
+  const from = (name) => { const query = { then: (done) => Promise.resolve(table[name]).then(done), maybeSingle: () => Promise.resolve(table[name]) }; for (const key of ["select", "limit"]) query[key] = () => query; query.eq = (...args) => { asked.push([name, ...args]); return query; }; return query; };
+  const rpc = async () => ({ data: { circuit_state: "closed", runtime_version: null }, error: null });
+  const read = () => loadShoppingWorkerOperations({ supabaseAdmin: { rpc, from } }, Date.parse("2027-01-05T00:30:00Z"));
+  const made = await read();
+  assert.deepEqual([made.light.pagesToday, made.light.pageCap, made.light.doneToday, made.light.failedToday, made.light.running, made.light.pauseUntil], [4, 160, 1, 1, true, "2027-01-05T03:00:00.000Z"]);
+  assert.deepEqual([made.runtime.version, made.runtime.fingerprint, made.runtime.versionMatches], ["1.1.35", "a".repeat(64), true]);
+  assert.ok(asked.some((one) => one[0] === "naver_shopping_light_runs" && one[1] === "run_day" && one[2] === "2027-01-05"));
+  assert.deepEqual(made.alerts.map((alert) => alert.code).filter((code) => /refused|budget/u.test(code)), []);
+  table.naver_shopping_worker_coordination.data.light_seen.pc.refused = true;
+  table.naver_shopping_light_runs.data.push({ state: "done", opened_pages: 146 });
+  assert.deepEqual((await read()).alerts.map((alert) => alert.code).filter((code) => /refused|budget/u.test(code)), ["runtime_refused", "page_budget"]);
+  // 이 표를 못 읽어도 나머지 상태는 보여 준다.
+  table.naver_shopping_light_runs = { data: null, error: { message: "relation does not exist" } };
+  const partial = await read();
+  assert.deepEqual([partial.available, partial.light], [true, null]);
 });
 
 // 2026-09-13 서버 안정화: 목록 상세 다섯 단계는 차례가 아니라 동시에 읽는다. 스냅샷 조회는
@@ -297,7 +327,7 @@ test("candidate readiness remains informational while activation stays canonical
         return {
           data: {
             circuit_state: "closed",
-            runtime_version: "1.1.34",
+            runtime_version: "1.1.35",
             runtime_fingerprint: "a".repeat(64),
             last_checked_count: 300,
             last_source: "naver_shopping_results_collector",
@@ -324,7 +354,7 @@ test("candidate cadence fails closed when database eligibility is missing or mal
           return {
             data: {
               circuit_state: "closed",
-              runtime_version: "1.1.34",
+              runtime_version: "1.1.35",
               runtime_fingerprint: "b".repeat(64),
               last_checked_count: 300,
               last_source: "naver_shopping_results_collector",
@@ -1332,12 +1362,12 @@ test("hybrid page sync leaves due rows queued for the signed Mac worker", async 
   assert.equal(body.remoteWakeRequested, true);
   assert.equal(body.summary.checked, 0);
   assert.equal(body.summary.remaining, 2);
-  assert.match(body.message, /중앙 Chrome 300위 갱신 대기 2건/u);
+  assert.match(body.message, /차례를 기다리는 키워드가 2개/u);
   assert.equal(updateCalled, false);
   assert.deepEqual(wakeSources, ["tracker-sync-due"]);
 });
 
-test("hybrid full refresh is account-scoped, wake-only, and preserves cycle state on repeated clicks", async () => {
+test("없앤 전체 갱신: 예전 화면에서 눌러도 기기를 깨우지 않고 아무 줄도 바꾸지 않는다", async () => {
   const teamCode = "mml93-t01";
   const now = Date.now();
   const trackers = [
@@ -1420,8 +1450,9 @@ test("hybrid full refresh is account-scoped, wake-only, and preserves cycle stat
   assert.equal(secondResponse.status, 200);
   assert.equal(firstBody.ok, true);
   assert.equal(secondBody.ok, true);
-  assert.equal(firstBody.remoteWakeRequested, true);
-  assert.equal(secondBody.remoteWakeRequested, true);
+  assert.equal(firstBody.remoteWakeRequested, false);
+  assert.equal(secondBody.remoteWakeRequested, false);
+  assert.match(firstBody.message, /300위까지 보기/u);
   assert.deepEqual(firstBody.summary, {
     total: 3, queued: 0, alreadyQueued: 2, alreadyProcessing: 1,
   });
@@ -1429,7 +1460,7 @@ test("hybrid full refresh is account-scoped, wake-only, and preserves cycle stat
     total: 3, queued: 0, alreadyQueued: 2, alreadyProcessing: 1,
   });
   assert.equal(calls.length, 2);
-  assert.deepEqual(wakeSources, ["tracker-refresh-all", "tracker-refresh-all"]);
+  assert.deepEqual(wakeSources, []);
   for (const call of calls) {
     assert.deepEqual(call.filters.find((filter) => filter[0] === "in"), ["in", "agency_code", [teamCode]]);
     assert.deepEqual(call.filters.find((filter) => filter[1] === "status"), ["eq", "status", "active"]);
@@ -1437,7 +1468,7 @@ test("hybrid full refresh is account-scoped, wake-only, and preserves cycle stat
   assert.deepEqual(trackers, before);
 });
 
-test("wake-only full refresh keeps owner, operator, and client tenant scopes isolated", async () => {
+test("없앤 전체 갱신: 대표 · 운영팀 · 광고주 모두 자기 계정만 읽는다", async () => {
   const previousAdminCode = process.env.MI_RANK_ADMIN_CODE;
   const previousLegacyCodes = process.env.MI_LEGACY_AGENCY_CODES;
   process.env.MI_RANK_ADMIN_CODE = "owner-wake-only-code";
@@ -1535,7 +1566,7 @@ test("wake-only full refresh keeps owner, operator, and client tenant scopes iso
       assert.equal(response.status, 200, item.label);
       assert.equal(body.summary.total, 1, item.label);
       assert.deepEqual(seenScopes, [[item.agencyCode]], item.label);
-      assert.deepEqual(wakeSources, ["tracker-refresh-all"], item.label);
+      assert.deepEqual(wakeSources, [], item.label);
     }
   } finally {
     if (previousAdminCode === undefined) delete process.env.MI_RANK_ADMIN_CODE;
@@ -1545,7 +1576,7 @@ test("wake-only full refresh keeps owner, operator, and client tenant scopes iso
   }
 });
 
-test("manual hybrid refresh wakes once without changing order, processing, or quarantine", async () => {
+test("[300위까지 보기]: 표시만 남기고 순서 · 작업 중 · 격리는 그대로 두며 기기를 한 번 깨운다", async () => {
   const teamCode = "mml93-t01";
   const now = Date.now();
   const tracker = trackerRow({
@@ -1559,9 +1590,11 @@ test("manual hybrid refresh wakes once without changing order, processing, or qu
   const rows = [tracker, outside];
   const before = structuredClone(rows);
   const wakeSources = [];
+  const asked = [];
   const ctx = {
     supabaseAdmin: {
       async rpc(name, args) {
+        if (name === "mi_request_naver_shopping_light_check") { asked.push(args); return { data: "queued", error: null }; }
         assert.equal(name, "mi_request_naver_shopping_worker_wake");
         wakeSources.push(args.p_source);
         return { data: true, error: null };
@@ -1581,11 +1614,17 @@ test("manual hybrid refresh wakes once without changing order, processing, or qu
           };
           return query;
         }
+        if (table === "naver_shopping_worker_coordination") {
+          const query = { select() { return query; }, eq() { return query; }, async maybeSingle() { return { data: { circuit_state: "closed", light_day: null, light_requests: 0 }, error: null }; } };
+          return query;
+        }
         assert.equal(table, TRACKERS);
         const filters = [];
         const query = {
           select() { return query; },
-          update() { throw new Error("manual_refresh_must_not_update_tracker"); },
+          update() { throw new Error("추적 줄은 DB 함수만 고친다"); },
+          not() { filters.push((row) => row.light_requested_at); return query; },
+          limit() { return query; },
           insert() { throw new Error("manual_refresh_must_not_insert"); },
           eq(column, value) {
             filters.push((row) => row[column] === value);
@@ -1621,12 +1660,11 @@ test("manual hybrid refresh wakes once without changing order, processing, or qu
   assert.equal(body.queuedForLocalWorker, true);
   assert.equal(body.remoteWakeRequested, true);
   assert.equal(body.errorCode, "SHOPPING_RANK_OUTSIDE_VERIFIED_WINDOW");
-  assert.equal(
-    body.message,
-    "중앙 Chrome 자동 순환을 깨웠습니다. 기존 순서와 격리 시각을 유지하며 차례가 되면 300위까지 갱신합니다.",
-  );
+  assert.equal(body.deepCheck, "queued");
+  assert.match(body.message, /^300위까지 보기를 요청했습니다/u);
   assert.equal(body.tracker.nextCheckAt, before[0].next_check_at);
   assert.deepEqual(wakeSources, ["tracker-check"]);
+  assert.deepEqual(asked, [{ p_tracker_id: tracker.id, p_request_cap: 10 }]);
   assert.deepEqual(rows, before);
 
   const forbidden = await withShoppingHybrid(() => handleRankTrackersRequest(

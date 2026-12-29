@@ -1,17 +1,20 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { signLocalWorkerRequest } from "../src/server/local-worker-auth.mjs";
 import {
   LOCAL_WORKER_BODY_MAX_BYTES,
   LOCAL_WORKER_ENDPOINT_PATH,
+  LOCAL_WORKER_ORGANIC_LIMIT,
   localWorkerRankRequest,
   sanitizeCollectionErrorDetail,
   validateLocalWorkerJob,
   validateStrictLocalWorkerWindow,
 } from "../src/server/naver-shopping/local-worker-contract.mjs";
+import { SCHEMA_VERSION } from "../tools/naver-shopping-rank-collector/src/contract.mjs";
 import {
   createPlaywrightProvider,
   defaultNaverShoppingProfileDir,
@@ -22,6 +25,8 @@ const DEFAULT_API_ORIGIN = "https://insight.momentlabs.co.kr";
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_SUBMIT_TIMEOUT_MS = 120_000;
 const DEFAULT_LOCK_STALE_MS = 8 * 60 * 60_000;
+// 한 묶음은 길어야 15분이다. 이보다 짧게 두면 아직 재고 있는 자기 자신의 자물쇠를 다음 실행이 빼앗을 수 있다.
+const MIN_LOCK_STALE_MS = 30 * 60_000;
 const LOCK_INITIALIZATION_GRACE_MS = 60_000;
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   "https://insight.momentlabs.co.kr",
@@ -161,7 +166,7 @@ const SECURITY_FAILURE_CODES = new Set([
   "naver_verification_required",
   "naver_network_restricted",
 ]);
-const EXPECTED_RUNTIME_VERSION = "1.1.34";
+const EXPECTED_RUNTIME_VERSION = "1.1.35";
 const WORKER_RUN_TRIGGERS = new Set([
   "manual",
   "rank-catch-up",
@@ -520,7 +525,7 @@ function safeFailureCode(error) {
 
 async function signedWorkerAction(endpoint, secret, payload, options = {}) {
   const rawBody = JSON.stringify(payload);
-  if (payload?.action === "submit"
+  if (["submit", "light-read"].includes(payload?.action)
     && Buffer.byteLength(rawBody, "utf8") > LOCAL_WORKER_BODY_MAX_BYTES) {
     const error = new Error("local_worker_submit_body_too_large");
     error.code = "local_worker_submit_body_too_large";
@@ -601,7 +606,7 @@ async function lockState(lockPath, options = {}) {
   const pid = Number(owner?.pid);
   const hasValidOwnerPid = Number.isSafeInteger(pid) && pid > 1;
   const alive = processAlive(pid, options.killImpl);
-  const staleMs = boundedInteger(options.staleMs, DEFAULT_LOCK_STALE_MS, 60_000, 24 * 60 * 60_000);
+  const staleMs = boundedInteger(options.staleMs, DEFAULT_LOCK_STALE_MS, MIN_LOCK_STALE_MS, 24 * 60 * 60_000);
   return {
     owner,
     ageMs,
@@ -667,6 +672,164 @@ export async function acquireWorkerLock(lockPath, options = {}) {
   };
 }
 
+// ── 1.1.35 가벼운 수집 ──
+// 한 번 깨어나면 키워드 하나만 잰다. 이 코드는 묻고 따르기만 한다: 시작해도 되는지 · 이 쪽을 열어도 되는지 · 다 봤는지를 서버가 답하고,
+// 답이 없으면 열지 않는다. 어떤 오류든 거기서 끝내고 다시 열지 않는다.
+const LIGHT_RETRY_WAITS_MS = [0, 2_000, 10_000, 30_000];
+const LIGHT_REQUEST_TIMEOUT_MS = 14 * 60_000;
+const LIGHT_FAILURE_CODE_PATTERN = /^light_[a-z0-9_:-]{2,70}$/u;
+
+// 아직 서버에 알리지 못한 일을 적어 두는 쪽지. 쪽을 열기 전에 '열었는데 못 봤다'(light_page_unseen)고 먼저 적고, 읽고 나서야 '읽었다'로 바꾼다.
+// 그래서 여는 그 순간 꺼지거나 디스크가 차서 고쳐 적지 못해도, 다음에 켜졌을 때 '보안 확인이었을 수 있다'고 알려 사람이 볼 때까지 멈춘다.
+// 알리기 전에는 한 쪽도 열지 않는다.
+export function lightNote(filePath) {
+  return {
+    async read() {
+      let text;
+      try {
+        text = await fs.readFile(filePath, "utf8");
+      } catch (error) {
+        if (error?.code === "ENOENT") return null;
+        throw new Error("local_worker_light_note_unreadable");
+      }
+      try {
+        const value = JSON.parse(text);
+        if (UUID_PATTERN.test(value?.runId) && UUID_PATTERN.test(value?.laneToken) && typeof value?.errorCode === "string") return value;
+      } catch {
+        // 아래에서 깨진 쪽지로 다룬다.
+      }
+      return { runId: crypto.randomUUID(), laneToken: crypto.randomUUID(), errorCode: "light_run_interrupted" };
+    },
+    async write(value) {
+      try {
+        await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+        const temporary = `${filePath}.${process.pid}.tmp`;
+        await fs.writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+        await fs.rename(temporary, filePath);
+      } catch {
+        throw new Error("local_worker_light_note_unwritable");
+      }
+    },
+    async clear() {
+      await fs.rm(filePath, { force: true }).catch(() => {});
+    },
+  };
+}
+
+function lightFailureCode(error) {
+  const code = String(error?.code || error?.message || "").trim().toLowerCase();
+  return LIGHT_FAILURE_CODE_PATTERN.test(code) ? code : safeFailureCode(error);
+}
+
+async function runLightCollection({ env, log, action, lanePayload, workerRole, provider, ...options }) {
+  const now = () => options.nowMs?.() ?? Date.now();
+  const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const summary = { status: "completed", claimed: 0, submitted: 0, failed: 0, releaseFailed: 0, atomicSuccesses: 0 };
+  if (typeof provider?.collectLight !== "function") throw new Error("local_worker_light_provider_missing");
+  const note = lightNote(String(env.MI_NAVER_SHOPPING_LIGHT_NOTE_PATH || path.join(os.homedir(), ".moment-insight", "naver-shopping-light-note.json")));
+  // 네 요청 모두 같은 것을 다시 보내도 한 번만 처리된다(묶음 번호 · 허락 번호 · 자료 번호로 가른다). 그래서 답이 끊기면 다시 묻는다.
+  const ask = async (payload) => {
+    let failure;
+    for (const wait of LIGHT_RETRY_WAITS_MS) {
+      if (wait) await sleep(wait);
+      try {
+        return await action({ ...lanePayload, ...payload });
+      } catch (error) {
+        failure = error;
+        if (Number(error?.status) >= 400 && Number(error?.status) < 500) break;
+      }
+    }
+    // 우리 서버까지 닿지 못한 것은 네이버 화면을 못 읽은 것과 다르다.
+    if (!failure?.status && !/^local_worker_/u.test(String(failure?.code || failure?.message || ""))) throw new Error("local_worker_server_unreachable");
+    throw failure;
+  };
+  const halted = (errorCode) => {
+    if (SECURITY_FAILURE_CODES.has(errorCode.split(":", 1)[0])) summary.haltedCode = errorCode.split(":", 1)[0];
+  };
+
+  const left = await note.read();
+  if (left) {
+    const { runId, laneToken, errorCode } = left;
+    try {
+      await ask({ action: "light-fail", runId, laneToken, errorCode });
+      await note.clear();
+      log(`local_worker_light_note_reported:${errorCode}`);
+    } catch (error) {
+      summary.status = "control_plane_failed";
+      log(`local_worker_light_note_unreported:${safeFailureCode(error)}`);
+    }
+    summary.failed = 1;
+    halted(errorCode);
+    return summary;
+  }
+
+  const job = await ask({ action: "light-begin", workerRole });
+  if (job.status !== "claimed") {
+    summary.status = "idle";
+    summary.lightReason = String(job.reason || "unknown");
+    return summary;
+  }
+  summary.claimed = 1;
+  const { runId, laneToken } = lanePayload;
+  try {
+    const request = {
+      schemaVersion: SCHEMA_VERSION,
+      keyword: String(job.keyword || ""),
+      limit: LOCAL_WORKER_ORGANIC_LIMIT,
+      sort: "relevance",
+      rankPolicy: "organic_only",
+      deadlineAt: new Date(Math.min(now() + LIGHT_REQUEST_TIMEOUT_MS, Date.parse(job.leaseUntil) - 60_000)).toISOString(),
+    };
+    let saved = 0;
+    const window = await provider.collectLight(request, {
+      depth: job.depth,
+      async openPage(page) {
+        await note.write({ runId, laneToken, errorCode: "light_page_unseen", page });
+        const answer = await ask({ action: "light-open", page, openToken: crypto.randomUUID() });
+        if (answer.allowed !== true) throw new Error(`light_page_denied:${String(answer.reason || "unknown")}`);
+      },
+      async readPage(soFar) {
+        await note.write({ runId, laneToken, errorCode: "light_run_interrupted", page: soFar.lightWindow.pages });
+        const answer = await ask({ action: "light-read", window: soFar });
+        if (answer.done === true) {
+          saved = answer.already === true ? 1 : Number(answer.committed || 0);
+          return true;
+        }
+        if (answer.done === false && answer.next === true) return false;
+        throw new Error(String(answer.code || "local_worker_light_answer_invalid"));
+      },
+    });
+    await note.clear();
+    summary.submitted = 1;
+    summary.atomicSuccesses = saved > 0 ? 1 : 0; // 모두 '한 번 더 보기'로 끝났으면 저장한 것이 없다
+    summary.lightPages = window.lightWindow.pages;
+  } catch (error) {
+    const errorCode = lightFailureCode(error);
+    summary.failed = 1;
+    halted(errorCode);
+    log(`local_worker_light_failed:${errorCode}`);
+    const errorDetail = sanitizeCollectionErrorDetail(error?.errorDetail, { keyword: job.keyword });
+    if (errorDetail) log(`local_worker_collection_error_detail:${errorDetail}`);
+    const evidence = boundedFailureEvidence(error?.evidence);
+    try {
+      // 먼저 적고 알린다. 알리지 못하면 쪽지가 남아 다음에 켜졌을 때 이것부터 알린다.
+      await note.write({ runId, laneToken, errorCode }).catch((noteError) => log(safeFailureCode(noteError)));
+      await ask({
+        action: "light-fail",
+        errorCode,
+        keyword: job.keyword,
+        ...(evidence ? { evidence } : {}),
+        ...(errorDetail ? { errorDetail } : {}),
+      });
+      await note.clear();
+    } catch (reportError) {
+      summary.status = "control_plane_failed";
+      log(`local_worker_light_unreported:${safeFailureCode(reportError)}`);
+    }
+  }
+  return summary;
+}
+
 export async function runLocalShoppingWorker(options = {}) {
   const env = options.env || process.env;
   const log = options.log || (() => {});
@@ -714,7 +877,7 @@ export async function runLocalShoppingWorker(options = {}) {
     staleMs: boundedInteger(
       env.MI_NAVER_SHOPPING_LOCAL_WORKER_LOCK_STALE_MS,
       DEFAULT_LOCK_STALE_MS,
-      60_000,
+      MIN_LOCK_STALE_MS,
       24 * 60 * 60_000,
     ),
   });
@@ -733,7 +896,7 @@ export async function runLocalShoppingWorker(options = {}) {
     fetchImpl: options.fetchImpl,
     nowMs: options.nowMs,
     randomUUID: options.randomUUID,
-    timeoutMs: payload?.action === "submit"
+    timeoutMs: ["submit", "light-read"].includes(payload?.action)
       ? boundedInteger(
         env.MI_NAVER_SHOPPING_LOCAL_WORKER_SUBMIT_TIMEOUT_MS,
         DEFAULT_SUBMIT_TIMEOUT_MS,
@@ -747,6 +910,15 @@ export async function runLocalShoppingWorker(options = {}) {
         120_000,
       ),
   });
+  // 1.1.35: 순위 기기(native host)는 늘 가벼운 수집으로 부른다. 아래 예전 300위 방식은 서버가 일을 내주지 않고, 시험과 되돌리기를 위해서만 남아 있다.
+  if (options.collectionMode === "light") {
+    try {
+      return await runLightCollection({ ...options, env, log, action, lanePayload, workerRole: workerIdentity.workerRole });
+    } finally {
+      await options.provider?.close?.().catch(() => {});
+      await releaseLock();
+    }
+  }
   let progressJob = null;
   const reportProgress = (stage, page, job = progressJob) => action({
     action: "progress",

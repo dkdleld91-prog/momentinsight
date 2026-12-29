@@ -14,13 +14,17 @@ import {
   rankKeywordGroupSnapshotArgs,
 } from "../rank-capacity.mjs";
 import {
+  WORKER_COMMIT_DAY_MINUTES,
   WORKER_COMMIT_STALL_MINUTES,
+  collectionGapMinutes,
   commitAgeMinutes,
   heartbeatAgeMinutes as heartbeatAgeMinutesFromStamps,
   latestCommitInstant,
   workerCommitStalledFromSignals,
   workerOutdatedFromSignals,
 } from "../naver-shopping/worker-runtime-expectation.mjs";
+import { oldestWaitingProduct, waitingAfterPause } from "../naver-shopping/collection-waiting.mjs";
+import { lightWaitingFrom } from "../naver-shopping/light-plan.mjs";
 
 const CACHE_TTL_MS = 60_000;
 // 실패 응답도 짧게 캐시한다. 성공만 캐시하면 Supabase 장애 중 무인증 요청 1건마다
@@ -46,7 +50,10 @@ const WORKER_NONCE_TABLE = "naver_shopping_worker_nonces";
 const DELIBERATE_CIRCUIT_REASONS = new Set(["manual_stop", "manual_canary"]);
 // 자동 복구 종료 후 사람 판단이 필요한 상태다. 정상은 아니므로 ok는 false 지만,
 // Chrome 재기동으로 풀 수 없으므로 queue/worker/commit 복구 신호는 억제한다.
-const MANUAL_RECOVERY_CIRCUIT_REASON = "transient_recovery_manual_required";
+// 1.1.35(2026-12-30): 네이버 보안 확인(security_block)이나 읽을 수 없는 쪽(unreadable_page)을 한 번이라도 만나거나,
+// 쪽을 열어 둔 기기가 답하지 않으면(device_lost — 그 기기가 돌아와 괜찮았다고 알리면 저절로 풀린다)
+// 스스로 다시 켜지 않는다. 대표가 [테스트 1건 검증]을 눌러야 풀린다. Chrome 을 다시 열어도 풀리지 않는다.
+const MANUAL_RECOVERY_CIRCUIT_REASONS = new Set(["transient_recovery_manual_required", "security_block", "probe_security_block", "unreadable_page", "device_lost", "light_probe_failed", "release_check"]);
 // 2026-10-16(B안, Supabase 로그 저장량 167%): 캐시 미스 1회의 재료 12개를 이 읽기 전용 RPC
 // 1건으로 받는다(supabase/migrations/20261017100000_rank_collection_health_snapshot.sql).
 // RPC 가 없거나 오류이거나 응답 모양이 틀리면 아래 개별 조회 12건(separateObservations)이
@@ -63,13 +70,14 @@ const SNAPSHOT_TRANSIENT_RETRY_MS = 60_000;
 // RPC 1건의 시간 상한. 느리게 실패하는 RPC 를 기다린 뒤에야 개별 조회가 시작되므로, 상한이 없으면
 // 그 시간이 응답에 그대로 더해진다(워치독 curl 15초·verify-live 20초). 넘으면 끊고 개별 조회로 간다.
 const SNAPSHOT_RPC_TIMEOUT_MS = 2_500;
-// 스냅샷 coordination 객체가 반드시 가져야 하는 칸. 개별 조회의 select 와 같은 5칸이다.
+// 스냅샷 coordination 객체가 반드시 가져야 하는 칸. 개별 조회의 select 와 같은 6칸이다(1.1.35 에 쉬는 때를 더했다).
 const COORDINATION_SNAPSHOT_COLUMNS = Object.freeze([
   "circuit_state",
   "circuit_reason",
   "cooldown_until",
   "primary_seen_at",
   "last_success_at",
+  "light_pause_until",
 ]);
 
 // ready.mjs 와 같은 모양의 인프로세스 캐시. 10분 주기 워치독 폴링을 흡수한다(CDN 은 위
@@ -250,7 +258,10 @@ export function rankCollectionHealthBody(input = {}) {
   // 훈련 3 에서 16:45:49 유한 창 커밋 뒤에도 ok:false 가 16:56 까지 남았던 것을 막는다.
   // productLastCheckedAt 은 핸들러가 위 lanes 의 상품 레인과 같은 조회 결과를 넘긴다(왕복 추가 없음).
   // 넘기지 않으면(옛 호출 모양) 예전처럼 last_success_at 만 본다.
-  const commitSignals = { lastSuccessAt: input.lastSuccessAt, lastCheckedAt: input.productLastCheckedAt, now };
+  // 2026-12-30(1.1.35): 멈춤 두 축(commitStalled·commitGapOver*)은 '잴 차례가 됐는데 커밋이 없는 시간'으로 잰다.
+  // lastCommitAgeMinutes 는 사실값 그대로다(밤에는 몇 시간이 정상).
+  const commitSignals = { lastSuccessAt: input.lastSuccessAt, lastCheckedAt: input.productLastCheckedAt, waitingSince: input.productWaitingSince, now };
+  const collectionGap = collectionGapMinutes(commitSignals);
   const lastCommitAgeMinutes = commitAgeMinutes(commitSignals);
   const commitStalled = !recoverySuppressed && activeProduct > 0 && workerCommitStalledFromSignals(commitSignals);
   // 멈춤 단계는 recoverySuppressed 로 누르지 않는다(위 COMMIT_GAP_TIERS 주석). 활성 추적기 수를 못 읽어
@@ -259,7 +270,7 @@ export function rankCollectionHealthBody(input = {}) {
   const commitGapCounts = activeProduct > 0 || input.activeProductKnown === false;
   const commitGaps = Object.fromEntries(COMMIT_GAP_TIERS.map(([key, minutes]) => [
     key,
-    commitGapCounts && lastCommitAgeMinutes !== null && lastCommitAgeMinutes >= minutes,
+    commitGapCounts && collectionGap !== null && collectionGap >= minutes,
   ]));
   const pauseKind = PAUSE_KINDS.has(input.pauseKind) ? input.pauseKind : "unknown";
   // 레인별 표면. 이력이 없는 레인(lastCheckedAt=0)은 최악-레인 후보에서 빠지는 것과 같은
@@ -354,7 +365,7 @@ export function deliberateWorkerStopFromRow(row, now) {
 
 export function workerRecoverySuppressedFromRow(row, now) {
   return deliberateWorkerStopFromRow(row, now)
-    || String(row?.circuit_reason || "").trim().toLowerCase() === MANUAL_RECOVERY_CIRCUIT_REASON;
+    || MANUAL_RECOVERY_CIRCUIT_REASONS.has(String(row?.circuit_reason || "").trim().toLowerCase());
 }
 
 // 멈춘 까닭을 한 낱말로만 낸다(2026-12-23). 판정 재료는 위 두 함수와 같은 두 칸(cooldown_until·
@@ -363,7 +374,7 @@ export function workerRecoverySuppressedFromRow(row, now) {
 export function workerPauseKindFromRow(row, now) {
   if (!row) return "unknown";
   const reason = String(row.circuit_reason || "").trim().toLowerCase();
-  if (reason === MANUAL_RECOVERY_CIRCUIT_REASON) return "recovery";
+  if (MANUAL_RECOVERY_CIRCUIT_REASONS.has(reason)) return "recovery";
   if (DELIBERATE_CIRCUIT_REASONS.has(reason)) return "manual";
   return deliberateWorkerStopFromRow(row, now) ? "cooldown" : "none";
 }
@@ -378,12 +389,20 @@ export function workerControlHealthyFromRow(row, now) {
 // 늦추지 않게 하려는 것이다. 경계가 이미 지났거나 커밋 기록을 읽지 못하면 기본값 그대로다.
 // 세 번째 인자(상품 MAX(last_checked_at), 1.1.34)를 넘기지 않으면 1.1.33 과 같다. 본문의 커밋 축과
 // 같은 latestCommitInstant 를 쓰므로 now+2분을 넘게 앞선 값은 경계를 밀지 못한다.
-export function rankHealthCacheExpiresAt(now, lastSuccessAt, productLastCheckedAt = "") {
+// 1.1.35: 멈춤이 되는 경계는 둘이다 — 기다린 지 45분, 커밋이 없는 지 25시간. 먼저 오는 쪽에서 캐시를 끝낸다.
+export function rankHealthCacheExpiresAt(now, lastSuccessAt, productLastCheckedAt = "", productWaitingSince = undefined) {
   const ttlExpiry = now + CACHE_TTL_MS;
   const committedAt = latestCommitInstant({ lastSuccessAt, lastCheckedAt: productLastCheckedAt, now });
-  if (committedAt === null) return ttlExpiry;
-  const stallAt = committedAt + WORKER_COMMIT_STALL_MINUTES * 60_000;
-  return stallAt > now ? Math.min(ttlExpiry, stallAt) : ttlExpiry;
+  const stall = WORKER_COMMIT_STALL_MINUTES * 60_000;
+  const edges = [];
+  if (productWaitingSince === undefined) {
+    if (committedAt !== null) edges.push(committedAt + stall);
+  } else {
+    const waiting = lightWaitingFrom(Date.parse(productWaitingSince || ""), now);
+    if (waiting !== null) edges.push(Math.max(committedAt ?? 0, waiting) + stall);
+    if (committedAt !== null) edges.push(committedAt + WORKER_COMMIT_DAY_MINUTES * 60_000);
+  }
+  return Math.min(ttlExpiry, ...edges.filter((edge) => edge > now));
 }
 
 // 코디네이션 관측의 안전값. 읽지 못했을 때는 여기에 reliable=false 만 덮어 낸다.
@@ -394,6 +413,7 @@ const EMPTY_COORDINATION_OBSERVATION = Object.freeze({
   pauseKind: "unknown",
   primarySeenAt: "",
   lastSuccessAt: "",
+  lightPauseUntil: "",
   reliable: true,
 });
 
@@ -414,6 +434,7 @@ function coordinationObservationFromRow(data, now, fullObservation) {
     pauseKind: workerPauseKindFromRow(data, now),
     primarySeenAt: String(data.primary_seen_at || ""),
     lastSuccessAt: String(data.last_success_at || ""),
+    lightPauseUntil: String(data.light_pause_until || ""),
     reliable: fullObservation,
   };
 }
@@ -439,7 +460,7 @@ async function deliberateWorkerStop(ctx, now) {
     let fullObservation = true;
     let { data, error } = await ctx.supabaseAdmin
       .from(WORKER_COORDINATION_TABLE)
-      .select("circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at")
+      .select("circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at, light_pause_until")
       .eq("lane_key", "global")
       .maybeSingle();
     if (error && /circuit_state|circuit_reason|schema cache|does not exist/i.test(error.message || "")) {
@@ -547,6 +568,7 @@ async function separateObservations(ctx, now, cutoffIso, stuckCutoffIso) {
   const [
     productLatest,
     placeLatest,
+    productWaitingSince,
     productOverdue,
     placeOverdue,
     coordination,
@@ -560,6 +582,7 @@ async function separateObservations(ctx, now, cutoffIso, stuckCutoffIso) {
   ] = await Promise.all([
     latestCheckedAt(ctx, RANK_TABLES[0]),
     latestCheckedAt(ctx, RANK_TABLES[1]),
+    oldestWaitingProduct(ctx, now),
     hasOverdueActive(ctx, RANK_TABLES[0], cutoffIso),
     hasOverdueActive(ctx, RANK_TABLES[1], cutoffIso),
     deliberateWorkerStop(ctx, now),
@@ -587,6 +610,7 @@ async function separateObservations(ctx, now, cutoffIso, stuckCutoffIso) {
   return {
     productLatest,
     placeLatest,
+    productWaitingSince,
     productOverdue,
     placeOverdue,
     coordination,
@@ -626,7 +650,7 @@ function snapshotCount(value) {
 }
 
 // coordination 칸. null 은 global 행 없음이라 개별 조회와 같은 reliable=false 다. 객체는 개별
-// 조회의 select 5칸을 모두 가져야 하고, 판정은 같은 coordinationObservationFromRow 가 한다.
+// 조회의 select 6칸을 모두 가져야 하고, 판정은 같은 coordinationObservationFromRow 가 한다.
 function snapshotCoordination(value, now) {
   if (value === null) return coordinationObservationFromRow(null, now, true);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -693,6 +717,7 @@ async function snapshotObservations(ctx, now, cutoffIso, stuckCutoffIso) {
       p_never_found_min_checks: RANK_NEVER_FOUND_MIN_CHECKS,
       p_place_partial_min_retries: RANK_PLACE_PARTIAL_MIN_RETRIES,
       ...rankKeywordGroupSnapshotArgs(),
+      p_now: new Date(now).toISOString(),
     }).abortSignal(AbortSignal.timeout(SNAPSHOT_RPC_TIMEOUT_MS));
     if (result?.error) {
       if (snapshotRpcMissing(result)) deferSnapshotRpc(now, "missing", result);
@@ -721,6 +746,8 @@ function snapshotObservationsFromData(data, now) {
   const observed = {
     productLatest: snapshotTimestamp(data.product_latest_checked_at),
     placeLatest: snapshotTimestamp(data.place_latest_checked_at),
+    // 1.1.35 에 더한 칸. 옛 함수(칸 없음)면 undefined 라 스냅샷을 버리고 개별 조회로 답한다.
+    productWaitingSince: snapshotTimestamp(data.product_waiting_since),
     productOverdue: typeof data.product_overdue === "boolean" ? data.product_overdue : undefined,
     placeOverdue: typeof data.place_overdue === "boolean" ? data.place_overdue : undefined,
     coordination: snapshotCoordination(data.coordination, now),
@@ -761,6 +788,7 @@ export default {
       const {
         productLatest,
         placeLatest,
+        productWaitingSince: dueSince,
         productOverdue,
         placeOverdue,
         coordination,
@@ -773,6 +801,7 @@ export default {
         activeProductKeywordGroupsObservation,
       } = await snapshotObservations(ctx, now, cutoffIso, stuckCutoffIso)
         || await separateObservations(ctx, now, cutoffIso, stuckCutoffIso);
+      const productWaitingSince = waitingAfterPause(dueSince, coordination.lightPauseUntil, [coordination.lastSuccessAt, productLatest], now);
       const monitoringReliable = [
         coordination,
         lastRunObservation,
@@ -802,6 +831,7 @@ export default {
         lastSuccessAt: coordination.lastSuccessAt,
         // 상품 레인과 같은 조회값(MAX(last_checked_at))을 커밋 축의 두 번째 재료로도 넘긴다.
         productLastCheckedAt: productLatest,
+        productWaitingSince,
         lastRunRuntimeVersion: lastRunObservation.value,
         lastSignatureAt: lastSignatureObservation.value,
         monitoringReliable,
@@ -818,7 +848,7 @@ export default {
         body,
         status: 200,
         extraHeaders: { "cache-control": CACHE_CONTROL },
-        expiresAt: rankHealthCacheExpiresAt(now, coordination.lastSuccessAt, productLatest),
+        expiresAt: rankHealthCacheExpiresAt(now, coordination.lastSuccessAt, productLatest, productWaitingSince),
       };
       return protectedJson(request, body, 200, {
         ...CORS_OPTIONS,

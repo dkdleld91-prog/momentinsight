@@ -6,6 +6,10 @@ export const RANK_EVIDENCE = "naver_shopping_organic_list";
 export const STABLE_FULL_WINDOW_PROOF_VERSION = "stable-full-window-v1";
 export const STABLE_FINITE_WINDOW_PROOF_VERSION = "stable-finite-window-v1";
 export const STABLE_RENDERED_ORDER_PROOF_VERSION = "stable-rendered-order-v1";
+// 1.1.35 가벼운 수집: 정한 깊이까지만 한 쪽씩 읽고, 찾으면 멈춘 창. 한 번만 읽으므로 두 번 읽어 견주는 증명은 없다.
+export const LIGHT_WINDOW_VERSION = "light-window-v1";
+export const LIGHT_WINDOW_DEPTHS = Object.freeze([80, 200, 300]);
+const LIGHT_WINDOW_MODES = Object.freeze(["strict", "rendered"]);
 const MAX_RANK_LIMIT = 300;
 const NAVER_SHOPPING_PAGE_SIZE = 40;
 const NAVER_SHOPPING_PAGE_COUNT = 8;
@@ -564,7 +568,21 @@ function validateStableRenderedOrderProof(value, items, keyword) {
   };
 }
 
-export function validateProviderWindow(value, request) {
+// 가벼운 창의 표식: 어디까지 보기로 했고(depth), 몇 쪽을 열었고(pages), 어떻게 읽었는지(mode). 다 봤는지는 적지 않는다 — 서버가 정한다.
+export function validateLightWindowMark(value, { checkedCount } = {}) {
+  const fail = (detail) => { throw new ContractError("invalid_provider_response", `lightWindow.${detail}`); };
+  if (!isRecord(value)) fail("missing");
+  if (value.version !== LIGHT_WINDOW_VERSION) fail("version");
+  if (!LIGHT_WINDOW_DEPTHS.includes(value.depth)) fail("depth");
+  if (!Number.isInteger(value.pages) || value.pages < 1 || value.pages > NAVER_SHOPPING_PAGE_COUNT) fail("pages");
+  if (!LIGHT_WINDOW_MODES.includes(value.mode)) fail("mode");
+  // 쪽 경계에서 상품이 되풀이되면 한 쪽을 더 본다.
+  if (value.pages > Math.ceil(value.depth / NAVER_SHOPPING_PAGE_SIZE) + 1) fail("pages_over_depth");
+  if (checkedCount > value.pages * NAVER_SHOPPING_PAGE_SIZE) fail("count_over_pages");
+  return { version: LIGHT_WINDOW_VERSION, depth: value.depth, pages: value.pages, mode: value.mode };
+}
+
+export function validateProviderWindow(value, request, options = {}) {
   if (!isRecord(value)) throw new ContractError("invalid_provider_response", "body");
   if (value.ok !== true) throw new ContractError("invalid_provider_response", "ok");
   if (value.schemaVersion !== SCHEMA_VERSION) {
@@ -624,7 +642,18 @@ export function validateProviderWindow(value, request) {
     throw new ContractError("invalid_provider_response", "items");
   }
 
-  const coverageComplete = value.checkedCount >= request.limit || value.sourceExhausted;
+  const light = options.light === true;
+  const lightWindow = light ? validateLightWindowMark(value.lightWindow, value) : undefined;
+  if (light && (value.crossPageProof !== undefined
+    || value.finiteWindowProof !== undefined
+    || value.renderedOrderProof !== undefined)) {
+    throw new ContractError("invalid_provider_response", "lightWindow.unexpected_proof");
+  }
+  if (!light && value.lightWindow !== undefined) {
+    throw new ContractError("invalid_provider_response", "lightWindow.unexpected");
+  }
+  // 가벼운 창은 도중의 창이다. 정한 깊이까지 다 봤는지는 여기서 묻지 않는다.
+  const coverageComplete = light || value.checkedCount >= request.limit || value.sourceExhausted;
   if (!complete || complete !== coverageComplete || value.partial !== false) {
     throw new ContractError("invalid_provider_response", "completion");
   }
@@ -652,7 +681,9 @@ export function validateProviderWindow(value, request) {
   // exactly as the rendered-order proof does for a full window (1.1.29). Such a window must
   // not also carry a stable full-window or rendered-order proof.
   const finiteProofOffered = value.checkedCount < request.limit && value.finiteWindowProof !== undefined;
-  if (crossPageDuplicate && finiteProofOffered) {
+  if (light) {
+    // 한 번 읽은 화면 순서 그대로다. 네이버가 같은 상품을 두 쪽에 걸쳐 보여 준 자리도 자리로 센다.
+  } else if (crossPageDuplicate && finiteProofOffered) {
     if (value.crossPageProof !== undefined) {
       throw new ContractError("invalid_provider_response", "crossPageProof.unexpected");
     }
@@ -725,5 +756,6 @@ export function validateProviderWindow(value, request) {
     ...(crossPageProof ? { crossPageProof } : {}),
     ...(finiteWindowProof ? { finiteWindowProof } : {}),
     ...(renderedOrderProof ? { renderedOrderProof } : {}),
+    ...(lightWindow ? { lightWindow } : {}),
   };
 }

@@ -34,7 +34,7 @@ const at = (offsetMs) => new Date(NOW + offsetMs).toISOString();
 
 const CATALOG_BADGE = "원부 확인 필요";
 const CATALOG_NOTE = "검색 결과에 원부(가격비교) 카드로만 노출되는 상품이면 https://search.shopping.naver.com/catalog/원부번호 형태의 원부 URL로 등록하세요";
-const URL_FIELD_HINT = "상품 URL 또는 원부(카탈로그) URL";
+const URL_FIELD_HINT = "상품 주소 또는 가격비교 페이지 주소";
 const PRODUCT_LANE_NOUN = "상품 레인";
 const PLACE_LANE_NOUN = "플레이스 레인";
 
@@ -354,16 +354,20 @@ test("C5a: 잠금 함수(initRankTracking·initPlaceRankTracking)는 원부 코�
 // ─────────────────────────────────────────────────────────────
 // (b) 등록 폼 placeholder·도움말
 // ─────────────────────────────────────────────────────────────
-test("C5b: 추적 등록 URL 입력의 placeholder 와 도움말이 원부 URL 을 명시한다", () => {
+test("C5b: 추적 등록 주소 칸의 안내가 가격비교(원부) 주소도 넣을 수 있다고 알린다", () => {
+  // 2026-12-30 쇼핑 순위 13판: '원부(카탈로그)' 대신 화면에 보이는 말 '가격비교 페이지'로 적는다.
   for (const [label, source] of PAGES) {
     const inputs = [...source.matchAll(/<input[^>]*data-rank-url[^>]*>/g)].map((m) => m[0]);
     assert.equal(inputs.length, 1, `${label}: data-rank-url 입력은 정확히 1개여야 한다`);
     const placeholder = /placeholder="([^"]*)"/.exec(inputs[0]);
     assert.ok(placeholder, `${label}: placeholder 가 없다`);
-    assert.ok(placeholder[1].includes(URL_FIELD_HINT), `${label}: placeholder 가 원부 URL 을 명시해야 한다 (실제: ${placeholder[1]})`);
-    const statuses = [...source.matchAll(/<p[^>]*data-rank-status[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]);
-    assert.equal(statuses.length, 1, `${label}: data-rank-status 도움말은 정확히 1개여야 한다`);
-    assert.ok(statuses[0].includes(URL_FIELD_HINT), `${label}: 도움말이 원부 URL 을 명시해야 한다 (실제: ${statuses[0]})`);
+    assert.ok(placeholder[1].includes(URL_FIELD_HINT), `${label}: placeholder 가 가격비교 주소를 알려야 한다 (실제: ${placeholder[1]})`);
+    const entry = source.slice(source.indexOf("data-rb-entry hidden"), source.indexOf('class="rb-tools"'));
+    const helps = [...entry.matchAll(/<p class="rb-help">([^<]*)<\/p>/g)].map((m) => m[1]);
+    assert.equal(helps.length, 1, `${label}: 추가 칸의 도움말은 정확히 1개여야 한다`);
+    assert.ok(helps[0].includes("가격비교 페이지 주소"), `${label}: 도움말이 가격비교 주소를 알려야 한다 (실제: ${helps[0]})`);
+    assert.ok(helps[0].includes("https://search.shopping.naver.com/catalog/"), `${label}: 도움말에 주소 모양이 있어야 한다`);
+    assert.equal([...source.matchAll(/<p[^>]*data-rank-status[^>]*>/g)].length, 1, `${label}: 상태 줄은 정확히 1개여야 한다`);
   }
 });
 

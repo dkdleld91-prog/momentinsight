@@ -31,7 +31,7 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u;
 // getManifest() and the fetched service-worker.js bytes both describe files, so
 // only a literal compiled into the running script can tell. bump.py moves it
 // with manifest.json; the release baseline pins the pair.
-const SERVICE_WORKER_BUILD = "1.1.34";
+const SERVICE_WORKER_BUILD = "1.1.35";
 const SERVICE_WORKER_VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
 const SERVICE_WORKER_RELOAD_KEY = "momentInsightServiceWorkerReload";
 const SERVICE_WORKER_RELOAD_INTERVAL_MS = 30 * 60_000;
@@ -887,6 +887,8 @@ async function collectPages(request, onPage = null, options = {}) {
   try {
     for (let pageIndex = pageStart; pageIndex <= pageEnd; pageIndex += 1) {
       assertWithinDeadline();
+      // 1.1.35: 이제 한 번에 한 쪽씩 부른다. 보안 확인을 본 지 1시간이 안 됐으면 누가 시켜도(손으로 누른 것 포함) 열지 않는다.
+      if ((await verificationState()).blockedUntil > Date.now()) throw new Error("naver_verification_cooldown");
       collectionStageCode = "naver_page_navigation_failed";
       const url = searchUrl(request.keyword, pageIndex);
       if (tabId == null) {

@@ -582,7 +582,7 @@ test("the 6- and 16-minute bounds hold for the code constants they rely on", () 
   // that report returns within the default API timeout (the variable is set nowhere, below)
   const apiTimeoutMs = constant(worker, "DEFAULT_REQUEST_TIMEOUT_MS");
   const submitTimeoutMs = constant(worker, "DEFAULT_SUBMIT_TIMEOUT_MS");
-  assert.match(worker, /timeoutMs: payload\?\.action === "submit"\s*\? boundedInteger\(\s*env\.MI_NAVER_SHOPPING_LOCAL_WORKER_SUBMIT_TIMEOUT_MS,\s*DEFAULT_SUBMIT_TIMEOUT_MS,[\s\S]{0,80}?: boundedInteger\(\s*env\.MI_NAVER_SHOPPING_LOCAL_WORKER_API_TIMEOUT_MS,\s*DEFAULT_REQUEST_TIMEOUT_MS,/u);
+  assert.match(worker, /timeoutMs: \["submit", "light-read"\]\.includes\(payload\?\.action\)\s*\? boundedInteger\(\s*env\.MI_NAVER_SHOPPING_LOCAL_WORKER_SUBMIT_TIMEOUT_MS,\s*DEFAULT_SUBMIT_TIMEOUT_MS,[\s\S]{0,80}?: boundedInteger\(\s*env\.MI_NAVER_SHOPPING_LOCAL_WORKER_API_TIMEOUT_MS,\s*DEFAULT_REQUEST_TIMEOUT_MS,/u);
   assert.match(worker, /const timeout = setTimeout\(\(\) => controller\.abort\(\), options\.timeoutMs \|\| DEFAULT_REQUEST_TIMEOUT_MS\);/u);
   // every delivered page is a holder write (progress `collecting`)
   assert.match(worker, /options\.registerProgressSink\?\.\(async \(input = \{\}\) => \{[\s\S]{0,400}?await reportProgress\("collecting", page\);/u);

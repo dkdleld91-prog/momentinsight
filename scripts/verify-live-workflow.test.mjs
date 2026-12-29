@@ -256,9 +256,9 @@ test("A2: 순위 헬스 장애 boolean 또는 상품 커밋 노후화를 배포 
       lanePatch: { lastCommitAgeMinutes: 120, commitStalled: true },
     },
     { label: "commit age unknown", lanePatch: { lastCommitAgeMinutes: null } },
-    { label: "commit age stale", lanePatch: { lastCommitAgeMinutes: 91 } },
-    // 2026-09-27: 헬스의 커밋 정체가 "45분 이상"이므로 배포 게이트도 45분부터 받지 않는다.
-    { label: "commit age at 45", lanePatch: { lastCommitAgeMinutes: 45 } },
+    { label: "commit age stale", lanePatch: { lastCommitAgeMinutes: 1600 } },
+    // 1.1.35: 하루 1~2번만 재므로 커밋 나이만으로는 하루(25시간)부터 받지 않는다. 그 전 멈춤은 commitStalled 가 말한다.
+    { label: "commit age at 25h", lanePatch: { lastCommitAgeMinutes: 1500 } },
     { label: "active product invalid", trackerPatch: { activeProduct: null } },
   ];
 
@@ -293,13 +293,13 @@ test("A2: 순위 헬스 장애 boolean 또는 상품 커밋 노후화를 배포 
   }
 });
 
-test("A2: 상품 커밋 나이 44분(45분 경계 직전)은 아직 정상으로 받는다", async () => {
+test("A2: 상품 커밋 나이 24시간 59분(하루 경계 직전)은 아직 정상으로 받는다", async () => {
   const release = "abc123def456";
   const rankHealthBody = {
     ...RANK_HEALTH_STUB_BODY,
     lanes: {
       ...RANK_HEALTH_STUB_BODY.lanes,
-      product: { ...RANK_HEALTH_STUB_BODY.lanes.product, lastCommitAgeMinutes: 44, commitStalled: false },
+      product: { ...RANK_HEALTH_STUB_BODY.lanes.product, lastCommitAgeMinutes: 1499, commitStalled: false },
     },
   };
   const { server, url } = await startStubServer({ release, rankHealthBody });
@@ -309,7 +309,7 @@ test("A2: 상품 커밋 나이 44분(45분 경계 직전)은 아직 정상으로
     );
     assert.equal(result.code, 0, `stdout=${result.stdout} stderr=${result.stderr}`);
     assert.match(result.stdout, /PASS 4\)/u);
-    assert.match(result.stdout, /lastCommitAgeMinutes=44 max=45/u);
+    assert.match(result.stdout, /lastCommitAgeMinutes=1499 max=1500/u);
   } finally {
     await closeServer(server);
   }
@@ -382,9 +382,9 @@ test("A2: skip-fetch 분기·8키·장애 boolean·상품 커밋 신선도 계�
   assert.ok(verifyLive.includes("activeProductValid"));
   assert.ok(verifyLive.includes("productCommitFresh"));
   assert.ok(verifyLive.includes("productLane?.commitStalled === false"));
-  // 헬스 commitStalled 가 "45분 이상"이므로 신선 상한은 미만(<)이다(2026-09-27).
-  assert.ok(verifyLive.includes("lastCommitAgeMinutes < WORKER_COMMIT_STALL_MINUTES"));
-  assert.ok(!verifyLive.includes("lastCommitAgeMinutes <= WORKER_COMMIT_STALL_MINUTES"));
+  // 신선 상한은 하루(25시간) 미만(<)이다(1.1.35).
+  assert.ok(verifyLive.includes("lastCommitAgeMinutes < WORKER_COMMIT_DAY_MINUTES"));
+  assert.ok(!verifyLive.includes("lastCommitAgeMinutes <= WORKER_COMMIT_DAY_MINUTES"));
   const arrayStart = verifyLive.indexOf("const RANK_HEALTH_KEYS = [");
   const arrayEnd = verifyLive.indexOf("];", arrayStart);
   const declared = [...verifyLive.slice(arrayStart, arrayEnd).matchAll(/"([A-Za-z]+)"/gu)].map((match) => match[1]);

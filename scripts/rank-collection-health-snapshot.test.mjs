@@ -46,13 +46,19 @@ const handlerSource = fs.readFileSync(path.join(root, "src", "server", "handlers
 const MIGRATION_SHA256 = "0034ff564b5875fcea13a89c3fe72876cc8cc1e91ed72ccaf8bf7563b88b0997";
 
 const RPC = "mi_rank_collection_health_snapshot";
-const RPC_SIGNATURE = `public.${RPC}(timestamptz,timestamptz,integer,integer,integer)`;
+// 1.1.35(2026-12-30): 인자 p_now 와 칸 product_waiting_since 를 더한 함수를 따로 만들었다. 핸들러는 이것을 부른다.
+// 예전 함수(인자 5개)와 그 마이그레이션 원문은 그대로다(아래 sha256·바이트 시험).
+const LIGHT_MIGRATION_NAME = "20261230120000_naver_shopping_light_collection.sql";
+const lightMigration = fs.readFileSync(path.join(migrationDirectory, LIGHT_MIGRATION_NAME), "utf8");
+const lightSnapshotSql = lightMigration.slice(lightMigration.indexOf(`create or replace function public.${RPC}(`), lightMigration.lastIndexOf("commit;"));
+const RPC_SIGNATURE = `public.${RPC}(timestamptz,timestamptz,integer,integer,integer,timestamptz)`;
 const SNAPSHOT_ARG_NAMES = [
   "p_overdue_cutoff",
   "p_stuck_cutoff",
   "p_never_found_min_checks",
   "p_place_partial_min_retries",
   "p_keyword_row_limit",
+  "p_now",
 ];
 const REST_TABLES = new Set([
   "naver_rank_trackers",
@@ -118,6 +124,9 @@ const TABLE_DDL = [
     "create table if not exists public.naver_shopping_worker_nonces (",
     "\n);",
   ),
+  statementFrom("20260811095137_naver_shopping_worker_control_plane.sql", "alter table public.naver_rank_trackers", ";"),
+  statementFrom(LIGHT_MIGRATION_NAME, "alter table public.naver_rank_trackers", ";"),
+  statementFrom(LIGHT_MIGRATION_NAME, "alter table public.naver_shopping_worker_coordination", ";"),
 ];
 
 async function fixture() {
@@ -126,6 +135,7 @@ async function fixture() {
   await db.exec("set time zone 'UTC'; create role anon; create role authenticated; create role service_role;");
   for (const ddl of TABLE_DDL) await db.exec(ddl);
   await db.exec(migration);
+  await db.exec(lightSnapshotSql);
   return db;
 }
 
@@ -135,7 +145,7 @@ async function resetTables(db) {
 }
 
 const PRODUCT_COLUMNS = [
-  "keyword", "status", "last_checked_at", "next_check_at", "check_count", "found_count", "last_error", "created_at", "retry_count",
+  "keyword", "status", "last_checked_at", "next_check_at", "check_count", "found_count", "last_error", "created_at", "retry_count", "light_requested_at",
 ];
 async function insertProducts(db, rows) {
   for (const [index, row] of rows.entries()) {
@@ -149,6 +159,7 @@ async function insertProducts(db, rows) {
       last_error: null,
       created_at: iso(-7 * 24 * HOUR),
       retry_count: 0,
+      light_requested_at: null,
       ...row,
     };
     await db.query(
@@ -187,13 +198,14 @@ async function insertCoordination(db, row) {
     cooldown_until: null,
     primary_seen_at: null,
     last_success_at: null,
+    light_pause_until: null,
     ...row,
   };
   await db.query(
     `insert into public.naver_shopping_worker_coordination
-       (lane_key, circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at)
-     values ('global', $1, $2, $3, $4, $5)`,
-    [values.circuit_state, values.circuit_reason, values.cooldown_until, values.primary_seen_at, values.last_success_at],
+       (lane_key, circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at, light_pause_until)
+     values ('global', $1, $2, $3, $4, $5, $6)`,
+    [values.circuit_state, values.circuit_reason, values.cooldown_until, values.primary_seen_at, values.last_success_at, values.light_pause_until],
   );
 }
 
@@ -230,7 +242,7 @@ function filterSql(column, expression, params) {
   if (expression === "is.null") return `${ident(column)} is null`;
   if (expression === "not.is.null") return `${ident(column)} is not null`;
   const dot = expression.indexOf(".");
-  const operator = { eq: "=", lt: "<", gte: ">=" }[expression.slice(0, dot)];
+  const operator = { eq: "=", lt: "<", lte: "<=", gte: ">=" }[expression.slice(0, dot)];
   assert.ok(operator, `예상하지 못한 필터: ${column}=${expression}`);
   params.push(expression.slice(dot + 1));
   return `${ident(column)} ${operator} $${params.length}`;
@@ -299,9 +311,9 @@ async function restResponse(db, url, method, headers) {
 }
 
 async function realSnapshotText(db, args) {
-  assert.deepEqual(Object.keys(args).sort(), [...SNAPSHOT_ARG_NAMES].sort(), "RPC 인자는 정확히 5개다");
+  assert.deepEqual(Object.keys(args).sort(), [...SNAPSHOT_ARG_NAMES].sort(), "RPC 인자는 정확히 6개다");
   const { rows } = await db.query(
-    `select public.${RPC}($1, $2, $3, $4, $5)::text as body`,
+    `select public.${RPC}($1, $2, $3, $4, $5, $6)::text as body`,
     SNAPSHOT_ARG_NAMES.map((name) => args[name]),
   );
   return rows[0].body;
@@ -447,6 +459,7 @@ async function onePath(mode, options) {
 }
 
 async function assertPathsAgree(t, label) {
+  t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const viaRpc = await onePath("rpc");
   assert.equal(viaRpc.stub.calls.length, 1, `${label}: RPC 경로는 캐시 미스 1회에 Supabase 요청이 정확히 1건이다`);
@@ -458,11 +471,12 @@ async function assertPathsAgree(t, label) {
     p_never_found_min_checks: RANK_NEVER_FOUND_MIN_CHECKS,
     p_place_partial_min_retries: RANK_PLACE_PARTIAL_MIN_RETRIES,
     p_keyword_row_limit: RANK_KEYWORD_GROUP_MAX_PAGES * RANK_KEYWORD_GROUP_PAGE_SIZE,
+    p_now: iso(0),
   });
   for (const mode of ["missing", "error", "throw"]) {
     const fallback = await onePath(mode);
     assert.equal(fallback.stub.rpcCalls().length, 1, `${label}/${mode}: RPC 를 먼저 한 번 시도한다`);
-    assert.ok(fallback.stub.restCalls().length >= 12, `${label}/${mode}: 개별 조회 12건 이상으로 돌아간다`);
+    assert.ok(fallback.stub.restCalls().length >= 14, `${label}/${mode}: 개별 조회 14건 이상으로 돌아간다`);
     assert.deepEqual(fallback.response, viaRpc.response, `${label}/${mode}: 두 경로의 응답이 바이트 단위로 같다`);
   }
   return { status: viaRpc.response.status, body: JSON.parse(viaRpc.response.text) };
@@ -536,6 +550,75 @@ test("(a) 정체: 상품 수집기가 10시간 죽음 — 두 경로 모두 queu
   assert.equal(body.trackers.stuck, 1);
 });
 
+// ── 1.1.35 가벼운 수집: 하루 1~2번만 재므로 '커밋이 없다'가 아니라 '잴 차례인데 커밋이 없다'가 멈춤이다 ──
+async function seedLight(rows, { committed = -14 * HOUR, seen = -MINUTE } = {}) {
+  await resetTables(db);
+  await insertProducts(db, rows);
+  await insertPlaces(db, [{ last_checked_at: iso(-30 * MINUTE) }]);
+  await insertCoordination(db, { primary_seen_at: iso(seen), last_success_at: iso(committed) });
+  await insertRuns(db, [{ runtime_version: EXPECTED_WORKER_RUNTIME_VERSION, started_at: iso(committed) }]);
+  await insertNonces(db, [iso(-20_000)]);
+}
+test("(a) 밤: 다 재고 다음 차례가 앞날이면 14시간 커밋이 없어도 정상이다", async (t) => {
+  await seedLight([{ last_checked_at: iso(-14 * HOUR), next_check_at: iso(HOUR) }]);
+  const { body } = await assertPathsAgree(t, "밤");
+  assert.equal(body.ok, true);
+  assert.equal(body.lanes.product.lastCommitAgeMinutes, 840, "커밋 나이는 사실 그대로");
+  assert.equal(body.lanes.product.commitStalled, false);
+  for (const key of ["commitGapOver45m", "commitGapOver3h", "commitGapOver12h", "commitGapOver24h"]) assert.equal(body.lanes.product[key], false, key);
+});
+test("(a) 아침: 차례가 되고 44분까지는 정상, 45분부터 멈춤이다", async (t) => {
+  for (const [minutes, stalled] of [[10, false], [44, false], [45, true], [200, true]]) {
+    await seedLight([{ last_checked_at: iso(-14 * HOUR), next_check_at: iso(-minutes * MINUTE) }]);
+    const { body } = await assertPathsAgree(t, `차례 ${minutes}분`);
+    assert.equal(body.ok, !stalled, `${minutes}분`);
+    assert.equal(body.lanes.product.commitStalled, stalled, `${minutes}분`);
+    assert.equal(body.lanes.product.commitGapOver3h, minutes >= 180);
+  }
+});
+test("(a) 기다리는 것이 있어도 다른 것이 방금 재졌으면 도는 중이고, 쉬게 해 둔 것은 기다리는 것이 아니다", async (t) => {
+  await seedLight([{ last_checked_at: iso(-14 * HOUR), next_check_at: iso(-3 * HOUR) }, { last_checked_at: iso(-9 * MINUTE), next_check_at: iso(20 * HOUR) }], { committed: -9 * MINUTE });
+  assert.equal((await assertPathsAgree(t, "순서를 기다림")).body.ok, true);
+  await seedLight([{ last_checked_at: iso(-14 * HOUR), next_check_at: iso(-3 * HOUR) }]);
+  await db.query("update public.naver_rank_trackers set worker_quarantined_until = $1", [iso(HOUR)]);
+  assert.equal((await assertPathsAgree(t, "쉬게 해 둠")).body.ok, true);
+  // 사람이 [300위까지 보기]를 누른 것도 기다리는 것이다.
+  await seedLight([{ last_checked_at: iso(-14 * HOUR), next_check_at: iso(HOUR), light_requested_at: iso(-44 * MINUTE) }]);
+  assert.equal((await assertPathsAgree(t, "부탁 44분")).body.ok, true);
+  await seedLight([{ last_checked_at: iso(-14 * HOUR), next_check_at: iso(HOUR), light_requested_at: iso(-45 * MINUTE) }]);
+  assert.equal((await assertPathsAgree(t, "부탁 45분")).body.ok, false);
+});
+test("(a) 정해진 만큼 쉬는 동안은 멈춤이 아니고, 쉬는 것이 끝나고 45분이 지나도 커밋이 없으면 멈춤이다", async (t) => {
+  // 4시간 넘게 저장이 없으면(쉬었다 실패하기를 되풀이) 쉬는 중이어도 멈춤이다.
+  for (const [pausedFor, stalled, quiet = 3 * HOUR] of [[90 * MINUTE, false], [-44 * MINUTE, false], [-45 * MINUTE, true], [90 * MINUTE, true, 4 * HOUR]]) {
+    await resetTables(db);
+    await insertProducts(db, [{ keyword: "쉼", last_checked_at: iso(-quiet), next_check_at: iso(-quiet) }]);
+    await insertPlaces(db, [{ last_checked_at: iso(-5 * MINUTE) }]);
+    await insertCoordination(db, { primary_seen_at: iso(-MINUTE), last_success_at: iso(-quiet), light_pause_until: iso(pausedFor) });
+    await insertRuns(db, [{ runtime_version: EXPECTED_WORKER_RUNTIME_VERSION, started_at: iso(-quiet) }]);
+    await insertNonces(db, [iso(-20_000)]);
+    const { body } = await assertPathsAgree(t, `쉼 ${pausedFor}`);
+    assert.deepEqual([body.ok, body.lanes.product.commitStalled], [!stalled, stalled], `${pausedFor} ${quiet}`);
+  }
+});
+
+test("(a) 실패가 다음 날로 밀려 기다리는 것이 없어도 25시간 넘게 커밋이 없으면 멈춤이다", async (t) => {
+  await seedLight([{ last_checked_at: iso(-25 * HOUR), next_check_at: iso(HOUR) }], { committed: -25 * HOUR });
+  const { body } = await assertPathsAgree(t, "하루 넘김");
+  assert.equal(body.ok, false);
+  assert.equal(body.lanes.product.commitGapOver24h, true);
+});
+test("(c) 새 스냅샷 함수는 예전 함수에 인자 p_now 와 칸 두 개(기다리는 것 · 쉬는 때)만 더한 것이다", () => {
+  const oldSql = migration.slice(migration.indexOf("create or replace function"), migration.lastIndexOf("commit;")).trim();
+  const block = lightSnapshotSql.slice(lightSnapshotSql.indexOf("    -- 지금 잴 차례이거나"), lightSnapshotSql.indexOf("    -- global 행이 없으면"));
+  assert.ok(block.includes("'product_waiting_since'"));
+  assert.equal(
+    lightSnapshotSql.trim().replace(block, "").replace(",\n  p_now timestamptz\n)", "\n)").replaceAll("integer, timestamptz\n)", "integer\n)")
+      .replace(",\n        'light_pause_until', lane.light_pause_until\n", "\n"),
+    oldSql,
+  );
+});
+
 test("(a) 지연만 있고 수집은 도는 중 — 정상(적체는 정체가 아니다)", async (t) => {
   await resetTables(db);
   await insertProducts(db, [
@@ -567,6 +650,9 @@ for (const [label, coordination] of [
   ["쿨다운", { cooldown_until: iso(20 * MINUTE), circuit_state: "open", circuit_reason: "auto_navigation_probe" }],
   ["긴급 안전 정지", { circuit_state: "open", circuit_reason: "manual_stop" }],
   ["수동 복구 필요", { circuit_state: "open", circuit_reason: "transient_recovery_manual_required" }],
+  ["네이버 보안 확인", { circuit_state: "open", circuit_reason: "security_block" }],
+  ["검증 1건에서 보안 확인", { circuit_state: "open", circuit_reason: "probe_security_block" }],
+  ["읽을 수 없는 쪽", { circuit_state: "open", circuit_reason: "unreadable_page" }],
 ]) {
   test(`(a) 의도적 정지(${label}) — 복구 신호는 누르고 ok:false, 두 경로 같음`, async (t) => {
     await resetTables(db);
@@ -700,7 +786,7 @@ test("(a) 45분 커밋 정체 경계에서 캐시가 끊기는 시각이 두 경
   const lastCommit = NOW - 44 * MINUTE - 30_000;
   const boundary = lastCommit + WORKER_COMMIT_STALL_MINUTES * MINUTE;
   await resetTables(db);
-  await insertProducts(db, [{ keyword: "경계 커밋", last_checked_at: iso(-50 * MINUTE) }]);
+  await insertProducts(db, [{ keyword: "경계 커밋", last_checked_at: iso(-50 * MINUTE), next_check_at: iso(-2 * HOUR) }]);
   await insertCoordination(db, { primary_seen_at: iso(-MINUTE), last_success_at: new Date(lastCommit).toISOString() });
   await insertRuns(db, [{ runtime_version: EXPECTED_WORKER_RUNTIME_VERSION, started_at: iso(-45 * MINUTE) }]);
   await insertNonces(db, [iso(-20_000)]);
@@ -732,7 +818,7 @@ test("(a) 45분 커밋 정체 경계에서 캐시가 끊기는 시각이 두 경
   assert.equal(JSON.parse(viaRpc[2].response.text).lanes.product.commitStalled, true);
 });
 
-test("(a) RPC 없음(PGRST202)이면 10분 동안 RPC 를 건너뛰어 SQL 전 요청 수가 지금(12건)과 같다", async (t) => {
+test("(a) RPC 없음(PGRST202)이면 10분 동안 RPC 를 건너뛰어 SQL 전 요청 수가 개별 조회(14건)와 같다", async (t) => {
   await seedHealthy();
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const stub = installSupabase(db, "missing");
@@ -741,7 +827,7 @@ test("(a) RPC 없음(PGRST202)이면 10분 동안 RPC 를 건너뛰어 SQL 전 �
     await get(handler);
     assert.equal(stub.rpcCalls().length, 1);
     const restPerMiss = stub.restCalls().length;
-    assert.equal(restPerMiss, 12, "활성 행이 1,000 미만이면 개별 조회는 정확히 12건이다");
+    assert.equal(restPerMiss, 14, "활성 행이 1,000 미만이면 개별 조회는 정확히 14건이다");
     t.mock.timers.setTime(NOW + 61_000);
     await get(handler);
     assert.equal(stub.rpcCalls().length, 1, "확인된 없음은 다시 묻지 않는다");
@@ -789,9 +875,9 @@ test("(a) 일시 오류(500·네트워크)는 1분 뒤 다시 시도하고, 이�
     const offsets = Array.from({ length: 13 }, (_, index) => index * MINUTE);
     const { steps, warnings } = await missesAt(t, mode, offsets);
     assert.deepEqual(steps.map((step) => step.rpc), [1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0], `${mode}: 1·2·4분 쉬고 다시 묻는다`);
-    assert.ok(steps.every((step) => step.rest === 12), `${mode}: 개별 조회는 매번 12건`);
-    // 쉬는 동안의 미스는 B안 전과 같은 12건뿐이다.
-    assert.equal(steps.filter((step) => step.rpc + step.rest === 13).length, 4);
+    assert.ok(steps.every((step) => step.rest === 14), `${mode}: 개별 조회는 매번 14건`);
+    // 쉬는 동안의 미스는 개별 조회 14건뿐이다.
+    assert.equal(steps.filter((step) => step.rpc + step.rest === 15).length, 4);
     assert.equal(warnings.length, 4, `${mode}: 버릴 때마다 한 줄, 쉬는 동안은 없다`);
     assert.deepEqual(warnings.map((line) => JSON.parse(line).retryInMs), [MINUTE, 2 * MINUTE, 4 * MINUTE, 8 * MINUTE]);
     assert.ok(warnings.every((line) => JSON.parse(line).reason === "transient"));
@@ -830,14 +916,14 @@ test("(a) 동시에 난 캐시 미스가 함께 일시 실패해도 한 번으�
   }
 });
 
-test("(a) 다시 물어도 같은 실패(403 42501 권한 없음)는 10분 쉰다 — 캐시 미스마다 13건이 되지 않는다", async (t) => {
+test("(a) 다시 물어도 같은 실패(403 42501 권한 없음)는 10분 쉰다 — 캐시 미스마다 15건이 되지 않는다", async (t) => {
   await seedHealthy();
   // 검토 재현과 같은 순서: 61초 간격 캐시 미스 5번, 그리고 10분 경계.
   const offsets = [...EVERY_MISS(5), 10 * MINUTE, 10 * MINUTE + 61_000];
   const reference = (await missesAt(t, "missing", offsets)).steps.map((step) => step.response);
   const { steps, warnings } = await missesAt(t, "denied", offsets);
-  assert.deepEqual(steps.map((step) => step.rpc + step.rest), [13, 12, 12, 12, 12, 13, 12]);
-  assert.ok(steps.every((step) => step.rest === 12));
+  assert.deepEqual(steps.map((step) => step.rpc + step.rest), [15, 14, 14, 14, 14, 15, 14]);
+  assert.ok(steps.every((step) => step.rest === 14));
   assert.deepEqual(steps.map((step) => step.response), reference, "응답은 같은 시각의 개별 조회와 바이트가 같다");
   assert.equal(warnings.length, 2);
   for (const line of warnings) {
@@ -930,7 +1016,7 @@ test("(a) 느린 RPC 는 2.5초에서 끊고 개별 조회로 간다 — 응답 
     const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
     assert.deepEqual(response, reference, "끊긴 뒤 개별 조회와 바이트가 같다");
     assert.equal(stub.rpcCalls().length, 1);
-    assert.equal(stub.restCalls().length, 12);
+    assert.equal(stub.restCalls().length, 14);
     assert.ok(stub.rpcCalls()[0].signal, "RPC 에 시간 상한 신호를 넘긴다");
     assert.ok(elapsedMs >= 2_400, `상한 전에 끊지 않는다(${elapsedMs}ms)`);
     assert.ok(elapsedMs < 6_000, `상한 뒤 곧바로 개별 조회로 넘어간다(${elapsedMs}ms)`);
@@ -1000,7 +1086,7 @@ test("(a) 모양이 틀린 스냅샷은 통째로 버리고 개별 조회와 같
       headers: JSON_HEADERS,
     }));
     assert.equal(stub.rpcCalls().length, 1, label);
-    assert.equal(stub.restCalls().length, 12, `${label}: 개별 조회로 돌아간다`);
+    assert.equal(stub.restCalls().length, 14, `${label}: 개별 조회로 돌아간다`);
     assert.deepEqual(response, reference, `${label}: 응답이 개별 조회와 같다`);
   }
 });
@@ -1052,6 +1138,12 @@ async function oracle(args) {
   return {
     product_latest_checked_at: latest(product.map((row) => row.last_checked_at)),
     place_latest_checked_at: latest(place.map((row) => row.last_checked_at)),
+    product_waiting_since: (() => {
+      const now = Date.parse(args.p_now);
+      const due = activeProduct.filter((row) => row.next_check_at.getTime() <= now && (row.worker_quarantined_until === null || row.worker_quarantined_until.getTime() <= now)).map((row) => row.next_check_at.getTime());
+      const asked = activeProduct.filter((row) => row.light_requested_at !== null && row.light_requested_at.getTime() <= now).map((row) => row.light_requested_at.getTime());
+      return due.length + asked.length ? Math.min(...due, ...asked) : null;
+    })(),
     product_overdue: activeProduct.some((row) => row.next_check_at.getTime() < overdueCutoff),
     place_overdue: active(place).some((row) => row.next_check_at.getTime() < overdueCutoff),
     coordination: lane && {
@@ -1060,6 +1152,7 @@ async function oracle(args) {
       cooldown_until: ms(lane.cooldown_until),
       primary_seen_at: ms(lane.primary_seen_at),
       last_success_at: ms(lane.last_success_at),
+      light_pause_until: ms(lane.light_pause_until),
     },
     latest_run_runtime_version: newestRun ? newestRun.runtime_version : null,
     latest_signature_at: latest(nonces.map((row) => row.created_at)),
@@ -1086,12 +1179,14 @@ function comparable(result) {
     ...result,
     product_latest_checked_at: ms(result.product_latest_checked_at),
     place_latest_checked_at: ms(result.place_latest_checked_at),
+    product_waiting_since: ms(result.product_waiting_since),
     latest_signature_at: ms(result.latest_signature_at),
     coordination: result.coordination && {
       ...result.coordination,
       cooldown_until: ms(result.coordination.cooldown_until),
       primary_seen_at: ms(result.coordination.primary_seen_at),
       last_success_at: ms(result.coordination.last_success_at),
+      light_pause_until: ms(result.coordination.light_pause_until),
     },
     active_product_keywords: result.active_product_keywords_truncated ? null : [...result.active_product_keywords].sort(),
   };
@@ -1103,6 +1198,7 @@ const sqlArgs = (overrides = {}) => ({
   p_never_found_min_checks: RANK_NEVER_FOUND_MIN_CHECKS,
   p_place_partial_min_retries: RANK_PLACE_PARTIAL_MIN_RETRIES,
   ...rankKeywordGroupSnapshotArgs(),
+  p_now: new Date(NOW).toISOString(),
   ...overrides,
 });
 
@@ -1158,6 +1254,7 @@ test("(b) SQL: 경계값 자료에서 함수 결과가 12개 조회의 의미와
     "place_partial",
     "product_latest_checked_at",
     "product_overdue",
+    "product_waiting_since",
     "stuck",
   ]);
   assert.deepEqual(comparable(result), await oracle(args));
@@ -1181,6 +1278,7 @@ test("(b) SQL: 빈 표는 null·false·0·빈 배열이고, 1ms 앞선 지연은
   assert.deepEqual(empty, {
     product_latest_checked_at: null,
     place_latest_checked_at: null,
+    product_waiting_since: null,
     product_overdue: false,
     place_overdue: false,
     coordination: null,
@@ -1236,7 +1334,7 @@ test("(b) SQL: 시각 문자열이 PostgREST 표 응답(json_agg)과 글자까�
     (await restLike("select last_checked_at from public.naver_rank_trackers where last_checked_at is not null order by last_checked_at desc limit 1")).last_checked_at,
   );
   assert.equal(result.product_latest_checked_at, "2026-10-17T02:55:00.123456+00:00");
-  const lane = await restLike("select circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at from public.naver_shopping_worker_coordination where lane_key = 'global'");
+  const lane = await restLike("select circuit_state, circuit_reason, cooldown_until, primary_seen_at, last_success_at, light_pause_until from public.naver_shopping_worker_coordination where lane_key = 'global'");
   assert.deepEqual(result.coordination, lane);
   assert.equal(
     result.latest_signature_at,
@@ -1331,7 +1429,7 @@ test("(c) 핸들러: RPC 이름·인자 이름이 마이그레이션과 같고 �
   assert.ok(handlerSource.includes(`const RANK_HEALTH_SNAPSHOT_RPC = "${RPC}";`));
   for (const name of SNAPSHOT_ARG_NAMES.filter((arg) => arg !== "p_keyword_row_limit")) {
     assert.ok(handlerSource.includes(`${name}: `), `핸들러가 ${name} 를 넘긴다`);
-    assert.ok(migration.includes(`  ${name} `), `마이그레이션이 ${name} 를 받는다`);
+    assert.ok(lightSnapshotSql.includes(`  ${name} `), `마이그레이션이 ${name} 를 받는다`);
   }
   assert.ok(migration.includes("  p_keyword_row_limit integer"));
   assert.deepEqual(rankKeywordGroupSnapshotArgs(), { p_keyword_row_limit: RANK_KEYWORD_GROUP_ROW_LIMIT });

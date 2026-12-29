@@ -1,0 +1,361 @@
+/* 모먼트 인사이트 · 쇼핑 순위 목록(N 30일) 모양 — 2026-12-30, 시안 13판. mi-rank-board.js 와 한 벌이다.
+   모든 규칙은 .mi-rb 안에서만 듣는다(플레이스 · 쿠팡 순위 화면에는 닿지 않는다). *//* 틀과 색 */
+
+:is(#mi-admin,#mi-clean) .mi-rb { --rb-ink:#15223a; --rb-muted:#536178; --rb-line:#dfe5ef; --rb-edge:#c9d1df; --rb-soft:#f3f5f8; --rb-blue:#1d55d8; --rb-wash:#edf3ff; --rb-navy:#091d3e; --rb-green:#007357; --rb-red:#b82b30; --rb-amber:#a8520a; --rb-tap:40px; --rb-inset:18px;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:0; border:0; background:none; box-shadow:none; color:var(--rb-ink); font-size:15px; line-height:1.55; letter-spacing:-.015em; font-variant-numeric:tabular-nums; word-break:keep-all; overflow-wrap:anywhere; text-align:left }
+:is(#mi-admin,#mi-clean) .mi-rb *,
+:is(#mi-admin,#mi-clean) .mi-rb *::before,
+:is(#mi-admin,#mi-clean) .mi-rb *::after { box-sizing:border-box }
+:is(#mi-admin,#mi-clean) .mi-rb [hidden] { display:none !important }
+:is(#mi-admin,#mi-clean) .mi-rb :is(h2,h3,h4,p) { margin:0; padding:0; color:inherit; letter-spacing:-.02em; line-height:1.4; font-weight:700; text-transform:none }
+:is(#mi-admin,#mi-clean) .mi-rb p { font-weight:400 }
+:is(#mi-admin,#mi-clean) .mi-rb small { font-size:13px; font-weight:500; color:var(--rb-muted); letter-spacing:normal }
+:is(#mi-admin,#mi-clean) .mi-rb svg { display:block; flex:none }
+:is(#mi-admin,#mi-clean) .mi-rb a { color:inherit; text-decoration:none }
+:is(#mi-admin,#mi-clean) .mi-rb :is(button,input,select) { font-family:inherit; letter-spacing:inherit }
+:is(#mi-admin,#mi-clean) .mi-rb :focus-visible { outline:2px solid var(--rb-blue); outline-offset:1px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:var(--rb-tap); min-width:var(--rb-tap); padding:7px 13px; border:1px solid var(--rb-line); border-radius:8px; background:#fff; color:var(--rb-ink); font-size:14px; font-weight:600; line-height:1.4; white-space:nowrap; cursor:pointer; box-shadow:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn:hover { background:var(--rb-soft) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn:disabled { opacity:.55; cursor:default }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn.is-primary { background:var(--rb-blue); border-color:var(--rb-blue); color:#fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn.is-primary:hover { background:#1846b8 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn.is-blue { color:var(--rb-blue); border-color:#c7d6f6 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn.is-plain { border-color:transparent; padding-inline:9px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn.is-danger { color:var(--rb-red) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn[aria-pressed=true] { color:var(--rb-blue); border-color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-text { border:0; background:none; min-height:var(--rb-tap); min-width:var(--rb-tap); color:var(--rb-blue); font-size:13px; font-weight:600; cursor:pointer }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-field { min-width:0; display:flex; align-items:center; gap:10px; padding:0 14px; border:1px solid var(--rb-edge); border-radius:9px; background:#fff; color:var(--rb-muted); margin:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-field:focus-within { border-color:var(--rb-blue); box-shadow:0 0 0 1px var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-field input { flex:1; min-width:0; width:100%; height:44px; min-height:0; padding:0; border:0; background:none; box-shadow:none; color:var(--rb-ink); font-size:15px; outline:0; border-radius:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-field input::placeholder { color:var(--rb-muted); opacity:1 }
+:is(#mi-admin,#mi-clean) .mi-rb select.rb-select { appearance:none; width:auto; min-height:var(--rb-tap); height:var(--rb-tap); padding:0 26px 0 10px; border:1px solid var(--rb-edge); border-radius:8px; color:var(--rb-ink); font-size:14px; line-height:1.3; cursor:pointer; background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23394353' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 6px center / 16px }
+:is(#mi-admin,#mi-clean) .mi-rb input[type=checkbox] { appearance:none; margin:0; width:17px; min-width:17px; height:17px; min-height:0; padding:0; border:1px solid #acb6c7; border-radius:4px; background:#fff; cursor:pointer; display:grid; place-items:center }
+:is(#mi-admin,#mi-clean) .mi-rb input[type=checkbox]:is(:checked,:indeterminate) { background:var(--rb-blue); border-color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb input[type=checkbox]:checked::before { content:""; width:6px; height:10px; border:solid #fff; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg) }
+:is(#mi-admin,#mi-clean) .mi-rb input[type=checkbox]:indeterminate::before { content:""; width:9px; height:2px; background:#fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-check { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-width:var(--rb-tap); min-height:var(--rb-tap); margin:0; font-size:14px; font-weight:600; white-space:nowrap; cursor:pointer; color:var(--rb-ink) }/* 맨 위 한 줄: 무엇을 재는지 · 마지막 갱신 */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-head { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; min-height:34px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-head h2 { font-size:20px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status { display:inline-flex; align-items:center; gap:6px; min-height:34px; padding:0 4px; border:0; background:none; color:var(--rb-muted); font-size:13px; font-weight:500; cursor:pointer; border-radius:8px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status:hover { background:var(--rb-soft) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status i { width:8px; height:8px; border-radius:50%; background:#0da57c }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status.is-warn i { background:#ef912d }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status.is-error i { background:#e5636c }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status-line { margin:0 0 14px; padding:0 4px; font-size:14px; line-height:22px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status-line b { color:inherit; font-weight:700 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status .rb-i-chev { transition:transform .2s }
+:is(#mi-admin,#mi-clean) .mi-rb [aria-expanded=true] > .rb-i-chev { transform:rotate(180deg) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-scope { font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-lead + :not(:empty)::before { content:" · " }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-phone { display:none; padding:0 }
+:is(#mi-admin,#mi-clean) .mi-rb [data-rank-status] { margin:0 0 0 auto; min-height:0; font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb [data-rank-status]:empty { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb [data-rank-status].is-ok { color:var(--rb-green) }
+:is(#mi-admin,#mi-clean) .mi-rb [data-rank-status].is-warn { color:var(--rb-amber) }/* 등록 */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-entry { padding:14px; border:1px solid var(--rb-line); border-radius:14px; background:#fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-entry-fields { display:grid; gap:10px; grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) auto auto }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-entry .rb-btn.is-primary { font-size:16px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-help { margin-top:10px; color:var(--rb-muted); font-size:13px }/* 색 띠 카드와 견줄 날 */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-tools { display:grid; align-items:center; gap:18px; grid-template-columns:minmax(0,1fr) auto }
+/* 화면 이름은 위 띠에 있다. 읽어 주는 프로그램용 제목만 남은 머리칸이 빈 줄로 보이지 않게 한다. */
+#mi-clean .mi-wrap #mi-naver-rank-tracking.mi-view > .mi-screen-head,
+#mi-admin:has([data-mi-target-picker]:not([hidden])) .mi-wrap #mi-admin-naver-rank-tracking.mi-view > .mi-head { min-height:0; height:0; margin:0; padding:0 }
+/* 위 띠에 대상 광고주를 고르는 칸이 있으면 같은 이름을 한 번 더 적지 않는다. */
+#mi-admin:has([data-mi-target-picker]:not([hidden])) #mi-admin-naver-rank-tracking > .mi-head .mi-target-echo { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px }
+:is(#mi-admin,#mi-clean) .mi-rb .is-blue { --rb-accent:#2967e7; --rb-text:#174ec8 }
+:is(#mi-admin,#mi-clean) .mi-rb .is-green { --rb-accent:#0da57c; --rb-text:#007357 }
+:is(#mi-admin,#mi-clean) .mi-rb .is-red { --rb-accent:#e5636c; --rb-text:#b82b30 }
+:is(#mi-admin,#mi-clean) .mi-rb .is-orange { --rb-accent:#ef912d; --rb-text:#a55205 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-card { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0 4px; min-height:64px; padding:0 14px; text-align:left; border:1px solid var(--rb-line); border-top:3px solid var(--rb-accent); border-radius:14px; background:#fff; box-shadow:0 8px 18px -9px rgb(15 37 68 / .13); cursor:pointer; transition:border-color .15s }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-card:hover { border-color:var(--rb-accent) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-card[aria-pressed=true] { border-color:var(--rb-accent); box-shadow:inset 0 -1px var(--rb-accent),inset 1px 0 var(--rb-accent),inset -1px 0 var(--rb-accent) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-card > span { display:grid; gap:1px; min-width:0; line-height:1.35 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-dot { display:inline-flex; align-items:center; gap:7px; min-width:0; font-size:15px; font-weight:700; color:#0b2243 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-dot::before { content:""; flex:none; width:8px; height:8px; border-radius:50%; background:var(--rb-accent,#8390a3) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-card small { padding-left:15px; min-height:18px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-card strong { color:var(--rb-text); font-size:24px; line-height:1.25; font-weight:700 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-compare { display:flex; align-items:center; gap:12px; font-size:14px; font-weight:600; color:var(--rb-muted); white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-periods { display:grid; grid-template-columns:repeat(3,64px) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-periods button { min-height:var(--rb-tap); margin-left:-1px; padding:0; border:1px solid var(--rb-edge); border-radius:0; background:#fff; color:var(--rb-muted); font-size:13px; font-weight:600; cursor:pointer }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-periods button:first-child { margin:0; border-radius:9px 0 0 9px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-periods button:last-child { border-radius:0 9px 9px 0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-periods button:hover { background:var(--rb-soft) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-periods button[aria-pressed=true] { position:relative; z-index:1; background:var(--rb-wash); color:var(--rb-blue); border-color:var(--rb-blue); font-weight:700 }/* 등록 칸이 열려 있으면 파란 단추는 그 안의 것 하나만 남긴다 */
+:is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-add][aria-expanded=true] { background:#fff; color:var(--rb-blue); border-color:#adc5fc }
+/* 목록 도구 */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-bar { display:flex; align-items:center; gap:8px; min-height:var(--rb-tap) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-overview { flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; line-height:20px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-overview strong { font-size:16px; font-weight:700 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-lost { flex-basis:100%; min-width:0; display:flex; gap:4px; white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-lost :is(i,b) { font:inherit }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-lost b { min-width:0; overflow:hidden; text-overflow:ellipsis }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-lost span { color:var(--rb-ink); font-weight:600 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-find { width:170px; gap:8px; padding-inline:12px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-find input { height:38px; font-size:14px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-find + label { margin:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-group-select { width:112px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-sort { width:148px }/* 표 */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-table { border:1px solid var(--rb-line); border-radius:14px; background:#fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-grid { --rb-first:0px; --rb-rank:112px; --rb-diff:112px; --rb-days:260px; --rb-quick:0px; --rb-end:54px; display:grid; align-items:center; text-align:center; padding-inline:var(--rb-inset) 8px; grid-template-columns:var(--rb-first) minmax(0,1.36fr) var(--rb-rank) var(--rb-diff) minmax(0,1fr) var(--rb-days) var(--rb-quick) var(--rb-end) }
+:is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-grid { --rb-first:calc(2 * var(--rb-tap)) }
+:is(#mi-admin,#mi-clean) .mi-rb.is-editing.is-sorted .rb-grid { --rb-first:var(--rb-tap) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-grid > * { min-width:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-columns { min-height:46px; font-size:14px; font-weight:600; color:var(--rb-muted); border-bottom:1px solid var(--rb-line) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-columns .rb-first,
+:is(#mi-admin,#mi-clean) .mi-rb .rb-id { grid-column:2; text-align:left }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-rank-head { text-align:right; padding-right:22px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-open-head,
+:is(#mi-admin,#mi-clean) .mi-rb .rb-open { grid-column:-2 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-group-head { display:flex; align-items:center; gap:8px; min-height:32px; padding-inline:var(--rb-inset); background:#f8fafc; border-top:1px solid var(--rb-line) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-columns + .rb-group .rb-group-head { border-top:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-group-head h3 { display:flex; align-items:center; gap:8px; min-width:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-group-head small { font-size:14px; font-weight:600 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-group-head .rb-check { min-height:32px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-fold { display:grid; place-items:center; width:32px; height:32px; padding:0; border:0; border-radius:8px; background:none; color:var(--rb-muted); cursor:pointer }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-fold[aria-expanded=true] .rb-i-chev { transform:rotate(180deg) }
+:is(#mi-admin,#mi-clean) .mi-rb:not(.is-editing) :is(.rb-group-head .rb-check,.rb-controls,.rb-fold[aria-expanded=true]) { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-row { display:block; margin:0; padding:0; border:0; border-top:1px solid var(--rb-line); border-radius:0; background:none; box-shadow:none; overflow:visible }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-line { min-height:56px; cursor:pointer; transition:background .15s }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-line:hover { background:#fbfcff }
+:is(#mi-admin,#mi-clean) .mi-rb :is(.is-picked,.is-open) > .rb-line { background:#f5f8ff }
+:is(#mi-admin,#mi-clean) .mi-rb .is-open > .rb-line { box-shadow:inset 3px 0 var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .is-paused > .rb-line { opacity:.6 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-row.is-dragging { opacity:.55 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-row.is-drag-over { box-shadow:inset 0 3px 0 var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-controls { grid-column:1; display:flex; align-items:center; margin-left:-7px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-handle { display:grid; place-items:center; width:var(--rb-tap); height:var(--rb-tap); color:#97a2b5; cursor:grab; touch-action:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-id { padding:5px 2px 5px 0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-id h3 { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; font-size:16px; font-weight:700 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-id h3 a:hover { color:var(--rb-blue); text-decoration:underline; text-underline-offset:3px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-id h3 small { white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-id h3 small { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-name { display:flex; align-items:center; gap:4px; width:fit-content; max-width:100%; margin-top:2px; color:var(--rb-muted); font-size:13px; line-height:1.4 }
+:is(#mi-admin,#mi-clean) .mi-rb a.rb-name:hover { text-decoration:underline; text-underline-offset:3px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-name span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-seller { flex:none; max-width:42%; padding-left:7px; margin-left:3px; border-left:1px solid var(--rb-edge); line-height:1.15 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-now { display:grid; justify-items:end; padding-right:20px; line-height:1.15; white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-now b { font-size:30px; font-weight:700 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-now i { font-style:normal; font-size:18px; font-weight:700; margin-left:2px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-now.is-out { font-size:15px; font-weight:700; color:var(--rb-amber); line-height:1.4 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-now.is-wait { font-size:14px; font-weight:700; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-asof { font-size:12px; line-height:1.3 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-move { display:flex; flex-direction:column; align-items:center; gap:2px; line-height:1.2 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-delta { font-size:15px; font-weight:700; line-height:1.4; white-space:nowrap; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-delta.is-up { color:var(--rb-green); background:#eaf6f1 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-delta.is-down { color:var(--rb-red); background:#fceeee }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-delta:is(.is-up,.is-down) { padding:2px 9px; border-radius:20px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-delta.is-words { font-size:13px; font-weight:600; background:none; padding:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-delta.is-missing { font-weight:500 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-spark { padding-inline:6px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-short { font-size:14px; font-weight:600; text-align:center; white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-short.is-wait { color:var(--rb-muted); font-weight:500; white-space:normal; text-wrap:balance }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-hint { display:flex; align-items:center; justify-content:center; gap:12px; color:var(--rb-amber); font-size:13px; font-weight:600; line-height:1.4 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-hint.is-fail { color:var(--rb-red) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-hint button { border:1px solid var(--rb-line); border-radius:8px; background:#fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-plot { position:relative; height:38px; color:#2967e7 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-plot svg { width:100%; height:100%; overflow:visible; pointer-events:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-guide { fill:none; stroke:var(--rb-line); stroke-width:1; stroke-dasharray:3 3; vector-effect:non-scaling-stroke }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-trace.is-draw { animation:rb-draw .7s ease-out }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-point { position:absolute; width:5px; height:5px; border-radius:50%; background:currentColor; transform:translate(-50%,-50%); pointer-events:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-point.is-latest { width:7px; height:7px; box-shadow:0 0 0 1.5px #fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-point.is-outside { width:4px; height:4px; box-sizing:border-box; border:1px solid #b45f12; background:#fff; box-shadow:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-point.is-outside.is-latest { width:7px; height:7px; border-width:2px }
+:is(#mi-admin,#mi-clean) .mi-rb .is-large .rb-point.is-outside { width:6px; height:6px }
+:is(#mi-admin,#mi-clean) .mi-rb .is-large .rb-point.is-outside.is-latest { width:9px; height:9px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-narrow { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-tick.is-outside { color:var(--rb-amber) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-event-dot { position:absolute; width:9px; height:9px; border-radius:50%; background:#7c5cff; box-shadow:0 0 0 1.5px #fff; transform:translate(-50%,-50%); pointer-events:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-event-line { position:absolute; inset-block:-3px 0; border-left:1px dashed #957ef6; pointer-events:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-tip { position:absolute; bottom:calc(100% + 2px); z-index:3; transform:translateX(-50%); padding:3px 9px; border-radius:6px; background:var(--rb-navy); color:#fff; font-size:13px; line-height:1.5; white-space:nowrap; pointer-events:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-recent { align-self:stretch; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:stretch }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-day { display:grid; place-content:center; justify-items:center; font-size:13px; line-height:1.38 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-day span { display:grid; font-weight:500 }
+:is(#mi-admin,#mi-clean) .mi-rb em { font-style:normal }
+:is(#mi-admin,#mi-clean) .mi-rb em.sat { color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb em.sun { color:var(--rb-red) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-day b { font-size:14px; font-weight:500 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-day b.is-outside { font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb b.is-none { color:#8390a3; font-weight:400 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-open { justify-self:center; display:grid; place-items:center; width:var(--rb-tap); height:var(--rb-tap); padding:0; border:0; border-radius:8px; background:none; color:var(--rb-muted); cursor:pointer }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-open:hover { background:var(--rb-soft); color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-open .rb-i-chev { transition:transform .2s }
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-id .mi-rank-keyword-volume { display:inline; padding:0; border:0; background:none; font-size:13px; font-weight:500; line-height:1.4; letter-spacing:normal; color:var(--rb-muted); white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-id .mi-rank-keyword-volume { display:none }/* 고른 것 정리(편집에서 체크했을 때) */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-btn[data-rb-add] { gap:0; white-space:pre }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 0 12px; padding:12px 16px; border:1px solid #c5d6fa; border-radius:14px; background:var(--rb-wash); box-shadow:none }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-title { display:block; min-width:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-title :is(strong,small) { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-title span { font-size:16px; font-weight:700; color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions { flex:1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-group-combo { flex:1 1 220px; min-width:0 }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-group-combo input { font-size:15px; min-height:var(--rb-tap) }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions button:not(.mi-rank-group-menu button) { min-height:var(--rb-tap); padding:7px 13px; border:1px solid var(--rb-line); border-radius:8px; background:#fff; color:var(--rb-ink); font-size:14px; font-weight:600; box-shadow:none }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions [data-rank-bulk-move] { color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions [data-rank-refresh-all] { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-buttons .mi-rank-option-edit { display:inline-flex; align-items:center; min-height:var(--rb-tap); padding:7px 13px; border:1px solid var(--rb-line); border-radius:8px; background:#fff; color:var(--rb-ink); font-size:14px; font-weight:600; line-height:1.4; box-shadow:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-buttons .mi-rank-option-edit:is(.is-on,.is-suggest) { color:var(--rb-blue); border-color:#c7d6f6 }/* 펼친 곳 */
+
+
+:is(#mi-admin,#mi-clean) .mi-rb .rb-detail { padding:18px var(--rb-inset) 16px; border-top:1px solid var(--rb-line) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-history { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.8fr); gap:26px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-sub { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; margin-bottom:10px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-sub h4 { font-size:17px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-sub > span { font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-event-key { display:inline-flex; align-items:center; gap:5px; font-weight:600 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-sub > .rb-event-key { color:#6144c2 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-event-key::before { content:""; width:7px; height:7px; border-radius:50%; background:#7c5cff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-stats { display:flex; flex-wrap:wrap; gap:2px 12px; flex-basis:100%; font-size:13px; color:var(--rb-muted); line-height:1.4 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-stats b { color:var(--rb-ink); white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-history .rb-short { display:grid; place-items:center; min-height:150px; border-radius:8px; background:#f7f8fa; font-size:20px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-plot.is-large { height:130px; margin:22px 12px 30px 48px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-tick { position:absolute; right:calc(100% + 5px); transform:translateY(-50%); font-size:13px; color:var(--rb-muted); white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-xlabels { position:relative; margin-top:6px; font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-xlabels span { position:absolute; transform:translateX(-50%); white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-calendar { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:4px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-cell { display:grid; align-content:center; justify-items:center; min-height:54px; padding:0; border:0; border-radius:5px; background:#f7f8fa; color:var(--rb-muted); font-size:13px; font-weight:400; line-height:1.38; white-space:normal; cursor:pointer }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-cell b:not(.is-none) { font-size:14px; font-weight:600; color:var(--rb-ink) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-cell.is-today { background:#dfebff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-cell:is(:hover,:focus-visible,[aria-pressed=true]) { box-shadow:inset 0 0 0 1.5px var(--rb-blue); outline:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-day-line { margin-top:8px; font-size:14px; font-weight:600 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-legend { font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-changes { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; margin-top:14px; padding-top:12px; border-top:1px solid var(--rb-line); color:var(--rb-muted); font-size:14px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-changes h4 { font-size:16px; color:var(--rb-ink) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-changes b { color:var(--rb-ink) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-event-day { color:#6144c2; font-weight:600; white-space:nowrap }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-diff span { display:inline-block }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-event-ranks { margin-left:auto; font-size:13px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-notes { display:grid; gap:4px; margin-top:14px; padding-top:12px; border-top:1px solid var(--rb-line); font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; margin-top:12px; padding-top:12px; border-top:1px solid var(--rb-line) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-facts { display:flex; flex-wrap:wrap; gap:2px 18px; font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-facts b { color:var(--rb-ink); font-weight:600 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-blank { padding:56px 18px; text-align:center; border:1px solid var(--rb-line); border-radius:14px; background:#fff }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-blank svg { margin:0 auto 14px; color:var(--rb-blue) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-blank h3 { font-size:20px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-blank p { margin-top:6px; color:var(--rb-muted) }
+
+@media (max-width:1365px) {
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-grid { --rb-days:220px; --rb-rank:98px; --rb-diff:98px; --rb-end:48px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-filters { gap:7px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card { padding-inline:10px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-find { width:130px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-history { gap:16px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-calendar { gap:2px }
+}
+@media (max-width:1180px) {
+  :is(#mi-admin,#mi-clean) .mi-rb { --rb-inset:12px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-tools { grid-template-columns:minmax(0,1fr) }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar { flex-wrap:wrap }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-overview { flex-basis:100% }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-find { flex:1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-grid { --rb-rank:86px; --rb-diff:90px; --rb-days:195px; --rb-end:44px; --rb-quick:0px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-now b { font-size:25px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-now { padding-right:8px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-rank-head { padding-right:8px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-history { grid-template-columns:minmax(0,1fr) }
+}
+@media (max-width:735px) {
+  :is(#mi-admin,#mi-clean) .mi-rb { --rb-tap:44px; gap:8px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-entry { padding:10px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-entry-fields { grid-template-columns:minmax(0,1fr) auto; gap:6px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-entry-fields > :nth-child(2) { grid-area:2/1/3/-1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-entry-fields .rb-btn.is-primary { grid-area:3/1/4/-1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-entry-fields [data-rb-entry-close] { grid-area:1/2 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-field { padding-inline:10px; gap:7px }
+  :is(#mi-admin,#mi-clean) .mi-rb :is(.rb-field,.rb-find) input { height:44px; font-size:16px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-tools { gap:8px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-filters { gap:6px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card { grid-template-columns:minmax(0,1fr); justify-items:center; align-content:center; gap:0; min-height:68px; padding:0 2px; border-radius:10px; text-align:center }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card > span { display:contents }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card .rb-dot { order:0; font-size:13px; gap:4px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card .rb-dot::before { width:6px; height:6px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card strong { order:1; font-size:21px; line-height:22px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-wide { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-narrow { display:inline }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-lead { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-lead + :not(:empty)::before { content:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-card small { order:2; padding:0; font-size:12px; line-height:15px; min-height:15px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-compare { gap:10px; font-size:13px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-periods { flex:1; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-lost { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px 44px 44px auto; gap:6px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-overview { grid-column:1/3; grid-row:1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-overview strong { font-size:15px; white-space:nowrap }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-tools=find] { grid-column:3; grid-row:1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-tools=more] { grid-column:5; grid-row:1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-add] { grid-column:6; grid-row:1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-phone { display:inline-flex }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [aria-expanded=true].rb-phone { color:var(--rb-blue); background:var(--rb-wash); border-color:#adc5fc }
+  :is(#mi-admin,#mi-clean) .mi-rb:not(.is-find) .rb-find,
+:is(#mi-admin,#mi-clean) .mi-rb:not(.is-more):not(.is-editing) .rb-bar :is(.rb-group-wrap,.rb-sort,[data-rb-edit]) { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-add] span { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-find { grid-column:1/-1; width:100% }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar .rb-group-wrap { grid-column:1/3; display:grid }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar .rb-sort { grid-column:3/-1; width:100% }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-group-select { width:100% }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-edit] { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-bar [data-rb-save] { grid-column:4; grid-row:1; padding:0; gap:0; font-size:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-columns,
+:is(#mi-admin,#mi-clean) .mi-rb .rb-line .rb-recent { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-table { overflow:clip }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-group:first-child .rb-group-head { border-top:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-grid,
+:is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-grid,
+:is(#mi-admin,#mi-clean) .mi-rb.is-editing.is-sorted .rb-grid { position:relative; grid-template-columns:104px minmax(0,1fr); grid-template-rows:auto minmax(42px,auto); gap:0 10px; padding:8px 12px 6px; min-height:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-id { grid-area:1/1/2/-1; padding:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-id h3 { padding-right:128px; min-height:26px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-id .mi-rank-keyword-volume,
+:is(#mi-admin,#mi-clean) .mi-rb .rb-seller { display:none }
+  :is(#mi-admin,#mi-clean) .mi-rb .is-open .rb-id :is(.mi-rank-keyword-volume,.rb-seller) { display:inline }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-now { position:absolute; top:4px; right:52px; padding:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-now.is-out { top:9px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-now b { font-size:27px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-open { position:absolute; top:2px; right:4px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-move { grid-area:2/1; align-items:flex-start }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-spark { grid-area:2/2; padding:0 34px 0 0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-spark .rb-plot { height:32px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-hint { justify-content:flex-end }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-controls { position:absolute; top:2px; left:2px; margin:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-controls > * { min-width:36px; width:36px }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-move { padding-left:74px }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing.is-sorted .rb-move { padding-left:38px }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-grid.rb-line { grid-template-columns:178px minmax(0,1fr) }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-id h3 { padding-right:118px }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing .rb-id { padding-left:74px }
+  :is(#mi-admin,#mi-clean) .mi-rb.is-editing.is-sorted .rb-id { padding-left:38px }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-bar { position:relative; display:grid; gap:8px; padding:10px }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-title { line-height:28px; padding-left:4px }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions [data-rank-download-selected] { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions .mi-rank-group-combo { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions .mi-rank-group-menu { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions button:not(.mi-rank-group-menu button) { width:auto; padding-inline:4px; font-size:13px; white-space:nowrap }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions .mi-rank-group-menu-toggle:not(.mi-rank-group-menu button) { padding-inline:12px }
+  :is(#mi-admin,#mi-clean) .mi-rb .mi-rank-bulk-actions [data-rank-select-clear]:not(.mi-rank-group-menu button) { position:absolute; top:4px; right:6px; min-height:40px; padding-inline:8px; border:0; background:none; color:var(--rb-muted) }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-detail { padding:14px 12px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-plot.is-large { height:115px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-calendar { grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-event-ranks { margin-left:0 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-buttons { width:100%; margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-buttons .rb-btn.is-danger { border-color:var(--rb-line) }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-blank { padding:40px 14px }
+}
+
+@keyframes rb-draw { from { stroke-dasharray:0 1 } to { stroke-dasharray:1 1 } }
+@media (prefers-reduced-motion:reduce) {
+  :is(#mi-admin,#mi-clean) .mi-rb *, :is(#mi-admin,#mi-clean) .mi-rb *::before { animation:none !important; transition:none !important }
+}

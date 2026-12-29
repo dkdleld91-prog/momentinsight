@@ -781,9 +781,19 @@ function trustedCollectorWindow(payload, options = {}) {
     : payload?.crossPageProof === undefined;
   const finiteEvidenceValid = payload?.finiteWindowProof === undefined
     || Boolean(stableFiniteWindowProof);
-  const coverageComplete = checkedCount >= expectedLimit || sourceExhausted;
+  // 1.1.35 가벼운 수집: 정한 깊이까지 한 번만 읽은 창(표식 검사는 local-worker-contract 의
+  // validateLightLocalWorkerWindow). 증명을 함께 싣지 않고, 두 쪽에 걸친 같은 상품은 보인 자리대로 둔다.
+  const light = options.light === true;
+  const lightEvidenceValid = light
+    ? payload?.lightWindow !== undefined
+      && payload?.crossPageProof === undefined
+      && payload?.finiteWindowProof === undefined
+      && payload?.renderedOrderProof === undefined
+    : payload?.lightWindow === undefined;
+  const coverageComplete = light || checkedCount >= expectedLimit || sourceExhausted;
   if (
-    !payload
+    !lightEvidenceValid
+    || !payload
     || typeof payload !== "object"
     || Array.isArray(payload)
     || payload.ok !== true
@@ -809,7 +819,7 @@ function trustedCollectorWindow(payload, options = {}) {
     || rawCount < checkedCount + excludedAdCount
     || !sequentialRanks
     || identityKeys.length !== items.length
-    || !duplicateEvidenceValid
+    || (!light && !duplicateEvidenceValid)
     || !finiteEvidenceValid
     || !renderedOrderEvidenceValid
     || !complete

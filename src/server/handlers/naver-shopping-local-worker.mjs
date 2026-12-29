@@ -6,9 +6,21 @@ import {
   LOCAL_WORKER_ORGANIC_LIMIT,
   localWorkerCollectionKey,
   sanitizeCollectionErrorDetail,
+  validateLightLocalWorkerWindow,
   validateLocalWorkerJob,
   validateStrictLocalWorkerWindow,
 } from "../naver-shopping/local-worker-contract.mjs";
+import {
+  LIGHT_BEGIN_POLICY,
+  lightCoveredDepth,
+  lightPageLimit,
+  lightFailureClass,
+  lightMemberEnd,
+  lightMissDoubtful,
+  lightNotFoundMessage,
+  lightRetryAt,
+  nextLightCheckAt,
+} from "../naver-shopping/light-plan.mjs";
 import { claimShoppingWorkerWake } from "../naver-shopping/worker-wake.mjs";
 import { protectedJson } from "../security.mjs";
 import {
@@ -46,7 +58,7 @@ const SNAPSHOT_HISTORY_PER_TRACKER = 120;
 const SAFE_FAILURE_PATTERN = /^[a-z0-9_:-]{3,80}$/u;
 const WORKER_ID_PATTERN = /^[a-z0-9][a-z0-9:_-]{2,63}$/u;
 const WORKER_LANE_TOKEN_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.34";
+const EXPECTED_WORKER_RUNTIME_VERSION = "1.1.35";
 const WORKER_RUNTIME_VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
 const WORKER_RUNTIME_FINGERPRINT_PATTERN = /^(?!0{64}$)[0-9a-f]{64}$/u;
 const WORKER_RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -738,7 +750,7 @@ async function claimCycleKeyword(ctx, body) {
   }
 }
 
-async function loadClaimTrackers(ctx, job) {
+async function loadClaimTrackers(ctx, job, { skipMissing = false } = {}) {
   const ids = job.claims.map((claim) => claim.trackerId);
   const query = (columns) => ctx.supabaseAdmin
     .from("naver_rank_trackers")
@@ -760,12 +772,13 @@ async function loadClaimTrackers(ctx, job) {
   }
   if (error) throw workerError("LOCAL_WORKER_COMMIT_UNAVAILABLE", 503);
   const byId = new Map((data || []).map((row) => [String(row.id).toLowerCase(), row]));
-  return job.claims.map((claim) => {
+  return job.claims.flatMap((claim) => {
     const tracker = byId.get(claim.trackerId);
     if (!tracker || normalizedKeywordKey(tracker.keyword) !== normalizedKeywordKey(job.keyword)) {
+      if (skipMissing) return [];
       throw workerError("LOCAL_WORKER_TRACKER_MISMATCH", 409);
     }
-    return { claim, tracker };
+    return [{ claim, tracker }];
   });
 }
 
@@ -803,6 +816,276 @@ async function loadVerifiedCatalogs(ctx, claimTrackers, checkedAt, historyByTrac
   ]));
 }
 
+// 창 하나에서 추적 하나의 대표 순위를 정한다(네이버 요청 0). 예전 300위 저장 · 가벼운 수집의 '찾았는지' · 가벼운 저장이 함께 쓴다.
+async function matchTrackerInWindow({ window, tracker, verifiedCatalogs, catalogHistory, acceptFinite = null }) {
+  const verifiedRelatedCatalogId = verifiedCatalogs.get(String(tracker.id).toLowerCase()) || "";
+  const directTarget = buildRankTarget({
+    targetProductId: tracker.product_id,
+    targetUrl: tracker.product_url,
+  });
+  if (directTarget.hasDirectTarget !== true || directTarget.productIds.length < 1) {
+    throw workerError("LOCAL_WORKER_MATCH_RESULT_INCOMPLETE", 422);
+  }
+  // The worker already supplied a fresh trusted window and the DB
+  // row contains the canonical target. Never perform public product/store
+  // fetches during submit: they are both unnecessary and 429/timeout prone.
+  const lookup = await findShoppingRankFromWindow(window, {
+    keyword: tracker.keyword,
+    targetProductId: tracker.product_id,
+    targetUrl: tracker.product_url,
+    targetMallName: tracker.mall_name,
+    targetProductTitle: tracker.product_title,
+    verifiedRelatedCatalogId,
+    maxRank: LOCAL_WORKER_ORGANIC_LIMIT,
+    skipTargetMetadata: true,
+  });
+  const representativeResult = selectRepresentativeTrackingRank(lookup, tracker.product_id);
+  // N30 그룹상품: 옵션 번호가 있는 추적만 같은 창을 한 번 더 훑는다(네이버 요청 0). 옵션 판정은
+  // 절대 던지지 않고, 어긋나면 대표 결과를 그대로 돌려준다 — 묶음의 다른 추적은 영향 없음.
+  const optionProductIds = trackerOptionProductIds(tracker);
+  const result = optionProductIds.length
+      ? await evaluateGroupTrackingRank({
+      window,
+      tracker,
+      representativeResult,
+      optionProductIds,
+      historyRows: catalogHistory.get(String(tracker.id).toLowerCase()) || [],
+      maxRank: LOCAL_WORKER_ORGANIC_LIMIT,
+      selectRepresentative: selectRepresentativeTrackingRank,
+      acceptResult: (candidate) => candidate?.complete === true
+        && Number(candidate.checkedCount) === window.checkedCount
+        && (!acceptFinite || acceptFinite(candidate)),
+    })
+    : representativeResult;
+  if (result.complete !== true || Number(result.checkedCount) !== window.checkedCount) {
+    throw workerError("LOCAL_WORKER_MATCH_RESULT_INCOMPLETE", 422);
+  }
+  const relatedCatalogId = String(result.relatedCatalogProductId || "").trim();
+  const selectedCatalogId = String(result?.item?.catalogId || result?.item?.productId || "").trim();
+  const exactDirectCatalogRelationship = result.trackingRankSource === "related_catalog"
+    && result.relatedCatalogRelationBasis === "catalog_seller_product_id"
+    && relatedCatalogId
+    && relatedCatalogId !== String(tracker.product_id || "").trim()
+    && selectedCatalogId === relatedCatalogId
+    && Array.isArray(result?.item?.catalogSellerProductIds)
+    && result.item.catalogSellerProductIds.map(String).includes(String(tracker.product_id || "").trim());
+  if (result.trackingRankSource === "related_catalog" && !exactDirectCatalogRelationship) {
+    throw workerError("LOCAL_WORKER_MATCH_RESULT_INCOMPLETE", 422);
+  }
+  return result;
+}
+
+// ── 1.1.35 가벼운 수집 ──
+// 순위 기기는 묻고 따르기만 한다: 시작(light-begin) → 쪽마다 열기 전에 허락(light-open) → 읽은 것을 보냄(light-read) / 안 되면 알림(light-fail).
+// 언제 · 무엇을 · 얼마나 깊이 · 멈춤은 모두 DB 함수가 정한다(20261230120000). 여기서는 상품을 찾고, 다 봤는지 판단해 한 번에 저장한다.
+const LIGHT_IDLE_REASON_PATTERN = /^[a-z_]{3,40}$/u;
+
+async function lightRpc(ctx, name, args) {
+  const { data, error } = await ctx.supabaseAdmin.rpc(name, args);
+  if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+    throw workerError("LOCAL_WORKER_LIGHT_UNAVAILABLE", 503);
+  }
+  return data;
+}
+
+const lightRunArgs = (control) => ({
+  p_worker_id: control.workerId,
+  p_lane_token: control.laneToken,
+  p_run_id: control.runId,
+});
+
+async function beginLightRun(ctx, body) {
+  const { workerRole } = workerLaneInput(body, { requireRole: true });
+  const control = workerControlInput(body);
+  const data = await lightRpc(ctx, "mi_begin_naver_shopping_light_run", {
+    ...lightRunArgs(control),
+    p_worker_role: workerRole,
+    p_run_trigger: control.runTrigger,
+    p_runtime_version: control.runtimeVersion,
+    p_runtime_fingerprint: control.runtimeFingerprint,
+    ...LIGHT_BEGIN_POLICY,
+  });
+  if (data.status === "idle") {
+    const reason = String(data.reason || "");
+    return { status: "idle", reason: LIGHT_IDLE_REASON_PATTERN.test(reason) ? reason : "unknown" };
+  }
+  const keyword = normalizeText(data.keyword);
+  if (data.status !== "claimed" || data.runId !== control.runId || !keyword
+    || ![80, 200, 300].includes(data.depth) || data.reservedPages !== lightPageLimit(data.depth)) {
+    throw workerError("LOCAL_WORKER_LIGHT_UNAVAILABLE", 503);
+  }
+  return {
+    status: "claimed",
+    kind: String(data.kind || ""),
+    keyword,
+    depth: data.depth,
+    leaseUntil: new Date(data.leaseUntil).toISOString(),
+  };
+}
+
+async function openLightPage(ctx, body) {
+  const control = workerControlInput(body);
+  const page = Number(body?.page);
+  const openToken = optionalUuid(body?.openToken, "LOCAL_WORKER_LIGHT_OPEN_INVALID");
+  if (!Number.isSafeInteger(page) || page < 1 || page > 8 || !openToken) {
+    throw workerError("LOCAL_WORKER_LIGHT_OPEN_INVALID", 400);
+  }
+  const data = await lightRpc(ctx, "mi_open_naver_shopping_light_page", {
+    ...lightRunArgs(control),
+    p_page: page,
+    p_open_token: openToken,
+  });
+  if (data.allowed === true && data.page === page) return { allowed: true };
+  const reason = String(data.reason || "");
+  return { allowed: false, reason: LIGHT_IDLE_REASON_PATTERN.test(reason) ? reason : "unknown" };
+}
+
+async function loadLightRun(ctx, control) {
+  const { data, error } = await ctx.supabaseAdmin
+    .from("naver_shopping_light_runs")
+    .select("run_id, worker_id, lane_token, state, keyword, depth, members, opened_pages, collection_id")
+    .eq("run_id", control.runId)
+    .maybeSingle();
+  if (error) throw workerError("LOCAL_WORKER_LIGHT_UNAVAILABLE", 503);
+  if (!data || data.worker_id !== control.workerId || String(data.lane_token).toLowerCase() !== control.laneToken
+    || !Array.isArray(data.members)) return null;
+  return {
+    ...data,
+    claims: data.members.map((member) => ({ trackerId: String(member?.trackerId || "").toLowerCase(), depth: Number(member?.depth), recheck: member?.recheck === true })),
+  };
+}
+
+// 한 쪽을 읽을 때마다 지금까지 본 것을 통째로 받는다. 이 묶음의 상품을 모두 찾았거나, 정한 데까지 봤거나, 상품이 더 없으면 그 자리에서 저장한다.
+// 하나라도 판단이 안 서면 저장하지 않고 다음 쪽을 보라고 한다. 답이 끊겨 같은 것을 다시 보내도 한 번만 저장된다.
+async function readLightWindow(ctx, body) {
+  const control = workerControlInput(body);
+  const run = await loadLightRun(ctx, control);
+  if (!run) throw workerError("LOCAL_WORKER_LIGHT_RUN_CLOSED", 409);
+  const window = validateLightLocalWorkerWindow(body?.window, { keyword: run.keyword, depth: run.depth });
+  const { pages } = window.lightWindow;
+  if (run.state === "done" && run.collection_id === window.collectionId) return { done: true, already: true };
+  if (run.state !== "open") throw workerError("LOCAL_WORKER_LIGHT_RUN_CLOSED", 409);
+  if (pages !== Number(run.opened_pages)) throw workerError("LOCAL_WORKER_LIGHT_PAGES_MISMATCH", 409);
+
+  const claimTrackers = await loadClaimTrackers(ctx, { keyword: run.keyword, claims: run.claims }, { skipMissing: true });
+  const catalogHistory = new Map();
+  const verifiedCatalogs = await loadVerifiedCatalogs(ctx, claimTrackers, window.collectedAt, catalogHistory);
+  const decided = [];
+  for (const { claim, tracker } of claimTrackers) {
+    // eslint-disable-next-line no-await-in-loop
+    const result = await matchTrackerInWindow({ window, tracker, verifiedCatalogs, catalogHistory });
+    const end = lightMemberEnd({ matched: result.matched === true && Number(result.rank) >= 1, depth: claim.depth, window });
+    if (!end) {
+      if (window.sourceExhausted) return { done: false, next: false, code: "provider_light_market_unproven" };
+      if (pages >= lightPageLimit(run.depth)) return { done: false, next: false, code: "provider_light_window_incomplete" };
+      return { done: false, next: true };
+    }
+    decided.push({ claim, tracker, result, end: end !== "found" && lightMissDoubtful(tracker, window, claim.recheck) ? "doubtful" : end });
+  }
+  // 되풀이가 섞여 안 보인 것인지 모르는 추적(doubtful)은 아무것도 적지 않고, 다시 볼 때와 깊이만 남긴다.
+
+  const checkedAt = window.collectedAt;
+  const results = decided.map(({ claim, tracker, result, end }) => {
+    if (end === "doubtful") return { trackerId: claim.trackerId, end, nextCheckAt: lightRetryAt(0, tracker.current_rank, new Date(checkedAt)) };
+    const found = end === "found";
+    const lightWindow = { ...window.lightWindow, depth: lightCoveredDepth(claim.depth, window.checkedCount), end };
+    const message = found
+      ? groupTrackingRankMessage(result, representativeTrackingRankMessage(result))
+      : lightNotFoundMessage(lightWindow, window.checkedCount);
+    const record = buildProductRankSnapshotRecord(tracker, checkedAt, result, message);
+    const groupCandidates = findGroupProductCandidates({
+      window,
+      tracker,
+      result,
+      historyRows: catalogHistory.get(String(tracker.id).toLowerCase()) || [],
+    });
+    const groupOptionHit = result?.matchBasis === "group_option";
+    return {
+      trackerId: claim.trackerId,
+      end,
+      nextCheckAt: nextLightCheckAt(found ? Number(result.rank) : null, new Date(checkedAt)),
+      snapshot: {
+        ...record,
+        checked_count: window.checkedCount,
+        item: { ...record.item, lightWindow, ...(groupCandidates.length ? { groupCandidates } : {}) },
+      },
+      productId: groupOptionHit ? null : (result?.targetProductId || result?.item?.productId || null),
+      mallName: groupOptionHit ? null : (result?.exactItem?.mallName || result?.item?.mallName || null),
+      productTitle: groupOptionHit ? null : (result?.exactItem?.title || result?.item?.title || null),
+    };
+  });
+  const saved = await lightRpc(ctx, "mi_finish_naver_shopping_light_run", {
+    ...lightRunArgs(control),
+    p_collection_id: window.collectionId,
+    p_checked_at: checkedAt,
+    p_pages: pages,
+    p_checked_count: window.checkedCount,
+    p_market_total: window.marketTotalStatus === "verified" ? window.marketTotal : null,
+    p_results: results,
+  });
+  if (saved.status !== "done") throw workerError("LOCAL_WORKER_LIGHT_RUN_CLOSED", 409);
+  return {
+    done: true,
+    already: saved.already === true,
+    committed: Number(saved.committed || 0),
+    skipped: Number(saved.skipped || 0),
+  };
+}
+
+async function lightRetryTimes(ctx, run) {
+  if (!run) return {};
+  try {
+    const { data, error } = await ctx.supabaseAdmin
+      .from("naver_rank_trackers")
+      .select("id,current_rank,retry_count")
+      .in("id", run.claims.map((claim) => claim.trackerId));
+    if (error) return {};
+    const now = new Date();
+    return Object.fromEntries((data || []).map((row) => [String(row.id).toLowerCase(), lightRetryAt(row.retry_count, row.current_rank, now)]));
+  } catch {
+    return {};
+  }
+}
+
+// 실패 알림. 잠그는 일이 먼저다: 다른 조회가 안 되더라도 보안 확인은 반드시 적히고, 증거는 그 뒤에 남긴다.
+async function failLightRun(ctx, body) {
+  const control = workerControlInput(body);
+  const errorCode = String(body?.errorCode || "").trim().toLowerCase();
+  if (!SAFE_FAILURE_PATTERN.test(errorCode)) throw workerError("LOCAL_WORKER_FAILURE_CODE_INVALID", 400);
+  const { failureClass, haltReason } = lightFailureClass(errorCode);
+  const run = failureClass === "halt" ? null : await loadLightRun(ctx, control).catch(() => null);
+  const data = await lightRpc(ctx, "mi_fail_naver_shopping_light_run", {
+    ...lightRunArgs(control),
+    p_error_code: errorCode,
+    p_class: failureClass,
+    p_halt_reason: haltReason,
+    p_retry: ["unreadable", "ordinary"].includes(failureClass) ? await lightRetryTimes(ctx, run) : {},
+  });
+  if (data.recorded !== true) throw workerError("LOCAL_WORKER_LIGHT_UNAVAILABLE", 503);
+  let evidence = null;
+  try { evidence = body?.evidence === undefined ? null : validatedFailureEvidence(body.evidence); } catch { evidence = null; }
+  const keyword = normalizeText(run?.keyword || body?.keyword);
+  const errorDetail = sanitizeCollectionErrorDetail(body?.errorDetail, { keyword });
+  if (evidence || errorDetail) {
+    await storeFailureEvidence(ctx, {
+      control,
+      trackerId: run?.claims?.[0]?.trackerId || null,
+      errorCode,
+      scope: failureClass === "halt" ? "security" : "tracker",
+      evidence: evidence
+        ? { ...evidence, ...(errorDetail ? { errorDetail } : {}) }
+        : { version: FAILURE_ERROR_DETAIL_EVIDENCE_VERSION, errorDetail },
+      keyword: evidence ? keyword : "",
+    });
+  }
+  return { recorded: true, halted: data.halted === true };
+}
+
+const LIGHT_ACTIONS = { "light-begin": beginLightRun, "light-open": openLightPage, "light-read": readLightWindow, "light-fail": failLightRun };
+// 예전 300위 방식(한 묶음 8쪽 이상)으로는 더 이상 일을 내주지 않는다. 시험에서만 켠다.
+const HEAVY_ACTIONS = new Set(["claim-lane", "claim-wake", "claim", "queue-all-active-trackers"]);
+const heavyCollectionAllowed = () => process.env.MI_NAVER_SHOPPING_HEAVY_COLLECTION === "true";
+
 async function submitWindow(ctx, rawJob, rawWindow) {
   const job = validateLocalWorkerJob(rawJob, {
     requireActiveLease: true,
@@ -831,62 +1114,16 @@ async function submitWindow(ctx, rawJob, rawWindow) {
     const verifiedCatalogs = await loadVerifiedCatalogs(ctx, claimTrackers, window.collectedAt, catalogHistory);
     for (const { claim, tracker } of claimTrackers) {
       const checkedAt = window.collectedAt;
-      const verifiedRelatedCatalogId = verifiedCatalogs.get(String(tracker.id).toLowerCase()) || "";
-      const directTarget = buildRankTarget({
-        targetProductId: tracker.product_id,
-        targetUrl: tracker.product_url,
-      });
-      if (directTarget.hasDirectTarget !== true || directTarget.productIds.length < 1) {
-        throw workerError("LOCAL_WORKER_MATCH_RESULT_INCOMPLETE", 422);
-      }
-      // The worker already supplied a fresh trusted 300-item window and the DB
-      // row contains the canonical target. Never perform public product/store
-      // fetches during submit: they are both unnecessary and 429/timeout prone.
       // eslint-disable-next-line no-await-in-loop
-      const lookup = await findShoppingRankFromWindow(window, {
-        keyword: tracker.keyword,
-        targetProductId: tracker.product_id,
-        targetUrl: tracker.product_url,
-        targetMallName: tracker.mall_name,
-        targetProductTitle: tracker.product_title,
-        verifiedRelatedCatalogId,
-        maxRank: LOCAL_WORKER_ORGANIC_LIMIT,
-        skipTargetMetadata: true,
+      const result = await matchTrackerInWindow({
+        window,
+        tracker,
+        verifiedCatalogs,
+        catalogHistory,
+        acceptFinite: finiteWindow
+          ? (candidate) => isValidFiniteMatchResult(candidate, window.checkedCount)
+          : null,
       });
-      const representativeResult = selectRepresentativeTrackingRank(lookup, tracker.product_id);
-      // N30 그룹상품: 옵션 번호가 있는 추적만 같은 창을 한 번 더 훑는다(네이버 요청 0). 옵션 판정은
-      // 절대 던지지 않고, 어긋나면 대표 결과를 그대로 돌려준다 — 묶음의 다른 추적은 영향 없음.
-      const optionProductIds = trackerOptionProductIds(tracker);
-      const result = optionProductIds.length
-        // eslint-disable-next-line no-await-in-loop
-        ? await evaluateGroupTrackingRank({
-          window,
-          tracker,
-          representativeResult,
-          optionProductIds,
-          historyRows: catalogHistory.get(String(tracker.id).toLowerCase()) || [],
-          maxRank: LOCAL_WORKER_ORGANIC_LIMIT,
-          selectRepresentative: selectRepresentativeTrackingRank,
-          acceptResult: (candidate) => candidate?.complete === true
-            && Number(candidate.checkedCount) === window.checkedCount
-            && (!finiteWindow || isValidFiniteMatchResult(candidate, window.checkedCount)),
-        })
-        : representativeResult;
-      if (result.complete !== true || Number(result.checkedCount) !== window.checkedCount) {
-        throw workerError("LOCAL_WORKER_MATCH_RESULT_INCOMPLETE", 422);
-      }
-      const relatedCatalogId = String(result.relatedCatalogProductId || "").trim();
-      const selectedCatalogId = String(result?.item?.catalogId || result?.item?.productId || "").trim();
-      const exactDirectCatalogRelationship = result.trackingRankSource === "related_catalog"
-        && result.relatedCatalogRelationBasis === "catalog_seller_product_id"
-        && relatedCatalogId
-        && relatedCatalogId !== String(tracker.product_id || "").trim()
-        && selectedCatalogId === relatedCatalogId
-        && Array.isArray(result?.item?.catalogSellerProductIds)
-        && result.item.catalogSellerProductIds.map(String).includes(String(tracker.product_id || "").trim());
-      if (result.trackingRankSource === "related_catalog" && !exactDirectCatalogRelationship) {
-        throw workerError("LOCAL_WORKER_MATCH_RESULT_INCOMPLETE", 422);
-      }
       // A proven finite market commits whatever it truthfully shows: the exact
       // seller product, a directly linked parent catalog, or "not found" with
       // no rank. The proof (two identical direct-ID captures, verified market
@@ -1321,6 +1558,12 @@ export async function handleLocalWorkerRequest(request, ctx) {
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw workerError("LOCAL_WORKER_JSON_INVALID", 400);
+    }
+    if (Object.hasOwn(LIGHT_ACTIONS, body.action)) {
+      return json(request, { ok: true, ...(await LIGHT_ACTIONS[body.action](ctx, body)) });
+    }
+    if (HEAVY_ACTIONS.has(body.action) && !heavyCollectionAllowed()) {
+      throw workerError("LOCAL_WORKER_LIGHT_ONLY", 409);
     }
     if (body.action === "claim-lane") {
       return json(request, { ok: true, ...(await claimWorkerLane(ctx, body)) });

@@ -88,10 +88,18 @@
     return day >= 0 && day < SPAN - 1 ? { day, before: name(same[turn]), after: name(same[0]) } : null;
   }
   // 아직 한 번도 못 잰 줄에 적는 말. 수집을 멈춘 동안에는 '재는 중'이라고 하지 않는다.
-  const waitWord = (env, paused) => (env.stopped || paused ? "아직 없음" : "재는 중");
+  const waitWord = (env, paused) => (env.idle || env.resting || paused ? "아직 없음" : "재는 중");
+  // 한 번도 못 찾은 상품은 이름을 모른다. 키워드를 한 번 더 적는 대신 상품번호를 적는다.
+  function titleOf(tracker, env) {
+    const title = env.title(tracker);
+    const id = env.productId ? String(env.productId(tracker) || "") : "";
+    const seen = tracker.productTitle || ((tracker.snapshots || []).find((shot) => shot && shot.item && shot.item.title) || { item: {} }).item.title;
+    if (title !== tracker.keyword || seen) return { named: true, title: title !== tracker.keyword ? title : seen };
+    return { named: false, title: /^\d+$/.test(id) ? `상품번호 ${id}` : title };
+  }
   function rowOf(tracker, env, today, now) {
     const history = historyOf(tracker, today, now);
-    return { tracker, id: String(tracker.id), keyword: String(tracker.keyword || ""), title: env.title(tracker), mall: env.mall(tracker), group: env.groupName(tracker), failed: Boolean(env.failed(tracker)), paused: tracker.status === "paused" || tracker.status === "completed", wait: waitWord(env, tracker.status === "paused" || tracker.status === "completed"), renamed: renamedOf(tracker, today, now), ...history };
+    return { tracker, id: String(tracker.id), keyword: String(tracker.keyword || ""), ...titleOf(tracker, env), mall: env.mall(tracker), group: env.groupName(tracker), failed: Boolean(env.failed(tracker)), paused: tracker.status === "paused" || tracker.status === "completed", wait: waitWord(env, tracker.status === "paused" || tracker.status === "completed"), renamed: renamedOf(tracker, today, now), ...history };
   }
   // 없는 날을 다른 날로 채우지 않는다. '300위 밖'은 301위로 셈하지 않는다.
   // 한쪽이 '80위까지만 본 날'이고 다른 쪽이 250위이면 오르내림을 알 수 없다: 견주지 않는다.
@@ -181,8 +189,20 @@
   }
   const nowWordOf = (row) => (row.base < 0 ? valueWord(NONE) : valueWord(row.values[row.base], row.depths[row.base]));
   const measuredDays = (row) => row.values.slice(0, 30).filter((value) => value !== NONE).length;
+  // 지금 순위 밖인 줄: 언제부터 내내 못 찾았는지 한 줄로.
+  function outsideWords(row) {
+    // 저녁에 밖이었어도 아침에 보인 날은 '모두 밖'에 넣지 않는다.
+    const measured = row.values.slice(0, 30).map((value, i) => [row.readings[i].some((one) => one.rank !== OUT) ? 1 : value, row.depths[i]]).filter(([value]) => value !== NONE);
+    const since = measured.findIndex(([value]) => value !== OUT);
+    const run = since < 0 ? measured : measured.slice(0, since);
+    // 날마다 본 깊이가 다르면 가장 얕은 깊이로 말한다(그 날들 모두에 맞는 말).
+    // 하루는 '검색에 나온 것 모두', 다른 하루는 '80위까지'처럼 본 방식이 섞였으면 깊이를 말하지 않는다.
+    const mixed = run.some(([, depth]) => depth === WHOLE) && run.some(([, depth]) => depth !== WHOLE);
+    return !measured.length ? "한 달 기록 없음" : run.length <= 1 ? `기록 ${measured.length}일째` : `최근 잰 ${run.length}일 모두 ${mixed ? "못 찾음" : outWord(Math.min(...run.map(([, depth]) => depth)))}`;
+  }
   function plot(row, today, large, animate) {
     const ranked = row.values.slice(0, 30).filter(Number.isFinite).length;
+    if (!ranked && row.base >= 0) return `<div class="rb-short is-wait">${outsideWords(row)}</div>`;
     if (!ranked || (!large && ranked < 7)) return `<div class="rb-short">${measuredDays(row) ? `기록 ${measuredDays(row)}일째` : row.wait}</div>`;
     const w = large ? 320 : 140;
     const h = large ? 130 : 38;
@@ -212,13 +232,16 @@
 
   // ── 표의 칸 ──
   const headingOf = (period, today) => (period === 1 ? "하루 전보다" : `${PERIODS.find(([n]) => n === period)[1]}(${dayInfo(today - period).label})보다`);
-  function rankCell(row, today) {
+  function rankCell(row, today, env = {}) {
     if (row.base < 0) return `<span class="rb-now is-wait">${row.wait}</span>`;
     const value = row.values[row.base];
     const last = row.readings[row.base][row.readings[row.base].length - 1];
-    const day = row.base ? `<small class="rb-asof" title="마지막으로 잰 날">${dayInfo(today - row.base).label}</small>` : "";
+    // 마지막 확인이 실패했어도 앞서 잰 순위와 그 날짜는 그대로 보여 주고, 날짜만 빨갛게 한다(까닭은 상태 단추와 펼친 곳).
+    // 모두 멈춰 있어 날짜가 같으면 머리글에 한 번만 적는다(휴대폰은 머리글이 없어 줄에 남긴다).
+    const broken = row.failed && !env.idle && row.base > 0;
+    const day = row.base ? `<small class="rb-asof${broken ? " is-fail" : ""}${env.idle && row.base === env.newest ? " is-same" : ""}" title="${broken ? `마지막 확인이 실패했어요. ${dayInfo(today - row.base).label} 순위예요` : "마지막으로 잰 날"}">${dayInfo(today - row.base).label}${broken ? " · 오늘 못 잼" : ""}</small>` : "";
     const option = last.option ? '<small class="rb-asof" title="그룹상품 옵션 상품번호로 잡힌 순위" data-rank-export-omit>옵션</small>' : "";
-    return value === OUT ? `<span class="rb-now is-out">${outWord(row.depths[row.base])}${day}</span>` : `<span class="rb-now"><span><b>${value}</b><i>위</i></span>${day || option}</span>`;
+    return value === OUT ? `<span class="rb-now is-out">${outWord(row.depths[row.base])}${day}</span>` : `<span class="rb-now"><span><b>${value}</b><i>위</i></span>${day}${option}</span>`;
   }
   // 1주 전 · 4주 전과 견줄 때만 그때 순위를 아랫줄에 적는다(하루 전 순위는 바로 옆 칸에 있다).
   const hasReference = (made, period) => period !== 1 && ["up", "down", "flat"].includes(made.kind);
@@ -229,18 +252,12 @@
     return `<span class="rb-move"><b class="rb-delta is-${made.kind}${made.delta ? "" : " is-words"}" title="${esc(label)}" aria-label="${esc(label)}">${made.text}</b>${reference}</span>`;
   }
   function flowCell(row, today, env, animate) {
-    if (row.base < 0) return `<div class="rb-short is-wait">${env.stopped || row.paused ? "다시 켜면 재요" : "첫 순위는 하루 안에 나와요"}</div>`;
+    if (row.base < 0) return `<div class="rb-short is-wait">${env.stopped || row.paused ? "다시 켜면 재요" : env.idle || env.resting ? "아직 못 쟀어요" : "첫 순위는 하루 안에 나와요"}</div>`;
     const ranked = row.values.slice(0, 30).filter(Number.isFinite).length;
     // 지금은 순위 밖이어도 한 달 가운데 이레 넘게 보였으면 흐름을 그대로 보여 준다(오늘은 맨 아래 빈 점).
     if (row.values[row.base] !== OUT || ranked >= 7) return plot(row, today, false, animate);
-    const measured = row.values.slice(0, 30).map((value, i) => [value, row.depths[i]]).filter(([value]) => value !== NONE);
-    const since = measured.findIndex(([value]) => value !== OUT);
-    const run = since < 0 ? measured : measured.slice(0, since);
-    // 날마다 본 깊이가 다르면 가장 얕은 깊이로 말한다(그 날들 모두에 맞는 말).
-    // 하루는 '검색에 나온 것 모두', 다른 하루는 '80위까지'처럼 본 방식이 섞였으면 깊이를 말하지 않는다.
-    const mixed = run.some(([, depth]) => depth === WHOLE) && run.some(([, depth]) => depth !== WHOLE);
-    const days = !run.length ? "한 달 기록 없음" : run.length === 1 ? `기록 ${measured.length}일째` : `최근 잰 ${run.length}일 모두 ${mixed ? "못 찾음" : outWord(Math.min(...run.map(([, depth]) => depth)))}`;
-    return `<div class="rb-hint">${env.catalogHint(row.tracker) && !ranked ? `<span>가격비교로만 보이면<br>그 주소로 등록해요</span><button type="button" class="rb-text" data-rb-guide aria-label="가격비교 주소로 등록하는 방법">방법</button>` : `<span>${days}</span>`}</div>`;
+    // 가격비교 주소로 등록하는 방법은 펼친 곳에 한 번만 적는다(줄마다 같은 말이 되풀이되지 않게).
+    return `<div class="rb-short is-wait">${outsideWords(row)}</div>`;
   }
   const dayCell = (row, i) => `<b class="${row.values[i] === NONE ? "is-none" : row.values[i] === OUT ? "is-outside" : ""}">${row.values[i] === OUT ? outShort(row.depths[i]) : row.values[i]}</b>`;
   function recentCells(row, today) {
@@ -250,13 +267,17 @@
       return `<div class="rb-day" title="${info.full} · ${valueWord(row.values[i], row.depths[i])}">${dayCell(row, i)}</div>`;
     }).join("");
   }
-  const columns = (period, today) => `<div class="rb-columns rb-grid"><span class="rb-first">키워드 / 내 상품</span><span class="rb-rank-head">지금 순위</span><span>${headingOf(period, today)}</span><span>30일 흐름</span><div class="rb-recent" aria-label="최근 5일, 왼쪽부터 날짜 순">${recentCells(null, today)}</div><span class="rb-open-head">펼치기</span></div>`;
+  const columns = (period, today, env) => `<div class="rb-columns rb-grid"><span class="rb-first">키워드 / 내 상품</span><span class="rb-rank-head">${env.idle && env.newest ? `마지막 순위<small>${dayInfo(today - env.newest).label}</small>` : "지금 순위"}</span><span>${headingOf(period, today)}</span><span>30일 흐름</span><div class="rb-recent" aria-label="최근 5일, 왼쪽부터 날짜 순">${recentCells(null, today)}</div><span class="rb-open-head">펼치기</span></div>`;
 
   // ── 펼친 곳 ──
   // 지금 순위 밖일 때: 한 달 안에 순위가 보인 마지막 날. 한 번도 없었으면 지금보다 깊이 본 마지막 날과 그날 결과.
   function deepLook(row) {
     const last = (test) => { for (let back = 0; back < 30; back += 1) { const one = row.readings[back].findLast(test); if (one) return { back, label: one.rank === OUT ? (one.depth === WHOLE ? "검색 전체를 본 날" : `${one.depth}위까지 본 날`) : "마지막으로 보인 날", word: valueWord(one.rank, one.depth) }; } return null; };
     return last((one) => one.rank !== OUT) || last((one) => one.depth > row.depths[row.base]);
+  }
+  function deepWords(row, today) {
+    const deep = row.base >= 0 && row.values[row.base] === OUT ? deepLook(row) : null;
+    return deep ? `<span>${deep.label} <b>${dayInfo(today - deep.back).label}</b> · ${deep.word}</span>` : "";
   }
   function statistics(row, today) {
     // 가장 높은 순위와 폭은 하루에 여러 번 잰 것까지 모두 본다. '순위 밖 며칠'은 그날 마지막 순위로 센다.
@@ -269,9 +290,8 @@
       parts.push(`<span>가장 높은 순위 <b>${best}위</b> (${dayInfo(today - all.find((one) => one.rank === best).back).label})</span>`);
     }
     if (ranks.length + out > 1) parts.push(`<span>30일 사이 ${ranks.length ? `<b>${Math.min(...ranks)}~${Math.max(...ranks)}위</b>` : ""}${out ? `${ranks.length ? " · " : ""}순위 밖 ${out}일` : ""}</span>`);
-    const deep = row.base >= 0 && row.values[row.base] === OUT ? deepLook(row) : null;
-    if (deep) parts.push(`<span>${deep.label} <b>${dayInfo(today - deep.back).label}</b> · ${deep.word}</span>`);
-    return parts.length ? `<div class="rb-stats">${parts.join("")}</div>` : "";
+    parts.push(deepWords(row, today));
+    return parts.some(Boolean) ? `<div class="rb-stats">${parts.join("")}</div>` : "";
   }
   const dayWords = (row, today, i) => `${dayInfo(today - i).label} ${dayInfo(today - i).weekday} · ${row.readings[i].map((one) => `${clock(one.at)} ${valueWord(one.rank, one.depth)}${one.option ? "(옵션)" : ""}`).join(" · ") || "기록 없음"}`;
   function calendar(row, today) {
@@ -287,22 +307,30 @@
     const at = (i) => (i < SPAN ? valueWord(row.values[i], row.depths[i]) : valueWord(NONE));
     return `<section class="rb-changes"><h4>바뀐 것</h4><span class="rb-event-day" title="바뀐 것을 확인한 날이에요. 순위가 달라진 까닭은 알 수 없어요.">${dayInfo(today - day).label} · 상품명</span><span class="rb-diff"><span>${mark(before, after)}</span> → <span>${mark(after, before)}</span></span><span class="rb-event-ranks">${dayInfo(today - day - 1).label} <b>${at(day + 1)}</b> → ${dayInfo(today - day).label} <b>${at(day)}</b> → ${row.base > 0 ? dayInfo(today - row.base).label : "지금"} <b>${row.base < 0 ? NONE : nowWordOf(row)}</b></span></section>`;
   }
+  // 날짜 칸의 'N밖' 풀이. 그 줄에 나온 깊이 가운데 가장 최근 것으로 적고, 순위 밖인 날이 없으면 적지 않는다.
+  function legendOf(row) {
+    const depth = row.depths.slice(0, 30).find((one, i) => row.values[i] === OUT && one !== WHOLE);
+    return [depth && `${outShort(depth)} = ${depth}위까지 봤는데 없음`, row.values.slice(0, 30).includes(NONE) && `${NONE} = 재지 않은 날`].filter(Boolean).join(" · ");
+  }
   function details(row, today, env) {
     const { tracker } = row;
     const value = row.base < 0 ? NONE : row.values[row.base];
-    const facts = [`<span>상품번호 <b>${esc(env.productId(tracker))}</b></span>`];
+    const facts = row.named ? [`<span>상품번호 <b>${esc(env.productId(tracker))}</b></span>`] : [];
     if (Number.isFinite(value)) facts.push(`<span title="광고를 빼고 40개씩 볼 때"><b>${Math.ceil(value / PAGE)}쪽 ${(value - 1) % PAGE + 1}번째</b></span>`);
     const week = row.values.slice(0, 7);
     const ranks = week.filter(Number.isFinite);
     if (ranks.length >= 3 && !week.includes(OUT)) facts.push(`<span>${ranks.length === 7 ? "7일" : `최근 7일에 잰 ${ranks.length}일`} 평균 ${Math.round(ranks.reduce((sum, n) => sum + n, 0) / ranks.length)}위</span>`);
     env.facts(tracker).forEach((text) => facts.push(`<span>${esc(text)}</span>`));
+    // 한 달 내내 못 찾았으면 그릴 흐름이 없다. 빈 상자를 두지 않고 날짜 칸만 넓게 보여 준다.
+    const seen = row.readings.slice(0, 30).some((list) => list.some((one) => one.rank !== OUT));
+    const history = row.base < 0 ? '<p class="rb-day-line">아직 잰 기록이 없어요</p>' : `<div class="rb-history${seen ? "" : " is-single"}">${seen ? `<div><div class="rb-sub"><h4>30일 흐름</h4>${row.renamed && Number.isFinite(row.values[row.renamed.day]) ? '<span class="rb-event-key">상품명 바뀐 날</span>' : ""}${statistics(row, today)}</div>${plot(row, today, true)}</div>` : ""}
+        <div><div class="rb-sub"><h4>날짜별 순위</h4><span>그날 마지막 순위 · 누르면 시각별</span>${!seen && deepWords(row, today) ? `<div class="rb-stats">${deepWords(row, today)}</div>` : ""}</div><div class="rb-calendar">${calendar(row, today)}</div><p class="rb-day-line" data-rb-day-line role="status">${esc(dayWords(row, today, Math.max(row.base, 0)))}</p>${legendOf(row) ? `<p class="rb-legend">${legendOf(row)}</p>` : ""}</div></div>`;
     return `<div class="rb-detail">
-      <div class="rb-history"><div><div class="rb-sub"><h4>30일 흐름</h4>${row.renamed && Number.isFinite(row.values[row.renamed.day]) ? '<span class="rb-event-key">상품명 바뀐 날</span>' : ""}${statistics(row, today)}</div>${plot(row, today, true)}</div>
-        <div><div class="rb-sub"><h4>날짜별 순위</h4><span>그날 마지막 순위 · 누르면 시각별</span></div><div class="rb-calendar">${calendar(row, today)}</div><p class="rb-day-line" data-rb-day-line role="status">${esc(dayWords(row, today, Math.max(row.base, 0)))}</p><p class="rb-legend">80밖 = 80위까지 봤는데 없음 · – = 재지 않은 날</p></div></div>
+      ${history}
       ${renamedLine(row, today)}
       ${env.notes(tracker)}
       <div class="rb-actions"><div class="rb-facts">${facts.join("")}</div><div class="rb-buttons">
-        ${env.canAsk && !row.paused ? `<button type="button" class="rb-btn" data-rank-refresh="${esc(row.id)}"${String(env.asking || "").split(" ").includes(row.id) ? " disabled" : ""} title="하루 10번까지 쓸 수 있어요(모든 광고주 합쳐서)">${icon("refresh", 16)}${value === OUT || row.base < 0 ? "300위까지 보기" : "지금 다시 재기"}</button>` : ""}
+        ${env.canAsk && !row.paused && !env.stopped ? `<button type="button" class="rb-btn" data-rank-refresh="${esc(row.id)}"${String(env.asking || "").split(" ").includes(row.id) ? " disabled" : ""} title="하루 10번까지 쓸 수 있어요(모든 광고주 합쳐서)">${icon("refresh", 16)}${row.base < 0 || (value === OUT && row.depths[row.base] < LIMIT) ? "300위까지 보기" : "다시 재기"}</button>` : ""}
         <button type="button" class="rb-btn" data-rank-group-edit="${esc(row.id)}">내 그룹 옮기기</button>
         ${env.optionButtons(tracker)}
         <button type="button" class="rb-btn is-plain is-danger" data-rank-delete="${esc(row.id)}">삭제</button>
@@ -315,13 +343,13 @@
     const url = env.productUrl(row.tracker);
     const name = `<span class="rb-title">${esc(row.title)}</span>${row.mall ? `<span class="rb-seller">${esc(row.mall)}</span>` : ""}`;
     const full = `${row.title}${row.mall ? ` (${row.mall})` : ""}`;
-    return `<article class="rb-row mi-rank-tracker-card${open ? " is-open" : ""}${picked ? " is-picked" : ""}${row.paused ? " is-paused" : ""}" data-rank-tracker-id="${esc(row.id)}">
+    return `<article class="rb-row mi-rank-tracker-card${row.failed && !env.idle && row.base > 0 ? " is-late" : ""}${open ? " is-open" : ""}${picked ? " is-picked" : ""}${row.paused ? " is-paused" : ""}" data-rank-tracker-id="${esc(row.id)}">
       <div class="rb-line rb-grid" data-rb-line>
         <div class="rb-controls">${state.sort === "manual" ? `<span class="rb-handle" draggable="true" data-rank-drag title="끌어서 순서 변경" aria-label="${esc(row.keyword)} 순서 변경">${grip}</span>` : ""}<label class="rb-check"><input type="checkbox" data-rank-select value="${esc(row.id)}"${picked ? " checked" : ""} aria-label="${esc(row.keyword)} 선택"></label></div>
         <div class="rb-id"><h3><a href="${esc(env.keywordUrl(row.keyword))}" target="_blank" rel="noopener noreferrer" title="${esc(row.keyword)} 네이버 쇼핑에서 열기">${esc(row.keyword)}</a>${env.volumeHtml(row.tracker)}</h3>
           ${url ? `<a class="rb-name" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(full)}">${name}${icon("out", 14)}</a>` : `<span class="rb-name" title="${esc(full)}">${name}</span>`}</div>
-        ${rankCell(row, today)}${moveCell(row, state.period, today)}
-        <div class="rb-spark">${row.failed ? `<div class="rb-hint is-fail"><span>${esc(env.failText(row.tracker))}</span></div>` : flowCell(row, today, env, animate)}</div>
+        ${rankCell(row, today, env)}${moveCell(row, state.period, today)}
+        <div class="rb-spark">${row.failed && row.base < 0 && !env.idle ? `<div class="rb-hint is-fail"><span>${esc(env.failText(row.tracker))}</span></div>` : flowCell(row, today, env, animate)}</div>
         <div class="rb-recent">${recentCells(row, today)}</div>
         <button type="button" class="rb-open" data-rb-open aria-expanded="${open}" aria-label="${esc(row.keyword)} 30일 상세">${icon("chev", 20)}</button>
       </div>${open ? details(row, today, env) : ""}</article>`;
@@ -388,17 +416,19 @@
     const first = dropped[0];
     // 며칠째 새 기록이 없으면 '0개'가 아니라 없다고 적는다.
     const lately = lastDay(shown, today);
-    put(card, "[data-rb-overview]", lately ? `<strong>${lately} 뒤로 새 순위가 없어요</strong>` : rows.length ? `<strong>첫 쪽<span class="rb-wide">(40위)</span> 안 ${inside}개</strong>${compared ? ` <small>${word} ${previous}개</small>` : ""}${first ? `<small class="rb-lost"><i>첫 쪽에서 밀려남: </i><b>${esc(first.row.keyword)}</b> <span>${first.before}→${first.nowWord}${dropped.length > 1 ? ` 외 ${dropped.length - 1}개` : ""}${entered ? ` · 들어온 것 ${entered}개` : ""}</span></small>` : ""}` : "");
+    put(card, "[data-rb-overview]", lately ? `<strong>${lately} 뒤로 새 순위가 없어요</strong>` : shown.length && shown.every((row) => row.base < 0) ? "<strong>30일 안에 잰 순위가 없어요</strong>" : rows.length ? `<strong>첫 쪽<span class="rb-wide">(40위)</span> 안 ${inside}개</strong>${compared ? ` <small>${word} ${previous}개</small>` : ""}${first ? `<small class="rb-lost"><i>첫 쪽에서 밀려남: </i><b>${esc(first.row.keyword)}</b> <span>${first.before}→${first.nowWord}${dropped.length > 1 ? ` 외 ${dropped.length - 1}개` : ""}${entered ? ` · 들어온 것 ${entered}개` : ""}</span></small>` : ""}` : "");
     card.classList.toggle("is-editing", state.edit);
     card.classList.toggle("is-sorted", state.sort !== "manual");
     card.classList.toggle("is-empty", !rows.length);
     const edit = card.querySelector("[data-rb-edit]");
     if (edit) { edit.setAttribute("aria-pressed", String(state.edit)); edit.innerHTML = state.edit ? `${icon("check", 16)}완료` : `${icon("edit", 16)}편집`; }
     const latest = Math.max(0, ...rows.map((row) => (row.base < 0 ? 0 : row.readings[row.base][row.readings[row.base].length - 1].at)));
-    put(card, "[data-rb-latest]", latestWords(latest, today, rows.length, view.env.stopped || rows.every((row) => row.paused)));
-    put(card, ".rb-lead", view.env.stopped ? "광고 뺀 순위" : "광고 빼고 · 매일 자동으로 재요");
-    const outside = shown.find((row) => row.base >= 0 && row.values[row.base] === OUT && row.depths[row.base] !== WHOLE);
-    put(card, "[data-rb-key]", outside ? keyWords(outside.depths[outside.base]) : "");
+    put(card, "[data-rb-latest]", latestWords(latest, today, rows.length, view.env.idle || view.env.resting || rows.every((row) => row.paused)));
+    put(card, ".rb-lead", view.env.idle ? "광고 뺀 순위" : "광고 빼고 · 매일 자동으로 재요");
+    // 풀이는 화면에 실제로 나온 깊이로만 적는다. 그래프에 주황 점이 있으면 그 뜻도 적는다.
+    const depths = [...new Set(shown.flatMap((row) => row.values.slice(0, 6).map((value, i) => (value === OUT && row.depths[i] !== WHOLE ? row.depths[i] : 0))).filter(Boolean))].sort((a, b) => a - b);
+    const dots = shown.some((row) => row.values.slice(0, 30).filter(Number.isFinite).length >= 7 && row.values.slice(0, 30).includes(OUT));
+    put(card, "[data-rb-key]", [depths.length > 1 ? `${depths.join(", ")}위 밖 = 거기까지 봤는데 없음` : depths.length ? keyWords(depths[0]) : "", dots ? '그래프의 <i class="rb-key-dot"></i> = 순위 밖' : ""].filter(Boolean).join(" · "));
     // 어제도 오늘도 새 기록이 없으면 '자동 추적 중'이라고 적지 않는다.
     if (latest && today - dayNo(latest) >= LATE) {
       const status = card.querySelector("[data-rb-status]");
@@ -407,7 +437,10 @@
       if (words && !status.classList.contains("is-error") && !status.classList.contains("is-warn")) words.textContent = "새 순위 없음";
       if (status) status.classList.add("is-warn");
     }
-    if (!rows.length) entry(card, true);
+    // 키워드가 없으면 등록 칸을 열어 둔다. 목록을 읽기 전에 저절로 열린 것은 목록이 오면 닫는다(쓰던 중이면 그대로 둔다).
+    const box = card.querySelector("[data-rb-entry]");
+    if (!rows.length) { if (box && box.hidden) state.opened = true; entry(card, true); }
+    else if (state.opened) { state.opened = false; if (box && !box.contains(document.activeElement) && ![...box.querySelectorAll("input")].some((input) => input.value.trim())) entry(card, false); }
     return today;
   }
   const blank = (first) => `<div class="rb-blank">${icon(first ? "plot" : "search", 38)}<h3>${first ? "첫 상품의 순위를 추적해 보세요." : "조건에 맞는 상품이 없어요."}</h3><p>${first ? "위 칸에 키워드와 상품 주소를 넣으면 날짜별 순위와 30일 흐름을 볼 수 있어요." : "검색어나 그룹, 순위 조건을 바꿔 보세요."}</p></div>`;
@@ -418,7 +451,16 @@
     const state = stateOf(card);
     const now = env.now ? env.now() : Date.now();
     const today = todayOf(trackers, now);
-    const rows = trackers.map((tracker) => rowOf(tracker, env, today, now));
+    env.idle = Boolean(env.stopped || env.stalled);
+    let rows = trackers.map((tracker) => rowOf(tracker, env, today, now));
+    // 마지막으로 잰 날(30일 안 기록이 하나도 없으면 서버가 적은 마지막 확인 시각). 한 번도 잰 적이 없으면 멈춘 것인지 알 수 없다.
+    const measured = rows.filter((row) => row.base >= 0).map((row) => today - row.base);
+    const days = measured.length ? measured : trackers.map((tracker) => Date.parse(tracker.lastCheckedAt || "")).filter((at) => at <= now + AHEAD).map(dayNo);
+    if (!env.idle && days.length && today - Math.max(...days) >= LATE) {
+      env.idle = true; // 며칠째 새 기록이 없으면 '재는 중' · '매일 자동으로 재요'라고 적지 않는다
+      rows = trackers.map((tracker) => rowOf(tracker, env, today, now));
+    }
+    env.newest = newestOf(rows) < SPAN ? newestOf(rows) : 0;
     const alive = new Set(rows.map((row) => row.id));
     state.open.forEach((id) => { if (!alive.has(id)) state.open.delete(id); });
     const matching = rows.filter((row) => (!env.group || env.group === row.group) && env.matches(row.tracker));
@@ -429,7 +471,7 @@
     const animate = shown.some((row) => !state.drawn.has(row.id));
     const flat = state.sort !== "manual";
     const names = flat ? [] : [...new Set(shown.map((row) => row.group))].sort((a, b) => env.isDefaultGroup(a) - env.isDefaultGroup(b));
-    node.innerHTML = env.banner + env.bulkBar + (shown.length ? `<div class="rb-table">${columns(state.period, today)}${flat ? shown.map((row) => rowHtml(row, view, animate)).join("") : names.map((name) => groupHtml(name, shown.filter((row) => row.group === name), rows.filter((row) => row.group === name).length, view, animate)).join("")}</div>` : blank(!rows.length));
+    node.innerHTML = env.bulkBar + (shown.length ? `<div class="rb-table">${columns(state.period, today, env)}${flat ? shown.map((row) => rowHtml(row, view, animate)).join("") : names.map((name) => groupHtml(name, shown.filter((row) => row.group === name), rows.filter((row) => row.group === name).length, view, animate)).join("")}</div>` : blank(!rows.length));
     // 그룹의 일부만 골랐을 때의 '–' 표시
     node.querySelectorAll("[data-rank-group-select]").forEach((box) => {
       const inside = shown.filter((row) => row.group === box.getAttribute("data-rank-group-select"));
@@ -460,6 +502,7 @@
       const at = (selector) => event.target.closest(selector);
       const view = views.get(card);
       const state = stateOf(card);
+      if (at("[data-rb-entry-close], [data-rb-add], [data-rb-guide]")) state.opened = false; // 사람이 직접 열고 닫은 등록 칸
       const period = at("[data-rb-period]");
       if (period) { state.period = Number(period.dataset.rbPeriod); redraw(card); return; }
       if (at("[data-rb-edit]")) {
@@ -607,7 +650,7 @@
       const day = row.base ? text(`${dayInfo(today - row.base).label} 기준`, rankX, center + 44, 22, muted, 500, "end") : "";
       return (value === OUT ? text(outWord(row.depths[row.base]), rankX, center + 10, 30, "#a8520a", 700, "end") : `<text x="${rankX}" y="${center + (day ? 10 : 17)}" text-anchor="end" font-size="50" font-weight="700" fill="${ink}">${value}<tspan font-size="30">위</tspan></text>`) + day;
     };
-    const item = (row, i) => `<g transform="translate(0 ${top + head + i * tall})">${rect(21, 0, 1038, 1, line)}${fit(row.keyword, 38, 48, row.keyword.length > 15 ? 34 : 36, ink, 700)}${fit(row.title, 38, 92, 30, muted, 500)}${now(row)}${badge(row)}${graph(row)}</g>`;
+    const item = (row, i) => `<g transform="translate(0 ${top + head + i * tall})">${rect(21, 0, 1038, 1, line)}${fit(row.keyword, 38, 48, row.keyword.length > 15 ? 34 : 36, ink, 700)}${row.named ? fit(row.title, 38, 92, 30, muted, 500) : ""}${now(row)}${badge(row)}${graph(row)}</g>`;
     const heading = period === 1 ? text("하루 전보다", diffX, top + 52, 28, muted, 700) : text(word, diffX, top + 34, 28, muted, 700) + text(`(${dayInfo(today - period).label})보다`, diffX, top + 65, 26, muted, 700);
     const alt = [title, tally, ...rows.map((row) => `${row.keyword} ${nowWordOf(row)}`)].join(" · ");
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="${font}" style="font-variant-numeric:tabular-nums"><title>${esc(alt)}</title><defs><linearGradient id="rb-fade" x1="0" x2="0" y1="0" y2="1"><stop stop-color="${blue}" stop-opacity=".15"/><stop offset="1" stop-color="${blue}" stop-opacity=".01"/></linearGradient></defs>
@@ -625,9 +668,12 @@
     const [broken, slow] = [active.filter((tracker) => failed(tracker)), active.filter((tracker) => late(tracker))];
     const names = (list) => `${list.slice(0, 3).map((tracker) => esc(tracker.keyword)).join(", ")}${list.length > 3 ? ` 외 ${list.length - 3}개` : ""}`;
     const line = (words) => `<p class="rb-status-line">${words}</p>`;
-    if (workerState === "stopped") return { text: "순위 확인을 멈춤", tone: "error", panel: line("순위 확인을 멈춰 두었어요. 지금까지의 순위와 기록은 그대로예요.") };
-    if (workerState === "verification") return { text: "시험으로 1개 재는 중", tone: "warn", panel: line("다시 켜기 전에 키워드 1개로 시험하는 중이에요.") };
-    if (workerState === "cooldown") return { text: "네이버 접속 제한으로 쉬는 중", tone: "warn", panel: line("잠시 쉬었다가 다시 재요. 지금까지의 순위와 기록은 그대로예요.") };
+    const at = Math.max(0, ...active.map((tracker) => Date.parse(tracker.lastCheckedAt || "")).filter((one) => one <= now + AHEAD));
+    const last = at ? `마지막으로 잰 때 <b>${dayInfo(dayNo(at)).label} ${clock(at)}</b> · ` : "";
+    if (workerState === "stopped") return { text: "순위 확인을 멈춤", tone: "error", panel: line(`${last}다시 켜면 아침 8시부터 차례로 재요`) };
+    if (workerState === "stalled") return { text: "자동 수집이 멈췄어요", tone: "error", panel: line(`${last}${left.length ? `오늘 못 잰 것 ${left.length}개 · ` : ""}순위를 재는 PC가 켜져 있는지 봐 주세요`) };
+    if (workerState === "verification") return { text: "시험으로 1개 재는 중", tone: "warn", panel: line(`다시 켜기 전에 키워드 1개로 시험하는 중이에요`) };
+    if (workerState === "cooldown") return { text: "네이버 접속 제한으로 쉬는 중", tone: "warn", panel: line(`${last}잠시 쉬었다가 다시 재요`) };
     const early = left.length === active.length && Math.floor((now + KST) % DAY / 3600000) < 8;
     const done = !active.length ? "재는 키워드 없음" : early ? "아침 8시부터 재요" : left.length ? `오늘 ${active.length}개 중 ${active.length - left.length}개 쟀어요` : `오늘 ${active.length}개 모두 쟀어요`;
     const panel = line([!early && left.length && `아직 안 잰 것: <b>${names(left)}</b>`, broken.length && `수집 오류: <b>${names(broken)}</b>`, "매일 아침 8시부터 차례로 재요"].filter(Boolean).join(" · "));
@@ -644,5 +690,5 @@
     return report(order.filter((row) => ids.has(row.id)), view.rows, view.state.period, view.today, shop);
   }
 
-  global.MiRankBoard = { render, reportOf, statusOf, FILTERS, PERIODS, SORTS, icon, test: { todayOf, historyOf, renamedOf, rowOf, compare, summarize, wants, sortRows, report, latestWords, lastDay, dayInfo, dayNo, deepLook, statistics, outWord, OUT, NONE, STALE, LATE, WHOLE } };
+  global.MiRankBoard = { render, reportOf, statusOf, FILTERS, PERIODS, SORTS, icon, test: { todayOf, historyOf, renamedOf, rowOf, rankCell, flowCell, legendOf, compare, summarize, wants, sortRows, report, latestWords, lastDay, dayInfo, dayNo, deepLook, statistics, outWord, OUT, NONE, STALE, LATE, WHOLE } };
 })(typeof window === "undefined" ? globalThis : window);

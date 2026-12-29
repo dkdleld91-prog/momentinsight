@@ -43,7 +43,7 @@
 :is(#mi-admin,#mi-clean) .mi-rb .rb-status i { width:8px; height:8px; border-radius:50%; background:#0da57c }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-status.is-warn i { background:#ef912d }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-status.is-error i { background:#e5636c }
-:is(#mi-admin,#mi-clean) .mi-rb .rb-status-line { margin:0 0 14px; padding:0 4px; font-size:14px; line-height:22px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-status-line { margin:0 0 14px; padding:0 4px; font-size:14px; line-height:22px; color:var(--rb-muted); text-wrap:pretty }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-status-line b { color:inherit; font-weight:700 }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-status .rb-i-chev { transition:transform .2s }
 :is(#mi-admin,#mi-clean) .mi-rb [aria-expanded=true] > .rb-i-chev { transform:rotate(180deg) }
@@ -150,6 +150,10 @@
 :is(#mi-admin,#mi-clean) .mi-rb .rb-now.is-out { font-size:15px; font-weight:700; color:var(--rb-amber); line-height:1.4 }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-now.is-wait { font-size:14px; font-weight:700; color:var(--rb-muted) }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-asof { font-size:12px; line-height:1.3 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-asof.is-fail { color:var(--rb-red) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-asof.is-same { display:none }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-rank-head small { display:block; font-size:12px; font-weight:600; line-height:1.3 }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-key-dot { display:inline-block; width:7px; height:7px; border:2px solid var(--rb-amber); border-radius:50%; background:#fff; vertical-align:1px }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-move { display:flex; flex-direction:column; align-items:center; gap:2px; line-height:1.2 }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-delta { font-size:15px; font-weight:700; line-height:1.4; white-space:nowrap; color:var(--rb-muted) }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-delta.is-up { color:var(--rb-green); background:#eaf6f1 }
@@ -212,6 +216,7 @@
 
 :is(#mi-admin,#mi-clean) .mi-rb .rb-detail { padding:18px var(--rb-inset) 16px; border-top:1px solid var(--rb-line) }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-history { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.8fr); gap:26px }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-history.is-single { grid-template-columns:minmax(0,1fr) }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-sub { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; margin-bottom:10px }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-sub h4 { font-size:17px }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-sub > span { font-size:13px; color:var(--rb-muted) }
@@ -238,7 +243,8 @@
 :is(#mi-admin,#mi-clean) .mi-rb .rb-event-day { color:#6144c2; font-weight:600; white-space:nowrap }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-diff span { display:inline-block }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-event-ranks { margin-left:auto; font-size:13px }
-:is(#mi-admin,#mi-clean) .mi-rb .rb-notes { display:grid; gap:4px; margin-top:14px; padding-top:12px; border-top:1px solid var(--rb-line); font-size:13px; color:var(--rb-muted) }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-notes { display:grid; gap:4px; margin-top:14px; padding-top:12px; border-top:1px solid var(--rb-line); font-size:13px; line-height:1.6; color:var(--rb-muted); text-wrap:pretty }
+:is(#mi-admin,#mi-clean) .mi-rb .rb-notes .rb-text { min-height:0; min-width:0; padding:4px 6px; margin:-4px 0 }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; margin-top:12px; padding-top:12px; border-top:1px solid var(--rb-line) }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-facts { display:flex; flex-wrap:wrap; gap:2px 18px; font-size:13px; color:var(--rb-muted) }
 :is(#mi-admin,#mi-clean) .mi-rb .rb-facts b { color:var(--rb-ink); font-weight:600 }
@@ -351,7 +357,10 @@
   :is(#mi-admin,#mi-clean) .mi-rb .rb-calendar { grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px }
   :is(#mi-admin,#mi-clean) .mi-rb .rb-event-ranks { margin-left:0 }
   :is(#mi-admin,#mi-clean) .mi-rb .rb-buttons { width:100%; margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
-  :is(#mi-admin,#mi-clean) .mi-rb .rb-buttons .rb-btn.is-danger { border-color:var(--rb-line) }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-buttons :is(.rb-btn,.mi-rank-option-edit) { justify-content:center; text-align:center }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-buttons .rb-btn.is-danger { grid-column:1/-1 }
+  :is(#mi-admin,#mi-clean) .mi-rb .rb-asof.is-same { display:block }
+  :is(#mi-admin,#mi-clean) .mi-rb .is-late .rb-name { max-width:calc(100% - 142px) }
   :is(#mi-admin,#mi-clean) .mi-rb .rb-blank { padding:40px 14px }
 }
 

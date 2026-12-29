@@ -85,13 +85,13 @@
       "id": "operation-product-30-day",
       "file": "src/pages/admin.html",
       "name": "initRankTracking",
-      "sha256": "bb8ab24a165399326971f7fafb2f4c82b55fb119a974ac9bdfce0d8e0885df6f"
+      "sha256": "2d4a09cef0d6386075a9efa6f27aad5bb2c29693e2e0bfcdda73ba6f1c7f7cbb"
     },
     {
       "id": "advertiser-product-30-day",
       "file": "src/pages/client.html",
       "name": "initRankTracking",
-      "sha256": "f819bc24197dc8848fb81fed6db6c918198c41cb277b381815667de80537f858"
+      "sha256": "c905b83a2b06eded75861ce264d2113d1853fd8a7959b09279bdcb85e8f79f20"
     },
     {
       "id": "operation-place-30-day",
@@ -152,7 +152,7 @@
     {
       "id": "owner-assistant-server-surface",
       "file": "src/server/handlers/owner-tool-api.mjs",
-      "sha256": "57b139959ea85b07e9f6a503d7be3aa3900d64310528710529d09be78a201c9e"
+      "sha256": "83338cdf518315a86f3a5e4c38abc9e4f41652554edd795b33a055b7ca394417"
     },
     {
       "id": "seo-scoring-engine",

@@ -247,7 +247,7 @@ test("tool content is disclosed only to the exact primary owner identity", async
   assert.match(payload.tool.viewHtml, /N 쇼핑 수집 운영/);
   assert.match(payload.tool.viewHtml, /mml93-a01 전용/);
   assert.match(payload.tool.viewHtml, /한 번에 한 키워드/);
-  assert.match(payload.tool.viewHtml, /오가닉 300개 검증/);
+  assert.match(payload.tool.viewHtml, /본 데까지만 기록/);
   assert.match(payload.tool.viewHtml, /마지막 정상 기록 보존/);
   assert.match(payload.tool.viewHtml, /data-owner-tool-input/);
   assert.match(payload.tool.viewHtml, /data-owner-assistant-input/);

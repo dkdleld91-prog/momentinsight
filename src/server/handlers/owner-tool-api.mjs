@@ -456,7 +456,7 @@ const developmentViewHtml = String.raw`<section class="mi-view mi-owner-developm
     <div class="mi-owner-development-rail"><div><span>LIVE OPERATIONS</span><strong>순위 데이터와 분리된 수집 제어 영역</strong></div><span>Protected workspace</span></div>
     <div class="mi-owner-development-principles" aria-label="수집 운영 원칙">
       <article class="mi-owner-development-principle"><span>01 · SINGLE LANE</span><strong>한 번에 한 키워드</strong><small>Windows 주 작업기와 Mac 대기 작업기가 같은 작업을 중복 실행하지 않습니다.</small></article>
-      <article class="mi-owner-development-principle"><span>02 · ATOMIC PROOF</span><strong>오가닉 300개 검증</strong><small>광고를 제외한 완전한 결과만 정상 순위와 이력으로 반영합니다.</small></article>
+      <article class="mi-owner-development-principle"><span>02 · VERIFIED DEPTH</span><strong>본 데까지만 기록</strong><small>광고를 뺀 순위에서 내 상품을 찾으면 멈추고, 어디까지 봤는지 함께 저장합니다.</small></article>
       <article class="mi-owner-development-principle"><span>03 · FAIL CLOSED</span><strong>마지막 정상 기록 보존</strong><small>보안 제한이나 불완전 수집은 실패로 닫고 정상 데이터를 덮어쓰지 않습니다.</small></article>
     </div>
     <section class="mi-rank-worker-operations" data-rank-worker-operations hidden aria-label="N 쇼핑 순위 수집 운영 상태">

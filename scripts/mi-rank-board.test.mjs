@@ -8,7 +8,7 @@ const source = readFileSync(new URL("../public/mi-rank-board.js", import.meta.ur
 const context = vm.createContext({});
 vm.runInContext(source, context);
 const board = context.MiRankBoard;
-const { todayOf, historyOf, renamedOf, rowOf, compare, summarize, wants, sortRows, report, latestWords, dayNo, deepLook, outWord, OUT, NONE, STALE, LATE, WHOLE } = board.test;
+const { todayOf, historyOf, renamedOf, rowOf, compare, summarize, wants, sortRows, report, latestWords, dayNo, deepLook, outWord, rankCell, flowCell, legendOf, OUT, NONE, STALE, LATE, WHOLE } = board.test;
 
 const NOW = Date.parse("2026-12-29T06:20:00Z"); // 한국 12-29 15:20
 const today = dayNo(NOW);
@@ -161,7 +161,7 @@ test("수집 상태: 오늘 몇 개를 쟀는지, 펼치면 남은 것의 이름
   const dawn = (Math.floor((NOW + 9 * 3600000) / 86400000) * 86400000) - 9 * 3600000 + 3 * 3600000;
   assert.deepEqual(made("ready", [{ ...list[1], lastCheckedAt: new Date(dawn - 86400000).toISOString() }], dawn).slice(0, 2), ["아침 8시부터 재요", "ok"]);
   assert.equal(made("stopped")[1], "error");
-  assert.match(made("stopped")[2], /멈춰 두었어요/u);
+  assert.match(made("stopped")[2], /다시 켜면 아침 8시부터/u);
 });
 test("보내는 그림: 아직 못 잰 것은 빼고 이름만 적으며, 순위 밖 표시의 뜻을 아래에 적는다", () => {
   const rows = [row([shot(0, 9, 5), shot(1, 9, 8)], { id: "a", keyword: "컵" }), row([miss(0, 9, 80), miss(1, 9, 80)], { id: "b", keyword: "접시" }), row([], { id: "c", keyword: "새 것" })];
@@ -289,4 +289,71 @@ test("CSS: 쉼표로 이어진 선택자가 규칙 없이 끝나지 않고, 휴�
   const lines = css.split("\n");
   lines.forEach((line, i) => { if (/,\s*$/.test(line) && line.includes(".mi-rb")) assert.ok(lines[i + 1].trim().startsWith(":is(") && !/^ {2}:is\(/.test(lines[i + 1]), `${i + 1}째 줄 뒤`); });
   assert.match(css, /\.rb-columns,\n[^{]*\.rb-line \.rb-recent \{ display:none \}/u);
+});
+
+// 2026-12-30 실제 자료로 열어 보고 고친 것
+test("마지막 확인이 실패해도 앞서 잰 순위 · 그 날짜 · 흐름은 그대로 보인다", () => {
+  const made = row(Array.from({ length: 12 }, (_, i) => shot(i + 1, 21, 20 + i)), {}, { failed: () => true });
+  assert.match(rankCell(made, today), />12\.28 · 오늘 못 잼</u);
+  assert.match(flowCell(made, today, {}, false), /rb-plot/u);
+  const option = row([{ ...shot(0, 9, 5), item: { title: "예시 컵", productId: "1", matchBasis: "group_option" } }], {}, { failed: () => true });
+  assert.match(rankCell(option, today), /옵션/u, "실패해도 옵션 표시는 남는다");
+  const older = row([{ ...shot(1, 9, 5), item: { title: "예시 컵", productId: "1", matchBasis: "group_option" } }]);
+  assert.match(rankCell(older, today), /12\.28<\/small><small[^>]*>옵션/u, "어제 잰 옵션 순위도 날짜와 함께 옵션이라고 적는다");
+  assert.match(rankCell(made, today), /is-fail" title="마지막 확인이 실패했어요\. 12\.28 순위예요"/u);
+  assert.doesNotMatch(rankCell(made, today, { idle: true, newest: 1 }), /is-fail/u, "모두 멈춘 동안에는 줄마다 실패라고 하지 않는다");
+});
+
+test("한 번도 못 찾은 줄은 사실만 적고 같은 안내를 되풀이하지 않는다", () => {
+  const cell = flowCell(row(Array.from({ length: 9 }, (_, i) => shot(i + 1, 21, null))), today, {}, false);
+  assert.match(cell, /최근 잰 9일 모두 300위 밖/u);
+  assert.doesNotMatch(cell, /button|등록/u);
+  // 아침에는 보였다가 저녁에 밖이었던 날은 '모두 밖'이 아니다
+  const mixed = flowCell(row([shot(0, 9, null), shot(1, 9, null), shot(2, 9, 5), shot(2, 21, null), shot(3, 9, null)]), today, {}, false);
+  assert.match(mixed, /최근 잰 2일 모두/u);
+  const evening = flowCell(row([shot(0, 9, 5), shot(0, 15, null)]), today, {}, false);
+  assert.match(evening, /기록 1일째/u, "아침에 보였다가 저녁에 밖이면 '기록 없음'도 '모두 밖'도 아니다");
+});
+
+test("이름을 모르는 상품은 키워드를 두 번 적지 않고, 보내는 그림에는 상품번호를 넣지 않는다", () => {
+  const over = { title: (t) => t.productTitle || t.keyword, productId: () => "123456789" };
+  const made = row([shot(0, 9, null), shot(1, 9, null)], {}, over);
+  assert.equal(made.title, "상품번호 123456789");
+  assert.equal(report([made], [made], 1, today, "").svg.includes("123456789"), false);
+  assert.equal(row([shot(0, 9, 3)]).title, "예시 컵");
+  assert.equal(row([shot(0, 9, null)], {}, { ...over, productId: () => "-" }).title, "컵", "상품번호도 없으면 예전처럼");
+  const same = row([shot(0, 9, null)], { productTitle: "컵" }, over);
+  assert.equal(same.title, "컵", "진짜 이름이 키워드와 같으면 그 이름을 쓴다");
+  assert.equal(same.named, true);
+  assert.equal(row([shot(0, 9, null), shot(1, 9, 7)], {}, over).title, "예시 컵", "예전에 찾았을 때의 이름이 있으면 그 이름을 쓴다");
+});
+
+test("상태 단추: 멈춤 · 저절로 멈춤은 까닭과 마지막으로 잰 때를 적고 '매일 재요'라고 하지 않는다", () => {
+  const list = [{ keyword: "컵", status: "active", lastCheckedAt: "2026-12-27T11:06:00Z" }, { keyword: "<b>접시</b>", status: "active", lastCheckedAt: null }];
+  const never = () => false;
+  const stopped = board.statusOf(list, "stopped", never, never, NOW);
+  assert.equal(stopped.text, "순위 확인을 멈춤");
+  assert.match(stopped.panel, /마지막으로 잰 때 <b>12\.27 20:06<\/b> · 다시 켜면/u);
+  const stalled = board.statusOf(list, "stalled", never, never, NOW);
+  assert.equal(stalled.tone, "error");
+  assert.match(stalled.panel, /오늘 못 잰 것 2개/u);
+  assert.doesNotMatch(stopped.panel + stalled.panel, /매일 아침/u);
+  assert.match(board.statusOf([{ keyword: "컵", status: "active" }], "stopped", never, never, NOW).panel, />다시 켜면/u);
+});
+
+test("쉬는 중 · 시험 중 · 멈춘 동안에는 아직 못 잰 것을 '재는 중'이라고 하지 않는다", () => {
+  assert.equal(row([]).wait, "재는 중");
+  assert.match(flowCell(row([]), today, {}, false), /첫 순위는 하루 안에/u);
+  for (const over of [{ resting: true }, { idle: true }]) {
+    assert.equal(row([], {}, over).wait, "아직 없음");
+    assert.match(flowCell(row([], {}, over), today, over, false), /아직 못 쟀어요/u);
+  }
+  assert.match(flowCell(row([]), today, { stopped: true, idle: true }, false), /다시 켜면 재요/u);
+});
+
+test("날짜 칸 풀이는 그 줄에 실제로 나온 깊이로 적는다", () => {
+  assert.equal(legendOf(row([shot(0, 9, null), shot(1, 9, 5)])), "300밖 = 300위까지 봤는데 없음 · – = 재지 않은 날");
+  assert.equal(legendOf(row([miss(0, 9, 80), miss(1, 9, 300)])), "80밖 = 80위까지 봤는데 없음 · – = 재지 않은 날");
+  assert.equal(legendOf(row([shot(0, 9, 5)])), "– = 재지 않은 날");
+  assert.equal(legendOf(row(Array.from({ length: 30 }, (_, i) => shot(i, 9, 5)))), "");
 });

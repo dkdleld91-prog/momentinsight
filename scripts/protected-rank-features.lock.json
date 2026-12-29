@@ -217,12 +217,12 @@
     {
       "id": "shopping-collector-live-gate",
       "file": "scripts/check-naver-shopping-collector-live.mjs",
-      "sha256": "5da0f2cbdd3b9fad10b68afc44d5bc17bcd5e414e99a2744166e446e1f70193a"
+      "sha256": "56abee0aa84adbbc83228da81f547f9096bae09f75a7e84141aca6fd5dc4f282"
     },
     {
       "id": "shopping-collector-live-gate-policy",
       "file": "src/server/naver-shopping/live-gate-policy.mjs",
-      "sha256": "e6d680c0a1e8d8bd82139cfcb78c773888b8a762b5d8470571e7df6f5ca5659c"
+      "sha256": "58df78f7ae05e110945e9e64c0510d0cc93fad9bbf3ff53390fd4eeae6d19c31"
     },
     {
       "id": "product-cron-workflow",

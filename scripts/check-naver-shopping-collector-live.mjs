@@ -6,7 +6,7 @@ import {
   trustedCollectorWindow,
 } from "../src/server/handlers/naver-shopping-rank.mjs";
 import { collectMobileTopFallbackWindow } from "../src/server/naver-shopping/mobile-top-fallback.mjs";
-import { hybridLiveGateEvidence } from "../src/server/naver-shopping/live-gate-policy.mjs";
+import { hybridLiveGateEvidence, lightWorkerProof } from "../src/server/naver-shopping/live-gate-policy.mjs";
 import {
   isMobileTopFallbackMode,
   isHybridLocalWorkerMode,
@@ -152,6 +152,27 @@ async function verifiedHybridWorkerEvidence() {
   const supabaseUrl = String(env.SUPABASE_URL || "").trim();
   const serviceKey = String(env.SUPABASE_SECRET_KEY || "").trim();
   if (!supabaseUrl || !serviceKey) throw new Error("hybrid_worker_proof_database_missing");
+  // 1.1.35 가벼운 수집은 찾으면 멈춰서 300위를 다 세지 않는다. 서버가 검증하고 실제로 저장까지 한 회차
+  // (state=done · committed_count>=1)가 24시간 안에 있으면 그것도 증거다. 읽지 못하면 옛 300위 증거만 본다.
+  const lightUrl = new URL("/rest/v1/naver_shopping_light_runs", supabaseUrl);
+  lightUrl.searchParams.set("select", "settled_at,collection_id,checked_count,committed_count");
+  lightUrl.searchParams.set("state", "eq.done");
+  lightUrl.searchParams.set("committed_count", "gte.1");
+  lightUrl.searchParams.append("settled_at", `gte.${new Date(Date.now() - 24 * 60 * 60_000).toISOString()}`);
+  lightUrl.searchParams.append("settled_at", `lte.${new Date().toISOString()}`);
+  lightUrl.searchParams.set("order", "settled_at.desc");
+  lightUrl.searchParams.set("limit", "5");
+  // 시간 제한은 본문을 다 받을 때까지 걸린다.
+  const lightRows = await fetch(lightUrl, {
+    headers: {
+      accept: "application/json",
+      apikey: serviceKey,
+      authorization: `Bearer ${serviceKey}`,
+    },
+    signal: AbortSignal.timeout(8_000),
+  }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+  const light = lightWorkerProof(lightRows, Date.now());
+  if (light) return light;
   const url = new URL("/rest/v1/naver_rank_snapshots", supabaseUrl);
   url.searchParams.set("select", "checked_at,checked_count,source,collection_id");
   url.searchParams.set("collection_id", "like.pw-*");

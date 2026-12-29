@@ -36,6 +36,9 @@
   `VERCEL_ENV=production` + `VERCEL_GIT_COMMIT_REF != main` 조합을 exit 1로 막는다.
 - **안 되면 다음**: 빌드가 게이트에서 멈춘 경우, 수집기 증거 게이트라면 `MI_ALLOW_STALE_WORKER_PROOF=1`로
   1회 우회한다(빌드 로그에 `SHOPPING_RANK_HYBRID_WORKER_PROOF_BYPASSED` 경고가 반드시 남는다).
+  수집을 일부러 멈춘 동안(예: 네이버 보안 확인 뒤 `light_halt_reason`)에는 증거가 생길 수 없어 이 관문이 항상 막는다.
+  변수는 Production 에만 넣고, 그 배포가 라이브된 것을 확인하면 바로 지운다(남겨 두면 진짜 고장도 지나간다).
+  1.1.35 부터는 24시간 안에 저장까지 끝난 가벼운 수집 회차(`naver_shopping_light_runs`)도 증거로 친다.
 
 ## ③ `/ready` 503
 

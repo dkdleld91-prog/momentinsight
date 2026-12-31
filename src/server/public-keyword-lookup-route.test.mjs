@@ -36,13 +36,14 @@ async function call(url, { method = "GET", ip = IP } = {}) {
 }
 const LOOKUPS = ["keyword-lookup", "related-keywords"];
 
-test("두 조회 주소: 정상이면 한도 DB 네 번 이상, 네이버 한 번", async () => {
+test("두 조회 주소: 정상이면 한도 DB 와 네이버를 약속한 만큼만 부른다", async () => {
   for (const name of LOOKUPS) {
     state.calls = { rate: 0, searchad: 0, news: 0 };
     const ok = await call(`/api/public/${name}?keyword=a`);
     assert.equal(ok.status, 200);
     assert.equal(ok.headers["cache-control"], "no-store");
-    assert.deepEqual(state.calls, { rate: name === "keyword-lookup" ? 4 : 5, searchad: 1, news: 0 });
+    // keyword-lookup 은 입찰가(한도 1 · 검색광고 1)와 글 수(한도 1 · 검색 API 4)를 덧붙여 묻는다. 이 가짜 답에는 입찰가가 없어 한 달 예상은 묻지 않는다.
+    assert.deepEqual(state.calls, name === "keyword-lookup" ? { rate: 6, searchad: 2, news: 4 } : { rate: 5, searchad: 1, news: 0 });
   }
 });
 

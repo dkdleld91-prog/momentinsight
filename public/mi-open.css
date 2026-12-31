@@ -281,24 +281,31 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-examples button::before { content:""; position:absolute; z-index:-1; inset:4px 0; border-radius:6px; background:var(--soft) }
 .mo-kw-examples button:hover { color:var(--blue) }
 .mo-kw-examples button:hover::before { background:var(--wash) }
+#mo-kw-help { margin-left:auto; color:var(--muted) }
+#mo-kw-help strong { color:var(--blue) }
 #mo-kw-why:not(:empty) { margin-top:5px }
 .mo-kw-actions { flex:none }
 .mo-kw-read { padding-inline:var(--pad) }
 #mo-kw-intro h2 .mo-muted { font-size:13px; font-weight:400; margin-left:6px; letter-spacing:-.01em }
+.mo-kw-features { margin-top:6px; font-size:13px }
 #mo-kw-explain { display:flex; align-items:center; justify-content:space-between; min-height:50px; font-size:16px; font-weight:700 }
 #mo-kw-explain svg { color:var(--muted) }
 .mo-kw-read[open] #mo-kw-explain svg,#mo-kw-expand[aria-expanded="true"] svg { transform:rotate(180deg) }
 #mo-kw-explain:hover { color:var(--blue) }
 #mo-kw-guide { border-top:1px solid var(--line); padding-bottom:10px }
+.mo-kw-basis { margin-top:16px; color:var(--navy); font-size:13px }
 #mo-kw-guide .mo-kw-lesson p { margin-top:8px }
 .mo-kw-lessons {
-  margin-top:18px;
-  display:grid; grid-template-columns:repeat(5,minmax(0,1fr));
+  margin-top:18px; row-gap:22px;
+  display:grid; grid-template-columns:repeat(12,minmax(0,1fr));
 }
-.mo-kw-lesson { padding-inline:clamp(11px, 1.25vw, 22px) }
+.mo-kw-lesson { grid-column:span 3; padding-inline:clamp(11px, 1.25vw, 22px) }
+.mo-kw-lesson:nth-child(-n+3) { grid-column:span 4 }
+.mo-kw-lesson:is(:first-child,:nth-child(3)) strong { color:var(--blue) }
+.mo-kw-lesson:nth-child(2) strong { color:var(--navy) }
 .mo-kw-lesson + .mo-kw-lesson { border-left:1px solid var(--line) }
-.mo-kw-lesson:first-child { padding-left:0 }
-.mo-kw-lesson:last-child { padding-right:0 }
+.mo-kw-lesson:first-child,.mo-kw-lesson:nth-child(4) { padding-left:0; border-left:0 }
+.mo-kw-lesson:last-child,.mo-kw-lesson:nth-child(3) { padding-right:0 }
 .mo-kw-lesson h3 { font-size:14px; font-weight:600 }
 .mo-kw-lesson strong { display:block; margin:6px 0; font-size:22px; line-height:1.3; letter-spacing:-.03em }
 .mo-kw-lesson p { font-size:13px; color:var(--muted); line-height:1.68 }
@@ -307,10 +314,14 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 
 .mo-kw-bound,.mo-kw-share span,.mo-kw-metrics dd,.mo-kw-table td:not([colspan]),.mo-kw-detail dd { white-space:nowrap }
 .mo-kw-heading { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; min-height:28px }
+.mo-kw-summary { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:12px }
+.mo-kw-summary > .mo-kw-heading { grid-area:1/1 }
+.mo-kw-summary > :is(p,dl) { grid-column:1/-1 }
 #mo-kw-date { font-size:13px; white-space:nowrap }
-#mo-kw-title { font-size:20px; scroll-margin-top:30px }
-#mo-kw-title,#mo-kw-state { width:fit-content; max-width:100%; border-radius:3px; outline-offset:4px }
-#mo-kw-title.mo-kw-auto-focus,#mo-kw-state.mo-kw-auto-focus { outline:none }
+#mo-kw-title { font-size:20px }
+#mo-kw-title,#mo-kw-compare-title,.mo-kw-partial { scroll-margin-top:30px }
+#mo-kw-title,#mo-kw-compare-title,#mo-kw-state { width:fit-content; max-width:100%; border-radius:3px; outline-offset:4px }
+.mo-kw-auto-focus:focus { outline:none }
 #mo-kw-related-only { margin-top:12px }
 .mo-kw-metrics {
   display:grid; grid-template-columns:1.2fr 1.75fr repeat(4,1fr); margin-top:16px;
@@ -321,6 +332,16 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-metrics > div:first-child { padding-left:0 }
 .mo-kw-metrics > div:last-child { padding-right:0 }
 .mo-kw-metrics dt,.mo-kw-detail dt { color:var(--muted); font-size:13px; font-weight:600 }
+.mo-kw-meaning { position:relative; display:flow-root; width:fit-content }
+.mo-kw-meaning summary { display:flex; align-items:center; gap:3px; padding-block:5px; margin-block:-5px }
+.mo-kw-meaning svg { width:14px; height:14px }
+.mo-kw-meaning summary:hover,.mo-kw-meaning[open] summary { color:var(--blue) }
+.mo-kw-meaning span {
+  /* 이름 위의 단추와 바로 아래 숫자를 가리지 않게, 숫자 밑에 연다. */
+  position:absolute; top:calc(100% + 48px); z-index:2; width:max-content; max-width:min(230px,65vw);
+  border-radius:6px; padding:7px 10px; color:white; background:var(--navy); font-weight:400;
+}
+.mo-kw-metrics > div:last-child .mo-kw-meaning span { right:0 }
 .mo-kw-metrics dd {
   display:flex; align-items:center; flex-wrap:wrap; min-height:39px;
   margin-top:4px; font-size:clamp(20px,1.7vw,26px); letter-spacing:-.035em; font-weight:700;
@@ -331,7 +352,79 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-share #mo-kw-pc { fill:var(--blue) }
 .mo-kw-share svg.mo-kw-unknown { fill:var(--line) }
 
+.mo-kw-heading .mo-muted { font-size:13px; font-weight:400 }
+.mo-kw-bids { display:flex; gap:clamp(20px,2.5vw,40px) }
+.mo-kw-partial { display:flex; flex-wrap:wrap; align-items:center; gap:0 10px; color:var(--muted) }
+.mo-kw-partial svg { width:15px; height:15px }
+.mo-kw-ranks { flex:1; min-width:0 }
+.mo-kw-ranks table { margin-top:10px }
+.mo-kw-ranks th,.mo-kw-ranks td:last-child { width:1%; height:34px; white-space:nowrap }
+.mo-kw-ranks th { padding-right:16px; color:var(--muted) }
+.mo-kw-ranks td:last-child { padding-left:16px; font-size:15px; text-align:right; font-weight:600 }
+.mo-kw-ranks td[aria-hidden] { position:relative }
+.mo-kw-ranks svg { position:absolute; left:0; top:calc(50% - 5px); background:var(--soft); fill:var(--blue); border-radius:3px }
+.mo-kw-ranks tr:not(:first-child) rect { fill-opacity:.5 }
+.mo-kw-ranks tr:first-child th,.mo-kw-ranks tr:first-child td:last-child { color:var(--navy); font-weight:700 }
+.mo-kw-ranks tr:first-child td:last-child { font-size:20px; letter-spacing:-.035em }
+.mo-kw-expected {
+  display:flex; flex-direction:column; flex:0 0 44%; min-width:0;
+  padding-left:clamp(20px,2.5vw,40px); border-left:1px solid var(--line);
+}
+.mo-kw-expected h2 { line-height:28px }
+.mo-kw-expected dl {
+  display:grid; grid-template-columns:minmax(0,4fr) minmax(0,7fr) minmax(0,5fr); gap:12px; flex:1;
+  grid-template-rows:auto auto; align-content:center; margin-top:10px;
+}
+.mo-kw-expected dt { font-size:13px; font-weight:600; color:var(--muted) }
+.mo-kw-expected dd { font-size:clamp(20px,1.7vw,26px); font-weight:700; line-height:1.3; letter-spacing:-.035em; margin-top:6px }
+#mo-kw-expected-cost { font-size:clamp(26px,2.25vw,32px); color:var(--blue) }
+/* 이름은 이름끼리, 크기가 다른 숫자는 밑줄끼리 맞춘다. */
+.mo-kw-expected dl > div { display:grid; grid-row:span 2; grid-template-rows:subgrid; row-gap:0 }
+.mo-kw-expected dd { white-space:nowrap; align-self:baseline }
+#mo-kw-expected-cost.mo-kw-long { font-size:clamp(17px,1.5vw,22px) }
+
+.mo-kw-compare { padding-block:16px; --cell-pad:clamp(5px,.55vw,8px) }
+.mo-kw-compare table { margin-top:8px; table-layout:fixed; font-size:14px }
+.mo-kw-compare th,.mo-kw-compare td { text-align:right; border-top:1px solid var(--line); padding:6px var(--cell-pad) }
+.mo-kw-compare th:first-child { text-align:left; width:17% }
+.mo-kw-compare thead th { color:var(--muted); font-size:13px }
+.mo-kw-compare [data-detail="competition"] { width:6% }
+.mo-kw-compare [data-detail="bid1"] { width:12% }
+.mo-kw-compare :is([data-detail="bid3"],[data-detail="bid5"]) { width:8% }
+.mo-kw-compare :is([data-detail="clicks"],[data-detail="expectedClicks"]) { width:11% }
+.mo-kw-compare thead th:last-child { width:18% }
+.mo-kw-compare tbody td:nth-child(2),.mo-kw-compare tbody td:last-child { font-weight:600 }
+.mo-kw-compare tbody tr:first-child > * { background:var(--soft) }
+.mo-kw-compare tbody tr:first-child th { font-weight:700 }
+#mo-kw-compare-note { margin-top:8px; font-size:12px }
+#mo-kw-compare-copy { width:auto; min-height:36px; margin-left:auto; padding-inline:10px; flex:none; font-size:13px }
+.mo-kw-compare tbody td:last-child:not([colspan]) { padding:0 }
+.mo-kw-cost { display:block; position:relative; isolation:isolate; padding:6px var(--cell-pad); color:var(--navy) }
+
+.mo-kw-content dl { margin-top:12px }
+.mo-kw-content dl > div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:5px 0 }
+.mo-kw-content dt { color:var(--muted); font-size:13px }
+.mo-kw-content dd { font-weight:700; font-size:15px; text-align:right }
+#mo-kw-recent:has(.mo-sr) { justify-content:flex-end; padding-top:0; margin-top:-3px }
+#mo-kw-recent dd { color:var(--muted); font-size:13px; font-weight:400 }
+#mo-kw-recent.mo-kw-sampled dd { color:inherit; font-size:18px; font-weight:700 }
+#mo-kw-questions { margin-top:10px }
+#mo-kw-counts:not([hidden]) + #mo-kw-questions { padding-top:12px; border-top:1px solid var(--line) }
+#mo-kw-questions-title { font-size:14px; margin-bottom:5px }
+#mo-kw-questions-list { list-style:none; padding:0; font-size:13px }
+#mo-kw-questions-list li + li { margin-top:4px }
+#mo-kw-questions-list a { display:flex; gap:8px; justify-content:space-between; align-items:baseline; padding-block:4px; color:var(--blue) }
+#mo-kw-questions-list a::after { content:"↗"; flex:none }
+.mo-kw-trends { grid-area:1/2; display:flex; align-self:center; gap:8px; color:var(--muted); font-size:13px }
+.mo-kw-trends a {
+  display:inline-flex; gap:4px; align-items:center; justify-content:center; min-height:34px;
+  padding-inline:10px; border:1px solid var(--line); border-radius:8px; font-weight:600;
+}
+.mo-kw-trends svg { width:15px; height:15px }
+#mo-kw-questions-list a:hover,.mo-kw-trends a:hover { color:var(--blue); text-decoration:underline; text-underline-offset:3px }
+
 .mo-kw-data { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:16px }
+.mo-kw-side { display:contents }
 .mo-kw-table-top { margin-bottom:14px }
 .mo-kw-table-top .mo-kw-input { width:200px; margin-left:auto }
 .mo-kw-table-top p { margin-top:4px; font-size:13px }
@@ -344,8 +437,9 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-table thead { color:var(--muted) }
 .mo-kw-table th,.mo-kw-table td { border-top:1px solid var(--line); text-align:right }
 .mo-kw-table td { padding-left:6px }
-.mo-kw-table [data-column="keyword"] { width:31% }
+.mo-kw-table [data-column="keyword"] { width:28% }
 .mo-kw-table [data-column="volume"] { width:13% }
+.mo-kw-table [data-column="clicks"] { width:15% }
 .mo-kw-table th:first-child { text-align:left; padding-right:8px }
 .mo-kw-table button { min-height:42px; width:100%; text-align:inherit }
 .mo-kw-table thead button { display:flex; justify-content:flex-end; align-items:center; gap:3px; font-size:12px }
@@ -361,10 +455,12 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-table tbody tr:is(.mo-kw-marked,:focus) { background:var(--wash) }
 .mo-kw-table .mo-kw-cell { font-weight:600 }
 .mo-kw-table tbody th button { position:relative; isolation:isolate; padding-inline:8px }
-.mo-kw-table tbody th svg {
+.mo-kw-table tbody th svg,.mo-kw-cost svg {
   position:absolute; z-index:-1; left:0; top:4px; width:100%; height:calc(100% - 8px);
   fill:#e4eeff; pointer-events:none;
 }
+/* 비용 막대는 숫자 왼쪽에서 끝난다(숫자 가운데를 지나가지 않게). */
+.mo-kw-cost svg { width:calc(100% - 100px); left:8px }
 #mo-kw-expand { border-top:1px solid var(--line); min-height:46px; margin-bottom:-6px; font-size:13px }
 #mo-kw-no-rows { padding:20px 0 6px; border-top:1px solid var(--line); text-align:center }
 .mo-kw-chart { font-size:12px; position:relative }
@@ -377,7 +473,7 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-high { --point:var(--blue) }
 .mo-kw-chart .mo-kw-low::before { border-radius:50% }
 .mo-kw-chart .mo-kw-mid::before { width:11px; height:10px; clip-path:polygon(50% 0,100% 100%,0 100%) }
-/* 축 글자와 여백 49px를 빼고도 그리는 영역은 데스크톱 263px, 휴대폰 223px이다. */
+/* 화면 폭에 따라 높이를 고정해 옆 표의 행 수에 영향을 받지 않게 한다. */
 .mo-kw-plot { position:relative; height:312px; margin:12px 0 4px }
 #mo-kw-plot { fill:var(--muted); touch-action:manipulation }
 #mo-kw-plot line { stroke:var(--line); stroke-dasharray:3 3 }
@@ -405,7 +501,8 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 html[data-mo-query] #mo-kw-results[hidden] { display:grid !important }
 html[data-mo-query] #mo-kw-intro { display:none }
 #mo-kw-results[aria-busy="true"] { --ghost:linear-gradient(var(--soft),var(--soft)) }
-#mo-kw-results[aria-busy="true"] :is(.mo-kw-summary,.mo-kw-table) { position:relative }
+#mo-kw-results[aria-busy="true"] .mo-card { position:relative }
+#mo-kw-results[aria-busy="true"] .mo-kw-trends { visibility:hidden }
 #mo-kw-results[aria-busy="true"] .mo-card > *,
 #mo-kw-results[aria-busy="true"] .mo-kw-table thead svg { visibility:hidden }
 /* 첫 응답 전에는 접힌 표와 펼침 단추의 높이를 확보한다. */
@@ -429,11 +526,22 @@ html[data-mo-query] #mo-kw-intro { display:none }
   .mo-kw-chart { order:-1 }
 }
 @media (min-width:1000px) {
+  /* 다섯 후보의 비용과 첫 키워드의 입찰가를 한 화면에서 비교한다. */
+  #mo-kw-results:has(.mo-kw-compare:not([hidden])) { gap:12px }
+  .mo-kw-compare:not([hidden]) ~ :is(.mo-kw-summary,.mo-kw-bids) { padding-block:16px }
+  .mo-kw-compare:not([hidden]) ~ .mo-kw-summary .mo-kw-metrics { margin-top:10px }
+  .mo-kw-compare:not([hidden]) ~ .mo-kw-bids table { margin-top:6px }
+  .mo-kw-compare:not([hidden]) ~ .mo-kw-bids :is(th,td:last-child) { height:32px }
   .mo-kw-data:not(.mo-kw-standalone) { grid-template-columns:minmax(0,1fr) 380px }
-  .mo-kw-chart { grid-area:1/2; position:sticky; top:calc(var(--bar) + 18px) }
+  .mo-kw-data:not(.mo-kw-standalone) .mo-kw-side {
+    display:flex; flex-direction:column; gap:16px; min-width:0;
+    position:sticky; top:calc(var(--bar) + 18px);
+  }
+  .mo-kw-plot { height:212px }
+  #mo-kw-plot { position:absolute; inset:0 }
 }
 @media (min-width:1000px) and (max-width:1099px) {
-  .mo-kw-chart { top:128px }
+  .mo-kw-data:not(.mo-kw-standalone) .mo-kw-side { top:128px }
 }
 @media (min-width:1100px) and (max-width:1220px) {
   .mo-kw-table { --pad:12px }
@@ -448,9 +556,10 @@ html[data-mo-query] #mo-kw-intro { display:none }
   .mo-kw-metrics { --space:10px }
 }
 @media (max-width:849px) {
+  #mo-kw-help { order:-1; flex-basis:100%; margin-left:0 }
   .mo-kw-lessons { display:block; margin-top:8px }
   .mo-kw-lesson,.mo-kw-lesson + .mo-kw-lesson {
-    display:grid; grid-template-columns:26% 24% minmax(0,1fr); align-items:center; gap:6px;
+    display:grid; grid-template-columns:26% max(98px,25%) minmax(0,1fr); align-items:center; gap:6px;
     border-left:0; padding:10px 0;
   }
   .mo-kw-lesson + .mo-kw-lesson { border-top:1px solid var(--line) }
@@ -466,6 +575,22 @@ html[data-mo-query] #mo-kw-intro { display:none }
 }
 @media (max-width:760px) {
   .mo-kw-examples button { min-height:44px }
+  .mo-kw-summary { grid-template-columns:minmax(0,1fr) }
+  .mo-kw-trends { grid-area:auto; margin-top:16px }
+  .mo-kw-trends a { flex:1; min-width:0; min-height:44px; padding-inline:4px }
+  .mo-kw-bids { flex-direction:column; gap:16px }
+  .mo-kw-expected { flex:auto; border-left:none; border-top:1px solid var(--line); padding:14px 0 0 }
+  .mo-kw-expected dl { margin-top:12px }
+  .mo-kw-compare table { font-size:13px }
+  .mo-kw-compare thead th { font-size:12px }
+  .mo-kw-compare [data-detail] { display:none }
+  .mo-kw-compare th:first-child { width:39% }
+  .mo-kw-compare thead th:last-child { width:36% }
+  .mo-kw-compare tbody th { padding-block:0 }
+  .mo-kw-compare button { width:100%; min-height:44px; padding-block:6px; text-align:left }
+  .mo-kw-cost { padding-block:10px }
+  .mo-kw-cost svg { display:none }
+  .mo-kw-compare .mo-kw-heading .mo-muted { order:1; flex-basis:100% }
   .mo-kw-table [data-column]:nth-child(n+3):nth-child(-n+6) { display:none }
   .mo-kw-table [data-column="keyword"] { width:57% }
   .mo-kw-table [data-column="volume"] { width:23% }
@@ -476,20 +601,23 @@ html[data-mo-query] #mo-kw-intro { display:none }
     margin-top:8px; line-height:42px; border-radius:6px; background:var(--soft); color:var(--muted);
   }
   .mo-kw-plot { height:272px; margin:8px 0 0 }
-  .mo-kw-table tbody tr:not(.mo-kw-detail) { cursor:pointer }
-  .mo-kw-table tbody [aria-expanded] { display:flex; gap:10px; align-items:center; color:var(--ink) }
-  .mo-kw-table tbody [aria-expanded]::before {
+  :is(.mo-kw-table,.mo-kw-compare) tbody tr:not(.mo-kw-detail) { cursor:pointer }
+  :is(.mo-kw-table,.mo-kw-compare) tbody [aria-expanded] { display:flex; gap:10px; align-items:center; color:inherit }
+  :is(.mo-kw-table,.mo-kw-compare) tbody [aria-expanded]::before {
     content:""; width:6px; height:6px; margin-left:3px; border-right:1.5px solid var(--muted);
     border-bottom:1.5px solid var(--muted); transform:rotate(-45deg); flex:none;
   }
-  .mo-kw-table tbody [aria-expanded="true"]::before { transform:rotate(45deg) }
-  .mo-kw-table .mo-kw-detail td { padding:13px 10px; text-align:center; background:var(--soft) }
+  :is(.mo-kw-table,.mo-kw-compare) tbody [aria-expanded="true"]::before { transform:rotate(45deg) }
+  :is(.mo-kw-table,.mo-kw-compare) .mo-kw-detail td { padding:13px 10px; text-align:center; background:var(--soft) }
   .mo-kw-detail dl {
     display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.35fr) minmax(0,1.15fr);
     gap:6px; margin-bottom:10px;
   }
   .mo-kw-detail dt { font-weight:400; font-size:12px }
   .mo-kw-detail dd { font-weight:600; margin-top:4px }
+  .mo-kw-compare .mo-kw-detail dl { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 }
+  .mo-kw-compare .mo-kw-detail dd { white-space:normal }
+  #mo-kw-questions-list a { min-height:40px; align-items:center }
 }
 @media (max-width:600px) {
   .mo-kw-source { font-size:12px; gap:8px; flex-wrap:wrap }
@@ -502,6 +630,9 @@ html[data-mo-query] #mo-kw-intro { display:none }
   .mo-kw-examples span { margin-right:2px }
   .mo-kw-lesson strong { font-size:17px }
   .mo-kw-lesson h3 { font-size:13px }
+  .mo-kw-features { font-size:12px; letter-spacing:-.035em }
+  .mo-kw-heading .mo-muted { font-size:12px }
+  .mo-kw-trends { font-size:12px; text-wrap:balance }
   #mo-kw-message { flex-direction:column; align-items:stretch }
   .mo-kw-metrics dt { font-size:12px }
   .mo-kw-metrics dd { min-height:30px; font-size:17px }
@@ -517,9 +648,13 @@ html[data-mo-query] #mo-kw-intro { display:none }
 @media (max-width:540px) {
   .mo-kw-examples { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 7px }
   .mo-kw-examples span { grid-column:1/-1; line-height:24px }
+  #mo-kw-help { grid-column:1/-1; margin:2px 0 6px }
 }
 @media (max-width:490px) {
   #mo-kw-quota span { display:none }
+  .mo-kw-trends { gap:6px; letter-spacing:-.035em }
+  .mo-kw-trends a { flex:1 1 auto }
+  .mo-kw-trends svg { display:none }
   .mo-kw-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); --space:12px }
   .mo-kw-metrics > div:nth-child(-n+2) { grid-column:auto }
   .mo-kw-metrics > div:nth-child(5) { border:none; padding-left:0 }

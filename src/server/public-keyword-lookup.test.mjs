@@ -14,7 +14,7 @@ const item = (keyword, extra = {}) => ({ relKeyword: keyword, monthlyPcQcCnt: 20
 
 // 한도 DB(고정 창)와 네이버 키워드 도구를 흉내 낸다. 그 밖의 주소로 나가면 시험이 실패한다.
 function fixture({ count = 3, withExact = true, rateFailure, providerStatus = 200, providerThrows = false, settings = {} } = {}) {
-  const state = { now: 1_790_000_000_000, rpc: [], search: [], buckets: new Map(), env: { ...env, ...settings } };
+  const state = { now: 1_790_000_000_000, rpc: [], search: [], extra: [], buckets: new Map(), env: { ...env, ...settings } };
   state.fetchImpl = async (url, options) => {
     const target = new URL(url);
     if (target.pathname === "/rest/v1/rpc/consume_code_login_rate_limit") {
@@ -27,7 +27,9 @@ function fixture({ count = 3, withExact = true, rateFailure, providerStatus = 20
       if (allowed) bucket.count += 1;
       return Response.json([{ allowed, retry_after: allowed ? 0 : Math.ceil((bucket.startedAt + params.p_window_seconds * 1000 - state.now) / 1000) }]);
     }
-    assert.equal(target.origin + target.pathname, "https://api.searchad.naver.com/keywordstool", "네이버 키워드 도구 말고는 부르지 않는다");
+    // 덧붙이는 자료(입찰가·글 수)는 여기서는 답하지 않는다 — 실패해도 본문은 그대로여야 한다. 자세한 시험은 public-keyword-extras.test.mjs.
+    if (target.pathname.startsWith("/estimate/")) { state.extra.push(target.pathname); return Response.json({}, { status: 500 }); }
+    assert.equal(target.origin + target.pathname, "https://api.searchad.naver.com/keywordstool", "네이버 키워드 도구와 예상 입찰가 말고는 부르지 않는다");
     state.search.push(target.searchParams.get("hintKeywords"));
     if (providerThrows) throw new Error("private-provider-detail");
     const own = withExact ? [item(target.searchParams.get("hintKeywords"))] : [];
@@ -56,7 +58,8 @@ test("정상: 조회어 줄과 연관 키워드를 약속한 칸만 돌려주고
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const body = await response.json();
-  assert.deepEqual(Object.keys(body), ["ok", "keyword", "checkedAt", "source", "exact", "related"]);
+  assert.deepEqual(Object.keys(body), ["ok", "keyword", "words", "checkedAt", "source", "exact", "related", "bids", "compare", "content", "missing", "keep"]);
+  assert.deepEqual([body.words, body.bids, body.compare, body.content, body.missing], [["기준 어"], null, [], null, ["bids", "content"]], "덧붙이는 자료가 실패해도 본문은 나간다");
   assert.equal(body.keyword, "기준 어");
   assert.equal(body.checkedAt, new Date(f.now).toISOString());
   assert.equal(body.source, "naver_searchad_keywordstool");
@@ -68,7 +71,7 @@ test("정상: 조회어 줄과 연관 키워드를 약속한 칸만 돌려주고
   assert.ok(body.related.every((row) => JSON.stringify(Object.keys(row)) === JSON.stringify(ROW_FIELDS)));
   assert.ok(body.related.every((row) => row.keyword !== "기준어"));
   assert.deepEqual(f.search, ["기준어"]);
-  assert.deepEqual(f.rpc, [[60, 5], [DAY, 15], [3600, 100], [60, 6]], "분 → 하루 → 전체 시간 → 네이버 순서");
+  assert.deepEqual(f.rpc, [[60, 5], [DAY, 15], [3600, 100], [60, 6], [60, 6], [21_600, 100]], "분 → 하루 → 전체 시간 → 네이버 → 덧붙이는 검색광고 → 글 수 순서");
 });
 
 test("조회어가 원자료에 없으면 exact 는 null 이고, 노출 광고 수를 모르면 adDepth 가 null 이다", async () => {
@@ -214,9 +217,9 @@ function nodeResponse() {
 }
 
 test("쇼핑·데이터랩·순위·세션 모듈을 가져오지 않는다", () => {
-  for (const file of ["public-keyword-lookup.mjs", "public-keyword-lookup-adapter.mjs"]) {
+  for (const file of ["public-keyword-lookup.mjs", "public-keyword-lookup-adapter.mjs", "public-keyword-extras.mjs"]) {
     const source = fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
     const imports = [...source.matchAll(/from "([^"]+)"/gu)].map((match) => match[1]);
-    assert.ok(imports.every((path) => ["node:net", "./category-source-utils.mjs", "./public-related-keywords.mjs", "./related-keyword-source.mjs", "./public-keyword-lookup.mjs", "./public-related-keyword-adapter.mjs"].includes(path)), imports.join());
+    assert.ok(imports.every((path) => ["node:net", "./category-source-utils.mjs", "./public-related-keywords.mjs", "./related-keyword-source.mjs", "./public-keyword-lookup.mjs", "./public-keyword-extras.mjs", "node:crypto", "./naver-api-hub.mjs", "./naver-search-limits.mjs", "./public-related-keyword-adapter.mjs"].includes(path)), imports.join());
   }
 });

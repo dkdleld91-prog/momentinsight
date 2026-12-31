@@ -7,10 +7,10 @@ export async function publicKeywordLookupNodeResponse(req, { handler = handlePub
   if ((req.method || "GET") !== "GET") return keywordLookupFailure("method_not_allowed");
   if (String(req.url || "").length > 4096) return keywordLookupFailure("keyword_required");
   try {
-    // 쿠키·인증·x-mi-* 머리글과 요청이 적어 온 호스트는 넘기지 않는다. 낱말과 플랫폼이 알려 준 접속 주소만 넘긴다.
+    // 쿠키·인증·x-mi-* 머리글과 요청이 적어 온 호스트는 넘기지 않는다. 낱말(keyword · compare)과 플랫폼이 알려 준 접속 주소만 넘긴다.
     const input = new URL(String(req.url || ""), LOOKUP_URL);
     const url = new URL(LOOKUP_URL);
-    for (const keyword of input.searchParams.getAll("keyword")) url.searchParams.append("keyword", keyword);
+    for (const name of ["keyword", "compare"]) for (const value of input.searchParams.getAll(name)) url.searchParams.append(name, value);
     return await handler(new Request(url, { method: "GET" }), { clientIp: trustedPublicClientIp(req, env) });
   } catch {
     return keywordLookupFailure("source_unavailable", 60);

@@ -22,22 +22,10 @@
       "sha256": "58f254767c32034ff6f50b382ef174a83629cbbc71eec419de7f2d966abfa39e"
     },
     {
-      "id": "operation-seo-entry",
-      "file": "src/pages/admin.html",
-      "name": "initSeoCheck",
-      "sha256": "4bcd685186a8f33ad13eecabeeeae0a69cf93e4140899964d7cd5f3b5c7f5cf8"
-    },
-    {
       "id": "advertiser-seo-entry",
       "file": "src/pages/client.html",
       "name": "runSeoCheck",
       "sha256": "551cac848499cfa7f55ae085be72ccf8586cc332ebe1c9df7364d307dce1278d"
-    },
-    {
-      "id": "operation-seo-rank-request",
-      "file": "src/pages/admin.html",
-      "name": "fetchSeoRank",
-      "sha256": "f5efe851d3f15d702938354b0292f73cdde62d3c8e9d7f2b5cfa3f76eb002aed"
     },
     {
       "id": "advertiser-seo-rank-request",
@@ -46,22 +34,10 @@
       "sha256": "f5efe851d3f15d702938354b0292f73cdde62d3c8e9d7f2b5cfa3f76eb002aed"
     },
     {
-      "id": "operation-seo-evaluation",
-      "file": "src/pages/admin.html",
-      "name": "buildSeoEvaluation",
-      "sha256": "aad12e5a81d1e1d6678f7e923d8395082ed5104451a6cab9982c799b4ee29dac"
-    },
-    {
       "id": "advertiser-seo-evaluation",
       "file": "src/pages/client.html",
       "name": "buildSeoEvaluation",
       "sha256": "aad12e5a81d1e1d6678f7e923d8395082ed5104451a6cab9982c799b4ee29dac"
-    },
-    {
-      "id": "operation-seo-render",
-      "file": "src/pages/admin.html",
-      "name": "renderSeoEvaluation",
-      "sha256": "66a884085e9366a35c7835ad8dad30a4a007024edb995a6f59105020c2fc7649"
     },
     {
       "id": "advertiser-seo-render",

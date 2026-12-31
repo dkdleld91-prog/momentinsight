@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/mi-related-keywords.css?v=rq-v5-20261019" />
     <link rel="stylesheet" href="/mi-search-trend.css?v=st-v2-20261109" />
 <link rel="stylesheet" href="/mi-site-visibility.css?v=sv-v1-20261223" />
+<link rel="stylesheet" href="/mi-product-seo.css?v=ps-v1-20261231" />
 <link rel="stylesheet" href="/mi-news-board.css?v=unify-v4-20261226" />
 <script src="/mi-news-board.js?v=unify-v4-20261226" defer></script>
 <script src="/mi-news-home.js?v=unify-v4-20261226" defer></script>
@@ -1948,239 +1949,6 @@
       margin-bottom: 16px;
     }
 
-    #mi-admin .mi-seo-card {
-      display: grid;
-      gap: 16px;
-      margin-bottom: 16px;
-    }
-
-    #mi-admin .mi-seo-form {
-      display: grid;
-      grid-template-columns: minmax(160px, 0.7fr) minmax(280px, 1.7fr) minmax(150px, 0.65fr) auto;
-      gap: 8px;
-      align-items: center;
-    }
-
-    #mi-admin .mi-seo-form .mi-button {
-      min-height: 44px;
-    }
-
-    #mi-admin .mi-seo-confirm {
-      display: grid;
-      gap: 8px;
-      padding: 12px;
-      border: 1px solid var(--mi-line);
-      border-radius: 8px;
-      background: var(--mi-grey-50);
-    }
-
-    #mi-admin .mi-seo-confirm-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      color: var(--mi-navy);
-      font-size: 12px;
-      font-weight: 900;
-    }
-
-    #mi-admin .mi-seo-confirm-head span {
-      color: var(--mi-muted);
-      font-size: 11px;
-      font-weight: 750;
-    }
-
-    #mi-admin .mi-seo-confirm-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-    }
-
-    #mi-admin .mi-seo-source-note {
-      min-height: 44px;
-      display: flex;
-      align-items: center;
-      margin-top: 8px;
-      padding: 10px 12px;
-      border: 1px solid var(--mi-line);
-      border-radius: 8px;
-      color: var(--mi-muted);
-      background: var(--mi-grey-50);
-      font-size: 12px;
-      font-weight: 800;
-      line-height: 1.55;
-    }
-
-    #mi-admin .mi-seo-layout {
-      display: grid;
-      grid-template-columns: 260px minmax(0, 1fr);
-      gap: 14px;
-      align-items: stretch;
-    }
-
-    #mi-admin .mi-seo-score-card,
-    #mi-admin .mi-seo-panel {
-      border: 1px solid var(--mi-line);
-      border-radius: 8px;
-      background: #fff;
-    }
-
-    #mi-admin .mi-seo-score-card {
-      display: grid;
-      gap: 14px;
-      padding: 18px;
-      align-content: start;
-    }
-
-    #mi-admin .mi-seo-score-ring {
-      --score: 0;
-      display: grid;
-      width: 150px;
-      height: 150px;
-      place-items: center;
-      justify-self: center;
-      border-radius: 999px;
-      background:
-        radial-gradient(circle at center, #fff 0 58%, transparent 59%),
-        conic-gradient(var(--mi-navy) calc(var(--score) * 1%), #e8eef6 0);
-    }
-
-    #mi-admin .mi-seo-score-ring strong {
-      display: block;
-      color: var(--mi-navy);
-      font-size: 32px;
-      font-weight: 950;
-      line-height: 1;
-      text-align: center;
-    }
-
-    #mi-admin .mi-seo-score-ring span {
-      display: block;
-      margin-top: 5px;
-      color: var(--mi-muted);
-      font-size: 11px;
-      font-weight: 850;
-      text-align: center;
-    }
-
-    #mi-admin .mi-seo-grade {
-      display: grid;
-      gap: 4px;
-      text-align: center;
-    }
-
-    #mi-admin .mi-seo-grade strong {
-      color: var(--mi-navy);
-      font-size: 18px;
-      font-weight: 950;
-    }
-
-    #mi-admin .mi-seo-grade span {
-      color: var(--mi-muted);
-      font-size: 12px;
-      font-weight: 800;
-      line-height: 1.45;
-    }
-
-    #mi-admin .mi-seo-summary {
-      display: grid;
-      gap: 8px;
-    }
-
-    #mi-admin .mi-seo-summary div {
-      display: grid;
-      grid-template-columns: 86px minmax(0, 1fr);
-      gap: 8px;
-      align-items: center;
-      border-top: 1px solid var(--mi-gold-soft);
-      padding-top: 8px;
-      color: var(--mi-navy);
-      font-size: 12px;
-      font-weight: 850;
-    }
-
-    #mi-admin .mi-seo-summary span {
-      color: var(--mi-muted);
-      font-size: 11px;
-      font-weight: 900;
-    }
-
-    #mi-admin .mi-seo-main {
-      display: grid;
-      gap: 14px;
-    }
-
-    #mi-admin .mi-seo-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-    }
-
-    #mi-admin .mi-seo-panel {
-      padding: 16px;
-    }
-
-    #mi-admin .mi-seo-panel.is-wide {
-      grid-column: 1 / -1;
-    }
-
-    #mi-admin .mi-seo-panel h3 {
-      margin: 0 0 12px;
-      color: var(--mi-navy);
-      font-size: 17px;
-      font-weight: 950;
-    }
-
-    #mi-admin .mi-seo-check-list,
-    #mi-admin .mi-seo-actions {
-      display: grid;
-      gap: 8px;
-    }
-
-    #mi-admin .mi-seo-check,
-    #mi-admin .mi-seo-action {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 10px;
-      align-items: start;
-      border: 1px solid var(--mi-gold-soft);
-      border-radius: 8px;
-      padding: 11px 12px;
-      background: var(--mi-grey-50);
-    }
-
-    #mi-admin .mi-seo-check strong,
-    #mi-admin .mi-seo-action strong {
-      display: block;
-      color: var(--mi-navy);
-      font-size: 13px;
-      font-weight: 950;
-      line-height: 1.35;
-    }
-
-    #mi-admin .mi-seo-source {
-      display: inline-flex;
-      margin-left: 6px;
-      padding: 3px 6px;
-      border: 1px solid #dbe5f2;
-      border-radius: 999px;
-      color: #5d6b82;
-      background: var(--mi-grey-50);
-      font-size: 9px;
-      font-weight: 900;
-      vertical-align: middle;
-    }
-
-    #mi-admin .mi-seo-check span,
-    #mi-admin .mi-seo-action span {
-      display: block;
-      margin-top: 4px;
-      color: var(--mi-muted);
-      font-size: 12px;
-      font-weight: 750;
-      line-height: 1.45;
-    }
-
     #mi-admin .mi-meta-card {
       display: grid;
       gap: 16px;
@@ -2408,92 +2176,6 @@
     #mi-admin .mi-meta-delete:hover {
       border-color: #ffb3b3;
       background: #fff1f1;
-    }
-
-    #mi-admin .mi-seo-point {
-      display: inline-flex;
-      min-width: 44px;
-      min-height: 28px;
-      align-items: center;
-      justify-content: center;
-      border-radius: 999px;
-      color: #fff;
-      background: var(--mi-navy);
-      font-size: 12px;
-      font-weight: 950;
-    }
-
-    #mi-admin .mi-seo-point.warn {
-      background: #f59e0b;
-    }
-
-    #mi-admin .mi-seo-point.bad {
-      background: #dc2626;
-    }
-
-    #mi-admin .mi-seo-preview {
-      display: grid;
-      grid-template-columns: 110px minmax(0, 1fr);
-      gap: 14px;
-      align-items: center;
-    }
-
-    #mi-admin .mi-seo-preview-img {
-      display: grid;
-      width: 110px;
-      height: 110px;
-      place-items: center;
-      overflow: hidden;
-      border: 1px solid var(--mi-gold-soft);
-      border-radius: 8px;
-      color: var(--mi-muted);
-      background: var(--mi-grey-50);
-      font-size: 12px;
-      font-weight: 850;
-      text-align: center;
-    }
-
-    #mi-admin .mi-seo-preview-img img {
-      display: block;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-
-    #mi-admin .mi-seo-preview h4 {
-      margin: 0 0 8px;
-      color: var(--mi-navy);
-      font-size: 18px;
-      font-weight: 950;
-      line-height: 1.35;
-    }
-
-    #mi-admin .mi-seo-preview p {
-      margin: 0;
-      color: var(--mi-muted);
-      font-size: 13px;
-      font-weight: 750;
-      line-height: 1.55;
-    }
-
-    #mi-admin .mi-seo-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 10px;
-    }
-
-    #mi-admin .mi-seo-pill {
-      display: inline-flex;
-      min-height: 28px;
-      align-items: center;
-      border: 1px solid var(--mi-line);
-      border-radius: 999px;
-      padding: 5px 9px;
-      color: var(--mi-navy);
-      background: #fff;
-      font-size: 11px;
-      font-weight: 900;
     }
 
     #mi-admin .mi-rank-form {
@@ -9184,10 +8866,6 @@
       #mi-admin .mi-meta-form,
       #mi-admin .mi-meta-brief,
       #mi-admin .mi-meta-results,
-      #mi-admin .mi-seo-form,
-      #mi-admin .mi-seo-confirm-grid,
-      #mi-admin .mi-seo-layout,
-      #mi-admin .mi-seo-grid,
       #mi-admin .mi-rank-grid,
       #mi-admin .mi-rank-filterbar,
       #mi-admin .mi-rank-result-summary,
@@ -9349,10 +9027,6 @@
         right: auto;
         left: 0;
         width: 100%;
-      }
-
-      #mi-admin .mi-seo-panel.is-wide {
-        grid-column: auto;
       }
 
       #mi-admin .mi-account-slot {
@@ -13030,7 +12704,7 @@
               <div class="mi-nav-group mi-nav-lab" data-mi-nav-lab>
                 <button class="mi-nav-title mi-nav-lab-toggle" type="button" data-mi-nav-lab-toggle aria-expanded="false" aria-controls="mi-admin-nav-lab"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6m-5 0v7L4 19a1.3 1.3 0 0 0 1.2 2h13.6a1.3 1.3 0 0 0 1.2-2l-6-9V3M8 14h8"/></svg>실험실 · 개발 중<span aria-hidden="true"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button>
                 <div class="mi-nav-lab-items" id="mi-admin-nav-lab">
-                  <a href="#mi-admin-seo-check" data-mi-admin-screen="seo-check"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5M7 10l2.5 2.5L14 8"/></svg>SEO 확인 (개발중)</a>
+                  <a href="#mi-admin-seo-check" data-mi-admin-screen="seo-check"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5M7 10l2.5 2.5L14 8"/></svg>상품 SEO</a>
                   <a href="#mi-admin-meta-ads" data-mi-admin-screen="meta-ads"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3 9h18m-14 4h4m-4 3h7"/></svg>메타 광고 조사 <small>(개발중)</small></a>
                   <!-- 운영 입력·보고서 관리·공개 관리는 아직 쓰지 않아 실험실로 내린다(2026-09-07 대표 지시). 화면은 그대로 열린다. -->
                   <a href="#mi-admin-excel" data-mi-admin-screen="excel"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11"/></svg>운영 입력</a>
@@ -14484,108 +14158,9 @@
           </div>
         </section>
 
+        <!-- 상품 SEO: 화면은 크롬 확장이 그려 넣는다(public/mi-product-seo.js). 여기는 자리만 있다. -->
         <section class="mi-view" data-mi-admin-view="seo-check" id="mi-admin-seo-check">
-          <header class="mi-head">
-            <div>
-              <span class="mi-kicker">상품 검색엔진 최적화</span>
-              <h1>상품 SEO 기본 항목을 근거별로 확인합니다.</h1>
-              <p>공식 검색 결과의 상품명·카테고리·상품정보·이미지·노출 구조·오가닉 순위와 직접 입력한 리뷰를 점검합니다.</p>
-            </div>
-            <span class="mi-badge">관리자 확인용</span>
-          </header>
-
-          <article class="mi-card mi-card-pad mi-seo-card" data-seo-card>
-            <div class="mi-card-head">
-              <div>
-                <span class="mi-kicker">SEO SIGNAL REVIEW</span>
-                <h2>상품 URL 하나로 SEO 기본 상태를 자동 점검합니다.</h2>
-                <p>안정적으로 수집되는 공식 검색 결과만 자동 반영하고 리뷰 수량은 직접 입력합니다.</p>
-              </div>
-              <span class="mi-badge warn">내부 검수</span>
-            </div>
-
-            <div class="mi-seo-form">
-              <input class="mi-input" data-seo-keyword aria-label="SEO 기준 키워드" placeholder="기준 키워드" />
-              <input class="mi-input" data-seo-url aria-label="네이버 상품 URL" placeholder="네이버 상품 URL" />
-              <input class="mi-input" data-seo-review-count type="number" min="0" step="1" inputmode="numeric" aria-label="현재 리뷰 수량 직접 입력" placeholder="리뷰 수량 직접 입력" />
-              <button class="mi-button" type="button" data-seo-run>자동 점검</button>
-            </div>
-            <div class="mi-seo-source-note">상품명·상위 공통어·카테고리·브랜드·제조사·대표 이미지·광고 제외 순위는 공식 검색 결과로 확인하며 리뷰만 직접 입력합니다.</div>
-            <p class="mi-code-status" data-seo-status aria-live="polite">기준 키워드, 상품 URL, 현재 리뷰 수량을 입력해주세요.</p>
-
-            <div class="mi-seo-layout">
-              <aside class="mi-seo-score-card">
-                <div class="mi-seo-score-ring" data-seo-score-ring style="--score:0;">
-                  <div>
-                    <strong data-seo-score>--</strong>
-                    <span>확인 항목 점수</span>
-                  </div>
-                </div>
-                <div class="mi-seo-grade">
-                  <strong data-seo-grade>조회 전</strong>
-                  <span data-seo-grade-copy>상품 URL 자동 수집 후 결과를 표시합니다.</span>
-                </div>
-                <div class="mi-seo-summary" data-seo-summary>
-                  <div><span>상품명 적합도</span><strong>자동 분석</strong></div>
-                  <div><span>상위 상품 핵심어</span><strong>자동 비교</strong></div>
-                  <div><span>카테고리 적합도</span><strong>자동 비교</strong></div>
-                  <div><span>브랜드·제조사</span><strong>자동 확인</strong></div>
-                  <div><span>대표 이미지</span><strong>자동 확인</strong></div>
-                  <div><span>리뷰 수량</span><strong>직접 입력</strong></div>
-                  <div><span>순위·트래픽</span><strong>오가닉 기준</strong></div>
-                </div>
-              </aside>
-
-              <div class="mi-seo-main">
-                <div class="mi-seo-grid">
-                  <section class="mi-seo-panel">
-                    <h3>점검 항목</h3>
-                    <div class="mi-seo-check-list" data-seo-checks>
-                      <div class="mi-seo-check"><div><strong>조회 후 표시</strong><span>상품 정보를 입력하면 항목별 점수를 표시합니다.</span></div><b class="mi-seo-point warn">-</b></div>
-                    </div>
-                  </section>
-
-                  <section class="mi-seo-panel">
-                    <h3>바로 수정할 항목</h3>
-                    <div class="mi-seo-actions" data-seo-actions>
-                      <div class="mi-seo-action"><div><strong>키워드와 상품 URL 입력</strong><span>기준 키워드와 상품명의 연결성을 확인합니다.</span></div><b class="mi-seo-point warn">대기</b></div>
-                    </div>
-                  </section>
-
-                  <section class="mi-seo-panel is-wide">
-                    <h3>상품 노출 연결</h3>
-                    <div class="mi-seo-preview" data-seo-preview>
-                      <div class="mi-seo-preview-img">상품 확인 전</div>
-                      <div>
-                        <h4>네이버 상품 URL을 입력하면 상품 정보와 순위를 함께 확인합니다.</h4>
-                        <p>공식 검색 결과와 직접 입력한 리뷰 수량만 사용해 점검합니다.</p>
-                        <div class="mi-seo-pills">
-                          <span class="mi-seo-pill">상품명</span>
-                          <span class="mi-seo-pill">순위</span>
-                          <span class="mi-seo-pill">상품정보</span>
-                          <span class="mi-seo-pill">리뷰 직접 입력</span>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section class="mi-seo-panel is-wide">
-                    <h3>SEO 점수 기준</h3>
-                    <div class="mi-table">
-                      <div class="mi-row"><span>상품명 적합도 20점</span><strong>키워드 정확·상품군 관련성·50자 이내·중복 및 홍보 문구</strong></div>
-                      <div class="mi-row"><span>상위 상품 핵심어 10점</span><strong>상위 오가닉 5개 상품명의 공통어 반영</strong></div>
-                      <div class="mi-row"><span>카테고리 적합도 15점</span><strong>상위 오가닉 상품의 세부 카테고리 비교</strong></div>
-                      <div class="mi-row"><span>브랜드·제조사 10점</span><strong>공식 상품정보 등록 여부</strong></div>
-                      <div class="mi-row"><span>대표 이미지 10점</span><strong>공식 검색 결과 이미지 등록 여부</strong></div>
-                      <div class="mi-row"><span>리뷰 수량 20점</span><strong>현재 리뷰 수량 직접 입력</strong></div>
-                      <div class="mi-row"><span>순위·트래픽 15점</span><strong>광고 제외 5위 10점·40위 9점·100위 8점·200위 5점·300위 3점</strong></div>
-                    </div>
-                    <p class="mi-seo-source-note">모든 키워드에 동일 계산식을 적용합니다. 정확 키워드가 없어도 동일 상품군과 핵심어 관련성이 확인되면 부분 점수를 반영하며, 순위가 확인된 상품은 구간별 기본 노출 점수를 인정합니다.</p>
-                  </section>
-                </div>
-              </div>
-            </div>
-          </article>
+          <div data-product-seo-root></div>
         </section>
 
         <section class="mi-view" data-mi-admin-view="naver-rank-tracking" id="mi-admin-naver-rank-tracking">
@@ -14985,7 +14560,6 @@
     <span><b>채널 문의</b>카카오톡 상담</span>
   </a>
 
-  <script src="/seo-evaluation.js?v=seo-v13-20260726"></script>
   <script src="/mi-rank-board.js?v=rb-v1-20261230"></script>
   <script src="/mi-personal-calendar.js?v=cal-v7-20260827"></script>
   <script src="/mi-google-nudge.js?v=gnudge-v6-20260908"></script>
@@ -14995,6 +14569,7 @@
   <script src="/mi-related-keywords.js?v=rq-v6-20261019"></script>
     <script src="/mi-search-trend.js?v=st-v2-20261109"></script>
   <script src="/mi-site-visibility.js?v=sv-v1-20261223"></script>
+  <script src="/mi-product-seo.js?v=ps-v1-20261231"></script>
   <script>
     (function () {
       // 옵션 확인 버튼(2.1.0)이 연 새 탭의 대기값(#mi-optfill=…)은 해시 라우터·로그인 복원보다 먼저, 동기로 받아 둔다
@@ -15258,7 +14833,7 @@
 
       function resetAdminAsyncControls(options) {
         var clearSensitiveInputs = options && options.clearSensitiveInputs === true;
-        root.querySelectorAll("[data-meta-run], [data-admin-keyword-search], [data-seo-run], [data-rank-check-run], [data-rank-run], [data-place-rank-run], [data-admin-source-download], [data-admin-download], [data-admin-ai-pptx], [data-owner-team-create], [data-team-client-create]").forEach(function (button) {
+        root.querySelectorAll("[data-meta-run], [data-admin-keyword-search], [data-rank-check-run], [data-rank-run], [data-place-rank-run], [data-admin-source-download], [data-admin-download], [data-admin-ai-pptx], [data-owner-team-create], [data-team-client-create]").forEach(function (button) {
           button.disabled = false;
           if ((button.hasAttribute("data-admin-download") || button.hasAttribute("data-admin-ai-pptx")) && typeof button._miIdleHtml === "string") {
             button.innerHTML = button._miIdleHtml;
@@ -15271,13 +14846,11 @@
         });
         clearKeywordDataView("키워드를 입력하고 조회를 누르면 수집된 검색 데이터를 표시합니다.");
         renderKeywordResult(keywordDatasets);
-        resetSeoView();
         if (clearSensitiveInputs) {
-          root.querySelectorAll("[data-meta-query], [data-admin-keyword-input], [data-seo-keyword], [data-seo-url], [data-seo-review-count]").forEach(function (input) {
+          root.querySelectorAll("[data-meta-query], [data-admin-keyword-input]").forEach(function (input) {
             input.value = "";
           });
-          var seoKeywordInput = root.querySelector("[data-seo-keyword]");
-          if (seoKeywordInput) seoKeywordInput.setAttribute("data-synced-keyword", "true");
+          discardProductSeo();
           var metaPlatformInput = root.querySelector("[data-meta-platform]");
           var metaMediaInput = root.querySelector("[data-meta-media]");
           if (metaPlatformInput) metaPlatformInput.selectedIndex = 0;
@@ -15289,7 +14862,6 @@
           if (metaSummaryCount) metaSummaryCount.textContent = "0개";
           if (metaSummaryState) metaSummaryState.textContent = "대기";
           setStatus(root.querySelector("[data-meta-status]"), "검색어를 입력하면 Meta 공식 광고 라이브러리에서 확인 가능한 광고를 조회합니다.", "");
-          setStatus(root.querySelector("[data-seo-status]"), "키워드, 상품 URL, 현재 리뷰 수량을 입력해주세요.", "");
           root.querySelectorAll("[data-rank-check-keyword], [data-rank-check-url], [data-rank-check-product-id], [data-rank-keyword], [data-rank-url], [data-rank-product-id], [data-rank-filter-search], [data-rank-bulk-group], [data-place-rank-keyword], [data-place-rank-url], [data-place-rank-filter-search]").forEach(function (input) {
             input.value = "";
           });
@@ -21915,6 +21487,7 @@
         // C 메뉴를 숨기고 C 화면에서 홈으로 보낸다. 잠금을 푼 뒤 여기까지 await 가 없어 C 머리글이 그려지지 않는다.
         applyCoupangRankSession();
         applySiteVisibilitySession();
+        syncProductSeo();
         // 넛지는 "새 세션이 적용되고 화면이 열린 직후" 여기서 한 번 평가한다.
         // 아래 역할별 분기에는 await 와 adminSessionIsCurrent 게이트가 있어서, 이미 착지한
         // 뒤에도 함수 마지막 줄까지 가지 못하는 경로가 있다(화면 안 로그아웃 → 코드 재로그인).
@@ -22442,6 +22015,25 @@
 
       window.addEventListener("mi:rank-auth-ready", applySiteVisibilitySession);
 
+      // 상품 SEO: 화면과 측정은 크롬 확장이 맡고, 여기서는 자리를 붙이고 뗀다(public/mi-product-seo.js).
+      var productSeoController = null;
+
+      // 화면을 바꿀 때마다, 그리고 세션이 적용될 때(주소로 바로 들어와 화면이 먼저 열려 있던 때) 부른다.
+      function syncProductSeo() {
+        var view = root.querySelector('[data-mi-admin-view="seo-check"]');
+        var host = root.querySelector("[data-product-seo-root]");
+        if (!host || !view.classList.contains("is-active") || !secureSession.role || !window.MomentProductSeo) return;
+        if (!productSeoController) productSeoController = window.MomentProductSeo.mount(host);
+        productSeoController.show();
+      }
+
+      // 로그아웃하면 끼워 둔 확장 화면을 뗀다.
+      function discardProductSeo() {
+        if (!productSeoController) return;
+        productSeoController.destroy();
+        productSeoController = null;
+      }
+
       var coupangRankController = null;
 
       // C 30일 순위(쿠팡)는 총관리자 전용이다(대표 결정 2026-10-23). 운영팀·광고주에게는 메뉴도 화면도 없다
@@ -22630,6 +22222,7 @@
         else unmountPersonalCalendar();
         if (target === "coupang-rank-tracking") mountCoupangRank();
         if (target === "site-visibility") mountSiteVisibility();
+        syncProductSeo();
         if (shouldPushHash) {
           var nextHash = "#mi-admin-" + target;
           if (window.location.hash !== nextHash) window.location.hash = nextHash;
@@ -32204,459 +31797,6 @@
         };
       }
 
-      function parseSeoNumber(value) {
-        return Number(String(value || "").replace(/[^0-9.]/g, "")) || 0;
-      }
-
-      function compactText(value) {
-        return String(value || "").replace(/\s+/g, "").toLowerCase();
-      }
-
-      function seoPointClass(score, max) {
-        var ratio = max ? score / max : 0;
-        if (ratio < 0.45) return " bad";
-        if (ratio < 0.75) return " warn";
-        return "";
-      }
-
-      function seoGrade(score) {
-        if (score >= 90) return { label: "A · 바로 운영 가능", copy: "상품 등록 완성도가 높습니다. 순위 변화만 계속 추적하면 됩니다." };
-        if (score >= 80) return { label: "B+ · 일부 보완", copy: "큰 문제는 없지만 상품명, 리뷰, 혜택 중 일부를 더 다듬으면 좋습니다." };
-        if (score >= 70) return { label: "B · 보완 필요", copy: "노출 준비는 됐지만 경쟁 상품 대비 약한 항목을 먼저 수정해야 합니다." };
-        if (score >= 55) return { label: "C · 수정 우선", copy: "상품명, 카테고리, 혜택, 리뷰 중 여러 항목을 보완해야 합니다." };
-        return { label: "D · SEO 재점검", copy: "현재 상태로는 키워드 기준 검색 노출 준비도가 낮습니다. 기본 정보부터 다시 잡아야 합니다." };
-      }
-
-      function titleRepeatIssue(title, keyword) {
-        var compactKeyword = compactText(keyword);
-        var compactTitle = compactText(title);
-        if (compactKeyword && compactTitle.split(compactKeyword).length - 1 > 2) return true;
-        var words = String(title || "").split(/\s+/).filter(function (word) { return word.length > 1; });
-        var counts = {};
-        return words.some(function (word) {
-          var key = word.toLowerCase();
-          counts[key] = (counts[key] || 0) + 1;
-          return counts[key] > 3;
-        });
-      }
-
-      function categoryPath(item, manualCategory) {
-        var categories = [item && item.category1, item && item.category2, item && item.category3, item && item.category4].filter(Boolean);
-        return String(manualCategory || categories.join(" > ") || "").trim();
-      }
-
-      function seoRankMatchLabel(matchType) {
-        var map = {
-          product_id: "상품ID 정확 일치",
-          canonical_url: "상품 URL 경로 일치",
-          mall_title: "판매처와 상품명 보조 일치"
-        };
-        return map[matchType] || "상품 정보 일치";
-      }
-
-      function seoRankBasis(rankResult) {
-        if (!rankResult) return "";
-        if (rankResult.matched) {
-          return "광고 제외 오가닉 순위 " + formatNumber(rankResult.rank) + "위 · " + seoRankMatchLabel(rankResult.matchType);
-        }
-        return "";
-      }
-
-      function seoReviewDetail(reviewCount) {
-        if (reviewCount >= 1000) return "공개 화면에서 확인한 리뷰 " + formatNumber(reviewCount) + "개 기준입니다. 신뢰도는 충분한 편이고 최근 리뷰 증가 흐름만 유지하면 됩니다.";
-        if (reviewCount >= 100) return "공개 화면에서 확인한 리뷰 " + formatNumber(reviewCount) + "개 기준입니다. 기본 신뢰도는 확보했지만 경쟁 상품 대비 리뷰 격차는 확인해야 합니다.";
-        if (reviewCount >= 20) return "공개 화면에서 확인한 리뷰 " + formatNumber(reviewCount) + "개 기준입니다. 초기 신뢰도는 있으나 구매 장벽을 낮추려면 리뷰 확보가 더 필요합니다.";
-        if (reviewCount > 0) return "공개 화면에서 확인한 리뷰 " + formatNumber(reviewCount) + "개 기준입니다. 리뷰 수가 적어 상품 신뢰도 보완이 필요합니다.";
-        return "공개 상품 화면에서 리뷰 수를 자동 확인하지 못했습니다.";
-      }
-
-      function seoActionText(check) {
-        var map = {
-          title: "상품명 앞 10자 안에 기준 키워드를 배치하고, 같은 단어 반복은 2회 이하로 줄이세요. 구조는 핵심키워드 + 제품유형 + 차별점 + 옵션 순서가 좋습니다.",
-          category: "네이버 쇼핑 카테고리와 상품 속성이 실제 상품군과 맞는지 확인하세요. 카테고리가 틀리면 순위 확인과 노출 판단이 같이 흔들립니다.",
-          market: "월 검색량이 확인되는 키워드만 주 키워드로 쓰고, 검색량이 낮거나 정확 미일치 키워드는 보조 키워드로 분리하세요.",
-          rank: "검증 오가닉 순위가 뒤쪽이거나 미확인이라면 상품명, 대표 이미지, 가격, 배송혜택을 수정한 뒤 오전/오후 순위 변화를 확인하세요.",
-          benefit: "상위 상품 대비 가격, 배송비, 쿠폰, 포인트 중 최소 1개 우위를 상세페이지 상단과 썸네일에서 바로 보이게 정리하세요.",
-          trust: "리뷰 수만 보지 말고 최근 리뷰 증가 속도와 포토리뷰 비중을 같이 관리하세요. 리뷰가 적으면 클릭 이후 구매 장벽이 큽니다."
-        };
-        return map[check.key] || "점수가 낮은 항목부터 수정하세요.";
-      }
-
-      function buildSeoEvaluationV1Snapshot(input, keywordData, rankPayload) {
-        var keyword = input.keyword;
-        var item = rankPayload && rankPayload.result && rankPayload.result.item ? rankPayload.result.item : null;
-        var rankResult = rankPayload && rankPayload.result ? rankPayload.result : null;
-        var title = input.title || (item && item.title) || "";
-        var category = categoryPath(item, input.category);
-        var price = input.price || (item && item.lprice) || 0;
-        var reviewCount = input.reviewCount || 0;
-        var compactKeyword = compactText(keyword);
-        var compactTitle = compactText(title);
-        var keywordIndex = compactKeyword && compactTitle ? compactTitle.indexOf(compactKeyword) : -1;
-        var titleLength = String(title || "").replace(/\s+/g, " ").trim().length;
-        var repeated = titleRepeatIssue(title, keyword);
-        var checks = [];
-
-        function addCheck(key, titleText, detail, score, max) {
-          checks.push({
-            key: key,
-            title: titleText,
-            detail: detail,
-            score: Math.max(0, Math.min(max, Math.round(score))),
-            max: max
-          });
-        }
-
-        var titleScore = 0;
-        if (keywordIndex >= 0) titleScore += 11;
-        if (keywordIndex >= 0 && keywordIndex <= 10) titleScore += 5;
-        if (titleLength >= 18 && titleLength <= 65) titleScore += 5;
-        if (title && !repeated) titleScore += 4;
-        var titleDetail = [];
-        if (keywordIndex >= 0) {
-          titleDetail.push("기준 키워드가 상품명 " + (keywordIndex + 1) + "번째 글자부터 확인됩니다.");
-          if (keywordIndex > 10) titleDetail.push("키워드 위치가 뒤쪽이라 앞 10자 안으로 당기면 좋습니다.");
-        } else {
-          titleDetail.push("기준 키워드가 상품명에 보이지 않습니다.");
-        }
-        if (title) titleDetail.push("상품명 길이는 " + titleLength + "자입니다" + (titleLength >= 18 && titleLength <= 65 ? "." : ". 권장 범위는 18-65자입니다."));
-        else titleDetail.push("상품명을 확인하지 못했습니다.");
-        if (repeated) titleDetail.push("동일 키워드나 단어 반복이 많아 어색하게 보일 수 있습니다.");
-        addCheck("title", "상품명 SEO", titleDetail.join(" "), titleScore, 25);
-
-        var categoryScore = 0;
-        if (category) categoryScore += 8;
-        if ((category.match(/>/g) || []).length >= 1) categoryScore += 4;
-        if (item && item.productId) categoryScore += 3;
-        var categoryDepth = category ? category.split(">").length : 0;
-        var categoryDetail = category ? "확인된 카테고리: " + category + ". " + (categoryDepth >= 2 ? "2단계 이상 분류가 확인됩니다." : "카테고리 단계가 짧아 세부 상품군 확인이 필요합니다.") : "상품 URL에서 카테고리를 확인하지 못했습니다.";
-        if (item && item.productId) categoryDetail += " 상품ID " + item.productId + " 기준입니다.";
-        addCheck("category", "카테고리/속성", categoryDetail, categoryScore, 15);
-
-        var hasVolume = hasSearchVolume(keywordData);
-        var shoppingTotal = Number(keywordData && keywordData.shopping && keywordData.shopping.total || rankResult && rankResult.total || 0);
-        var marketScore = 0;
-        if (hasVolume) marketScore += 8;
-        if (shoppingTotal) marketScore += 4;
-        var marketCompetition = keywordMarketCompetitionLabel(keywordData);
-        if (marketCompetition !== "확인 필요") marketScore += 3;
-        var marketDetail = hasVolume ? "월 검색수 " + formatSearchVolumeWithUnit(keywordData) + " 기준입니다." : "월 검색량을 확인하지 못했습니다.";
-        if (shoppingTotal) marketDetail += " 네이버 쇼핑 검색 결과는 약 " + formatNumber(shoppingTotal) + "개입니다.";
-        if (marketCompetition !== "확인 필요") marketDetail += " 종합 경쟁강도는 " + marketCompetition + "입니다.";
-        addCheck("market", "검색 수요 연결", marketDetail, marketScore, 15);
-
-        var rankScore = 0;
-        if (rankResult && rankResult.matched) {
-          if (rankResult.rank <= 30) rankScore = 15;
-          else if (rankResult.rank <= 100) rankScore = 11;
-          else if (rankResult.rank <= 300) rankScore = 7;
-          else rankScore = 5;
-        } else if (input.url || input.productId) {
-          rankScore = 3;
-        }
-        addCheck("rank", "오가닉 순위 검증", seoRankBasis(rankResult), rankScore, 15);
-
-        var benefitScore = 0;
-        if (price > 0) benefitScore += 6;
-        benefitScore += 4;
-        if (item && item.mallName) benefitScore += 3;
-        var benefitDetail = price ? "확인된 판매가 " + formatNumber(price) + "원 기준입니다." : "판매가를 확인하지 못했습니다.";
-        if (item && item.mallName) benefitDetail += " 판매처는 " + item.mallName + "입니다.";
-        benefitDetail += " 가격, 배송, 쿠폰, 포인트 중 실제 강점을 함께 확인해야 합니다.";
-        addCheck("benefit", "가격/혜택", benefitDetail, benefitScore, 15);
-
-        var trustScore = 0;
-        if (reviewCount >= 1000) trustScore += 9;
-        else if (reviewCount >= 100) trustScore += 7;
-        else if (reviewCount >= 20) trustScore += 5;
-        else if (reviewCount > 0) trustScore += 3;
-        if (input.url || input.productId || item) trustScore += 4;
-        if (item && item.image) trustScore += 2;
-        var trustDetail = seoReviewDetail(reviewCount);
-        if (item && item.image) trustDetail += " 대표 이미지도 확인되었습니다.";
-        addCheck("trust", "리뷰/신뢰도", trustDetail, trustScore, 15);
-
-        var score = checks.reduce(function (sum, check) { return sum + check.score; }, 0);
-        var actions = checks
-          .filter(function (check) { return check.score / check.max < 0.75; })
-          .sort(function (a, b) { return (a.score / a.max) - (b.score / b.max); })
-          .slice(0, 5)
-          .map(function (check) {
-            return {
-              title: check.title,
-              detail: seoActionText(check),
-              score: check.score,
-              max: check.max
-            };
-          });
-
-        if (!actions.length) {
-          actions = [{ title: "유지 관리", detail: "현재 네이버 SEO 상태는 양호합니다. 순위 추적과 리뷰 흐름만 계속 확인하세요.", score: score, max: 100 }];
-        }
-
-        return {
-          keyword: keyword,
-          title: title,
-          category: category,
-          price: price,
-          reviewCount: reviewCount,
-          score: Math.max(0, Math.min(100, score)),
-          grade: seoGrade(score),
-          checks: checks,
-          actions: actions,
-          rank: rankResult && rankResult.matched ? rankResult.rank : null,
-          rankMessage: rankPayload && rankPayload.message ? rankPayload.message : "검증 오가닉 순위는 네이버 상품 URL 입력 시 확인됩니다.",
-          volumeText: formatSearchVolumeWithUnit(keywordData),
-          shoppingTotal: shoppingTotal,
-          item: item
-        };
-      }
-
-      function buildSeoEvaluation(input, keywordData, rankPayload) {
-        var engine = window.MomentSeoEvaluation;
-        if (!engine || typeof engine.evaluate !== "function") {
-          throw new Error("SEO 평가 모듈을 불러오지 못했습니다. 새로고침 후 다시 확인해주세요.");
-        }
-        var keyword = input.keyword;
-        var rankResult = rankPayload && rankPayload.result ? rankPayload.result : null;
-        var rankItem = rankResult ? (rankResult.exactItem || rankResult.item || null) : null;
-        var item = Object.assign({}, rankItem || {});
-        var title = input.title || item.title || "";
-        var category = categoryPath(item, input.category);
-        var price = input.price || item.lprice || 0;
-        var targetProductId = input.productId || item.productId || "";
-        var peers = (rankResult && Array.isArray(rankResult.topItems) ? rankResult.topItems : [])
-          .filter(function (peer) {
-            return !targetProductId || String(peer && peer.productId || "") !== String(targetProductId);
-          });
-        var evaluation = engine.evaluate({
-          keyword: keyword,
-          title: title,
-          brand: item.brand || "",
-          maker: item.maker || "",
-          category: category,
-          peerCategories: peers.map(function (peer) { return categoryPath(peer, ""); }).filter(Boolean),
-          peerTitles: peers.map(function (peer) { return String(peer && peer.title || "").trim(); }).filter(Boolean),
-          productInfoVerified: Boolean(rankItem),
-          image: item.image || "",
-          reviewCount: input.reviewCount,
-          rank: rankResult && rankResult.matched ? rankResult.rank : null,
-          rankCheckedCount: rankResult ? rankResult.checkedCount : null
-        });
-        return Object.assign(evaluation, {
-          keyword: keyword,
-          title: title,
-          category: category,
-          price: price,
-          rank: rankResult && rankResult.matched ? rankResult.rank : null,
-          rankMessage: seoRankBasis(rankResult),
-          item: item,
-          auditSource: "naver_shopping_official_result"
-        });
-      }
-
-      function renderSeoEvaluation(evaluation) {
-        var ring = root.querySelector("[data-seo-score-ring]");
-        var score = root.querySelector("[data-seo-score]");
-        var grade = root.querySelector("[data-seo-grade]");
-        var gradeCopy = root.querySelector("[data-seo-grade-copy]");
-        var summary = root.querySelector("[data-seo-summary]");
-        var checks = root.querySelector("[data-seo-checks]");
-        var actions = root.querySelector("[data-seo-actions]");
-        var preview = root.querySelector("[data-seo-preview]");
-
-        if (ring) ring.style.setProperty("--score", evaluation.score);
-        if (score) score.textContent = evaluation.score;
-        if (grade) grade.textContent = evaluation.grade.label;
-        if (gradeCopy) gradeCopy.textContent = evaluation.grade.copy;
-
-        if (summary) {
-          var summaryItems = evaluation.checks.slice(0, 8).map(function (check) {
-            var ratio = check.max ? check.score / check.max : 0;
-            var status = check.max === 0 ? "확인" : (ratio >= 0.8 ? "양호" : (ratio >= 0.5 ? "보완" : "우선 보완"));
-            return [check.title, status];
-          });
-          summary.innerHTML = summaryItems.map(function (item) {
-            return '<div><span>' + escapeHtml(item[0]) + '</span><strong>' + escapeHtml(item[1]) + '</strong></div>';
-          }).join("");
-        }
-
-        if (checks) {
-          var visibleChecks = evaluation.checks.filter(function (check) { return check.verified; });
-          checks.innerHTML = visibleChecks.map(function (check) {
-            var pointClass = check.max > 0 ? seoPointClass(check.score, check.max) : "";
-            var pointText = check.max > 0 ? check.score + '/' + check.max : "참고";
-            return '<div class="mi-seo-check"><div><strong>' + escapeHtml(check.title) + '<small class="mi-seo-source">' +
-              escapeHtml(check.source) + '</small></strong><span>' + escapeHtml(check.detail) +
-              '</span></div><b class="mi-seo-point' + pointClass + '">' + pointText + '</b></div>';
-          }).join("") || '<div class="mi-seo-check"><div><strong>조회 후 표시</strong><span>자동 확인된 항목만 표시합니다.</span></div></div>';
-        }
-
-        if (actions) {
-          actions.innerHTML = evaluation.actions.map(function (action) {
-            var actionClass = action.verified ? seoPointClass(action.score, action.max) : " warn";
-            var actionLabel = action.verified ? "보완" : "대기";
-            return '<div class="mi-seo-action"><div><strong>' + escapeHtml(action.title) + '</strong><span>' +
-              escapeHtml(action.detail) + '</span></div><b class="mi-seo-point' + actionClass +
-              '">' + actionLabel + '</b></div>';
-          }).join("");
-        }
-
-        if (preview) {
-          var item = evaluation.item || {};
-          var image = item.image ? '<img src="' + escapeHtml(item.image) + '" alt="상품 이미지" />' : '이미지 확인';
-          var title = evaluation.title || "상품 정보";
-          var meta = [
-            evaluation.category,
-            item.mallName,
-            evaluation.price ? formatNumber(evaluation.price) + "원" : "",
-            evaluation.rankMessage
-          ].filter(Boolean).join(" · ");
-          var previewPills = ['<span class="mi-seo-pill">점수 ' + evaluation.score + '</span>'];
-          if (evaluation.reviewLabel) previewPills.push('<span class="mi-seo-pill">리뷰 ' + escapeHtml(evaluation.reviewLabel) + '</span>');
-          if (evaluation.rank) previewPills.push('<span class="mi-seo-pill">순위 ' + escapeHtml(evaluation.rank + "위") + '</span>');
-          preview.innerHTML =
-            '<div class="mi-seo-preview-img">' + image + '</div><div><h4>' + escapeHtml(title) + '</h4><p>' +
-            escapeHtml(meta) + '</p><div class="mi-seo-pills">' +
-            previewPills.join("") +
-            '</div></div>';
-        }
-      }
-
-      function resetSeoView() {
-        renderSeoEvaluation({
-          keyword: "조회 전",
-          title: "네이버 상품 URL을 입력하면 상품 정보와 순위를 함께 확인합니다.",
-          category: "",
-          price: 0,
-          reviewCount: null,
-          reviewLabel: "직접 입력 전",
-          score: 0,
-          titleKeywordIncluded: false,
-          categoryLabel: "비교 필요",
-          grade: { label: "조회 전", copy: "공식 검색 결과와 직접 입력한 리뷰 수량으로 SEO 상태를 표시합니다." },
-          checks: [{ key: "ready", title: "조회 후 표시", detail: "키워드, 상품 URL, 리뷰 수량을 입력하면 항목별 근거와 점수를 표시합니다.", score: 0, max: 100, verified: false, source: "점검 전" }],
-          actions: [{ title: "키워드·상품 URL·리뷰 입력", detail: "공식 검색 결과의 상품 SEO 핵심 항목을 점검합니다.", score: 0, max: 100, verified: false }],
-          rank: null,
-          rankMessage: "",
-          item: null
-        });
-      }
-
-      async function fetchSeoRank(keyword, title, targetUrl, productId) {
-        if (!targetUrl && !productId) return null;
-        var params = new URLSearchParams({
-          keyword: keyword,
-          targetUrl: targetUrl || "",
-          productId: productId || "",
-          productTitle: title || "",
-          maxRank: "300"
-        });
-        var response = await miFetch(getShoppingRankApiUrl() + "?" + params.toString(), { method: "GET", cache: "no-store", timeoutMs: 120000 });
-        var payload = await response.json().catch(function () { return null; });
-        if (!payload) throw new Error("상품 순위 응답을 확인할 수 없습니다.");
-        if (!response.ok || payload.ok === false) throw new Error(payload.message || "상품 순위 확인이 어렵습니다.");
-        return payload;
-      }
-
-      function initSeoCheck(linkedKeywordInput) {
-        var seoKeyword = root.querySelector("[data-seo-keyword]");
-        var seoUrl = root.querySelector("[data-seo-url]");
-        var seoReviewCount = root.querySelector("[data-seo-review-count]");
-        var seoButton = root.querySelector("[data-seo-run]");
-        var seoStatus = root.querySelector("[data-seo-status]");
-        if (!seoKeyword || !seoButton) return;
-
-        resetSeoView();
-
-        function syncSeoKeywordFromMain() {
-          if (!linkedKeywordInput) return;
-          var next = parseKeywordInput(linkedKeywordInput.value)[0] || "";
-          if (next && (!seoKeyword.value || seoKeyword.getAttribute("data-synced-keyword") === "true")) {
-            seoKeyword.value = next;
-            seoKeyword.setAttribute("data-synced-keyword", "true");
-          }
-        }
-
-        async function runSeoCheck() {
-          var keyword = (seoKeyword.value || (linkedKeywordInput && linkedKeywordInput.value) || "").trim();
-          var targetUrl = seoUrl ? seoUrl.value.trim() : "";
-          var reviewRaw = seoReviewCount ? String(seoReviewCount.value || "").trim() : "";
-          var title = "";
-          var productId = "";
-          if (!keyword) {
-            setStatus(seoStatus, "기준 키워드를 입력해주세요.", "is-warn");
-            return;
-          }
-          if (!targetUrl) {
-            setStatus(seoStatus, "네이버 상품 URL을 입력해주세요.", "is-warn");
-            return;
-          }
-          if (!/^\d+$/.test(reviewRaw)) {
-            setStatus(seoStatus, "현재 리뷰 수량을 숫자로 직접 입력해주세요.", "is-warn");
-            return;
-          }
-          var reviewCount = Number(reviewRaw);
-          if (!Number.isSafeInteger(reviewCount) || reviewCount > 100000000) {
-            setStatus(seoStatus, "리뷰 수량은 0부터 100,000,000 사이로 입력해주세요.", "is-warn");
-            return;
-          }
-
-          var requestSession = captureAdminSession();
-          if (!adminSessionIsCurrent(requestSession.generation, requestSession.role, requestSession.scopeKey)) return;
-          seoButton.disabled = true;
-          setStatus(seoStatus, "공식 검색 결과와 입력한 리뷰로 SEO 점수를 확인 중입니다.", "");
-          var keywordData = null;
-          var rankPayload = null;
-          try {
-            rankPayload = await fetchSeoRank(keyword, title, targetUrl, productId);
-          } catch (error) {
-            if (!adminSessionIsCurrent(requestSession.generation, requestSession.role, requestSession.scopeKey)) return;
-            setStatus(seoStatus, error.message || "공식 상품 검색 결과를 확인하지 못했습니다.", "is-warn");
-            seoButton.disabled = false;
-            return;
-          }
-          if (!adminSessionIsCurrent(requestSession.generation, requestSession.role, requestSession.scopeKey)) return;
-          var foundItem = rankPayload && rankPayload.result
-            ? (rankPayload.result.exactItem || rankPayload.result.item || null)
-            : null;
-          title = (foundItem && foundItem.title) || "";
-          productId = (foundItem && foundItem.productId) || "";
-
-          var evaluation = null;
-          try {
-            evaluation = buildSeoEvaluation({
-              keyword: keyword,
-              title: title,
-              url: targetUrl,
-              productId: productId,
-              category: "",
-              price: 0,
-              reviewCount: reviewCount
-            }, keywordData, rankPayload);
-          } catch (error) {
-            setStatus(seoStatus, error.message || "SEO 평가 결과를 만들지 못했습니다.", "is-warn");
-            if (adminSessionIsCurrent(requestSession.generation, requestSession.role, requestSession.scopeKey)) seoButton.disabled = false;
-            return;
-          }
-
-          renderSeoEvaluation(evaluation);
-          var statusParts = ["점검 완료: " + evaluation.grade.label];
-          if (evaluation.rank) statusParts.push("순위 " + evaluation.rank + "위");
-          statusParts.push("리뷰 " + formatNumber(reviewCount) + "개 직접 입력");
-          setStatus(seoStatus, statusParts.join(" · "), evaluation.score >= 70 ? "is-ok" : "is-warn");
-          if (adminSessionIsCurrent(requestSession.generation, requestSession.role, requestSession.scopeKey)) seoButton.disabled = false;
-        }
-
-        seoKeyword.setAttribute("data-synced-keyword", "true");
-        syncSeoKeywordFromMain();
-        if (linkedKeywordInput) linkedKeywordInput.addEventListener("input", syncSeoKeywordFromMain);
-        seoKeyword.addEventListener("input", function () {
-          seoKeyword.setAttribute("data-synced-keyword", "false");
-        });
-        seoButton.addEventListener("click", runSeoCheck);
-      }
-
       var keywordInput = root.querySelector("[data-admin-keyword-input]");
       var keywordButton = root.querySelector("[data-admin-keyword-search]");
       var keywordResult = root.querySelector("[data-admin-keyword-result]");
@@ -33598,7 +32738,6 @@
         });
       }
 
-      initSeoCheck(keywordInput);
       initRankCheck(keywordInput);
       initRankTracking(keywordInput);
       initRankOptionProductEditor();

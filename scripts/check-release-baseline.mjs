@@ -89,7 +89,7 @@ const clientMetaLookupSource = functionBody(clientSource, "async function fetchM
 const adminMetaLookupSource = functionBody(adminSource, "async function fetchMetaAds(", "function initRankCheck(");
 const clientRankCheckLookupSource = functionBody(clientSource, "function initRankCheck(", "function initRankTracking(");
 const adminRankCheckLookupSource = functionBody(adminSource, "function initRankCheck(", "function initRankTracking(");
-const adminRankTrackingSource = functionBody(adminSource, "function initRankTracking(", "function initSeoCheck(");
+const adminRankTrackingSource = functionBody(adminSource, "function initRankTracking(", 'var keywordInput = root.querySelector("[data-admin-keyword-input]");');
 const adminScreenRouterSource = functionBody(adminSource, "function setScreen(", 'root.addEventListener("click"');
 const adminWorkerOperationsLookupSource = functionBody(adminSource, "function rankWorkerOperationsPanel(", "function renderRankWorkerOperations(");
 const clientRankTrackingSource = functionBody(clientSource, "function initRankTracking(", "function initPlaceRankTracking(");
@@ -104,7 +104,7 @@ const clientFullPlaceRefreshSource = functionBody(clientSource, "async function 
 const clientKeywordLookupSource = functionBody(clientSource, "async function runKeywordLookup() {", "if (keywordInput && keywordButton && keywordResult)");
 const adminKeywordLookupSource = functionBody(adminSource, "async function runKeywordLookup() {", "if (keywordInput && keywordButton && keywordResult)");
 const clientSeoLookupSource = functionBody(clientSource, "async function runSeoCheck() {", "if (keywordInput && seoKeyword)");
-const adminSeoLookupSource = functionBody(adminSource, "async function runSeoCheck() {", 'seoKeyword.setAttribute("data-synced-keyword"');
+const productSeoSource = read("public/mi-product-seo.js");
 const ownerCreateDesktopStyle = functionBody(
   adminSource,
   "#mi-admin .mi-owner-create-tool {",
@@ -460,11 +460,11 @@ const checks = {
     'data-mi-admin-screen="client-preview">광고주 미리보기</a>',
     'data-mi-admin-screen="agency-code">대행사 연결</a>',
     'data-mi-admin-screen="site-notice" data-owner-only>운영 공지</a>',
-    // UI 고도화 4단계 §3: 개발 중 화면(SEO 확인 · 메타 광고 조사)은 상시 메뉴에서
+    // UI 고도화 4단계 §3: 개발 중 화면(상품 SEO · 메타 광고 조사)은 상시 메뉴에서
     // 내려와 맨 아래 접힌 "실험실 · 개발 중" 그룹으로 모인다. 링크는 그대로 남는다.
     '<div class="mi-nav-group mi-nav-lab" data-mi-nav-lab>',
     '실험실 · 개발 중',
-    'data-mi-admin-screen="seo-check">SEO 확인 (개발중)</a>',
+    'data-mi-admin-screen="seo-check">상품 SEO</a>',
     'data-mi-admin-screen="meta-ads">메타 광고 조사 <small>(개발중)</small></a>',
     // 운영 입력·보고서 관리·공개 관리는 아직 쓰지 않아 실험실로 내렸다(2026-09-07 대표 지시).
     'data-mi-admin-screen="excel">운영 입력</a>',
@@ -725,15 +725,15 @@ const checks = {
     && (clientKeywordLookupSource.match(/clientSessionIsCurrent\(requestSession\.generation, requestSession\.scopeKey\)/g) || []).length >= 4
     && (adminKeywordLookupSource.match(/adminSessionIsCurrent\(requestSession\.generation, requestSession\.role, requestSession\.scopeKey\)/g) || []).length >= 4
     && (clientSeoLookupSource.match(/clientSessionIsCurrent\(requestSession\.generation, requestSession\.scopeKey\)/g) || []).length >= 4
-    && (adminSeoLookupSource.match(/adminSessionIsCurrent\(requestSession\.generation, requestSession\.role, requestSession\.scopeKey\)/g) || []).length >= 4
+    && adminAsyncResetSource.includes("discardProductSeo();")
     && (clientRankCheckLookupSource.match(/clientSessionIsCurrent\(requestSession\.generation, requestSession\.scopeKey\)/g) || []).length >= 4
     && (adminRankCheckLookupSource.match(/adminSessionIsCurrent\(requestSession\.generation, requestSession\.role, requestSession\.scopeKey\)/g) || []).length >= 4
     && clientSource.includes("resetClientAsyncControls({ clearSensitiveInputs: true });")
     && adminSource.includes("resetAdminAsyncControls({ clearSensitiveInputs: true });")
+    && clientAsyncResetSource.includes("[data-seo-keyword]")
+    && clientAsyncResetSource.includes("[data-seo-url]")
     && [clientAsyncResetSource, adminAsyncResetSource].every((source) => source.includes("clearSensitiveInputs")
       && source.includes("[data-meta-query]")
-      && source.includes("[data-seo-keyword]")
-      && source.includes("[data-seo-url]")
       && source.includes("[data-meta-summary-query]")
       && source.includes("[data-meta-summary-count]")
       && source.includes("[data-meta-summary-state]")
@@ -1235,8 +1235,8 @@ const checks = {
     "if (data.market && data.market.action) data.action = data.market.action",
     "if (data.market && data.market.insight) data.insight = data.market.insight",
     "escapeHtml(keywordMarketCompetitionLabel(item.data))",
-    "종합 경쟁강도는 \" + marketCompetition",
   ].every((marker) => source.includes(marker)))
+    && clientSource.includes("종합 경쟁강도는 \" + marketCompetition")
     && keywordServer.includes("대표 포화 키워드 · 세부 고효율 키워드 병행 검토")
     && keywordServer.includes("수요 대비 상품 공급이 적은 SEO 우선 후보")
     && keywordServer.includes("종합 경쟁강도는 ${marketCompetition.label}으로 확인됩니다."),
@@ -1317,13 +1317,9 @@ const checks = {
     && [
       "operation-keyword-lookup",
       "advertiser-keyword-lookup",
-      "operation-seo-entry",
       "advertiser-seo-entry",
-      "operation-seo-rank-request",
       "advertiser-seo-rank-request",
-      "operation-seo-evaluation",
       "advertiser-seo-evaluation",
-      "operation-seo-render",
       "advertiser-seo-render",
       "operation-product-rank-check",
       "advertiser-product-rank-check",
@@ -1389,7 +1385,6 @@ const checks = {
   releasedToolButtonLabelsClean: [adminSource, clientSource].every((source) => source.includes(">순위 추적<")
     && menuText(source).includes('>키워드 조회</a>')
     && !menuText(source).includes('>키워드 조회 (개발중)</a>')
-    && menuText(source).includes('>SEO 확인 (개발중)</a>')
     && !menuText(source).includes('>N 상품 순위 (개발중)</a>')
     && !source.includes(">순위 1회 조회<")
     && !source.includes("<small>1회 조회</small>")
@@ -1477,13 +1472,23 @@ const checks = {
     && source.includes('source && source !== "상품" ? source : "순위"')
     && source.includes("renderRankSlot(latestRankSnapshotForDay(day))")
     && !source.includes('renderRankSlot("PM", day.pm)')
-    && !source.includes('renderRankSlot("AM", day.am)')),
+    && !source.includes('renderRankSlot("AM", day.am)'))
+    && menuText(clientSource).includes('>SEO 확인 (개발중)</a>')
+    && menuText(adminSource).includes('>상품 SEO</a>'),
+  // 관리자 '상품 SEO' 는 크롬 확장이 그 자리에 그린다(대표 승인 2026-12-31). 이 페이지는 자리만 내주고
+  // 상품 정보를 읽거나 순위를 조회하지 않는다. 옛 'SEO 확인' 계산은 광고주 화면에만 남아 있다.
+  adminProductSeoIsSlotOnly: adminSource.includes("<div data-product-seo-root></div>")
+    && adminSource.includes('<script src="/mi-product-seo.js?v=')
+    && !adminSource.includes("data-seo-")
+    && !adminSource.includes("MomentSeoEvaluation")
+    && !adminSource.includes("fetchSeoRank")
+    && !/fetch\(|XMLHttpRequest|localStorage|sessionStorage|naver\.com|coupang/u.test(productSeoSource),
   rankTrackingInsightLabels: [adminSource, clientSource].every((source) => source.includes("rankTrackerAverageRank")
     && source.includes("rankTrackerChangeLabel")
     && source.includes("rankTrackerInsight")
     && source.includes("7일 평균")
     && source.includes("전회 대비")),
-  seoScoringBasisVisible: [adminSource, clientSource].every((source) => source.includes("SEO 점수 기준")
+  seoScoringBasisVisible: [clientSource].every((source) => source.includes("SEO 점수 기준")
     && source.includes("상품명 적합도 20점")
     && source.includes("키워드 정확·상품군 관련성·50자 이내·중복 및 홍보 문구")
     && source.includes("상위 상품 핵심어 10점")
@@ -1518,7 +1523,7 @@ const checks = {
     && source.includes("[data-seo-review-count]")
     && source.includes('<script src="/seo-evaluation.js?v=seo-v13-20260726"></script>')
     && source.includes("window.MomentSeoEvaluation")),
-  seoRankBasisUsesVerifiedOrganicResult: [adminSource, clientSource].every((source) => (
+  seoRankBasisUsesVerifiedOrganicResult: [clientSource].every((source) => (
     source.includes('return "광고 제외 오가닉 순위 " + formatNumber(rankResult.rank) + "위 · " + seoRankMatchLabel(rankResult.matchType);')
     && !source.includes('return "공식 검색 API 기준 순위 " + formatNumber(rankResult.rank)')
   )),

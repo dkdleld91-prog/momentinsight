@@ -506,7 +506,7 @@ test("F1: 정체 판정은 지연과 무갱신의 AND 이며 의도된 정지에
 
 test("F1: 잠금 함수는 배너를 품지 않는다", () => {
   const lockedBlocks = [
-    adminBlock("function initRankTracking(", "function initSeoCheck("),
+    adminBlock("function initRankTracking(", 'var keywordInput = root.querySelector("[data-admin-keyword-input]");'),
     adminBlock("function initPlaceRankTracking(", "\n      function csvValue("),
     adminBlock("function bindOwnerAssistant(", "\n      function "),
   ];

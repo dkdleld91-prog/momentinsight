@@ -354,7 +354,7 @@ test("public page sources contain no owner-only tax markup, styles or calculatio
 test("owner development navigation and view are not present in public static markup", () => {
   const sources = ["src/pages/admin.html", "src/pages/client.html"].map((file) => fs.readFileSync(file, "utf8"));
   for (const source of sources) {
-    const staticMarkup = source.slice(0, source.indexOf("<script src=\"/seo-evaluation.js"));
+    const staticMarkup = source.slice(0, source.indexOf("<script src=\"/mi-rank-board.js"));
     assert.doesNotMatch(staticMarkup, /mi-admin-owner-development/);
     assert.doesNotMatch(staticMarkup, /data-owner-development-nav/);
     assert.doesNotMatch(staticMarkup, /data-mi-admin-screen="owner-development"/);

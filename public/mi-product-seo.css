@@ -1,0 +1,205 @@
+/*!
+ * 모먼트 인사이트 · 상품 SEO 화면 자리
+ * 확장 화면을 끼우는 자리와, 확장이 없을 때의 안내만 있다. 결과 화면의 모양은 확장이 정한다.
+ */
+[data-product-seo-root] { display: flow-root; }
+/* 자리(여백·높이)는 mi-product-seo.js 가 본문 칸을 재서 정한다. 뜨기 전에는 보이지도 눌리지도 않는다. */
+.mi-product-seo-slot { height: 60vh; visibility: hidden; }
+.mi-product-seo-slot[data-ready] { visibility: visible; }
+.mi-product-seo-slot[hidden] { display: none; }
+.mi-product-seo-slot iframe { display: block; width: 100%; height: 100%; border: 0; }
+#mi-admin .mi-product-seo-notice {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px 28px;
+  padding: clamp(20px, 2.8vw, 28px);
+  background: var(--mi-panel);
+  color: var(--mi-navy);
+  border: 1px solid var(--mi-line);
+  border-top: 3px solid color-mix(in srgb, var(--mi-blue) 76%, var(--mi-panel));
+  border-radius: 16px;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--mi-navy) 5%, var(--sk-bg));
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#mi-admin .mi-product-seo-notice-copy { min-width: 0; }
+#mi-admin .mi-product-seo-notice[data-kind="missing"] .mi-product-seo-notice-copy { flex: 1 1 100%; }
+#mi-admin .mi-product-seo-notice h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--sk-ink);
+  font-size: var(--mi-font-h2);
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+#mi-admin .mi-product-seo-notice h2 svg,
+#mi-admin .mi-product-seo-notice button svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: var(--mi-blue);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#mi-admin .mi-product-seo-notice p {
+  margin: 8px 0 0 34px;
+  color: var(--sk-muted);
+  font-size: var(--mi-font-h4);
+  line-height: 1.6;
+  letter-spacing: -0.015em;
+}
+/* 확장이 없을 때의 두 줄: 누구 · 할 일은 왼쪽, 누를 것은 오른쪽 같은 칸 */
+#mi-admin .mi-product-seo-notice-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 14px 0;
+}
+#mi-admin .mi-product-seo-notice h2 + .mi-product-seo-notice-step { margin-top: 10px; }
+#mi-admin .mi-product-seo-notice-step + .mi-product-seo-notice-step { padding-bottom: 0; border-top: 1px solid var(--mi-line); }
+#mi-admin .mi-product-seo-notice-step p { margin: 0; font-size: 14px; }
+#mi-admin .mi-product-seo-notice-step strong { display: block; color: var(--mi-ink); font-size: 15px; }
+
+#mi-admin .mi-product-seo-notice-example {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 20px;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  padding-top: 22px;
+  border-top: 1px solid var(--mi-line);
+}
+#mi-admin .mi-product-seo-notice-example figcaption {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--sk-muted);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.55;
+}
+#mi-admin .mi-product-seo-notice-example figcaption span {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--sk-soft);
+  color: var(--mi-blue);
+  font-size: var(--mi-font-body);
+  font-weight: 700;
+}
+#mi-admin .mi-product-seo-notice-example svg { display: block; width: 100%; height: auto; }
+#mi-admin .mi-product-seo-notice-product {
+  min-width: 0;
+  font-size: 17px;
+  line-height: 1.5;
+  letter-spacing: -0.025em;
+}
+#mi-admin .mi-product-seo-notice-product s {
+  display: inline-block;
+  color: var(--mi-danger);
+  text-decoration-thickness: 2px;
+}
+#mi-admin .mi-product-seo-notice-score {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 12px 0 8px;
+  font-size: var(--mi-font-body-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--sk-muted);
+}
+#mi-admin .mi-product-seo-notice-score b {
+  margin-left: 3px;
+  color: var(--mi-navy);
+  font-size: 24px;
+  font-weight: 800;
+}
+#mi-admin .mi-product-seo-notice-score span + span b { color: var(--mi-blue); font-size: 18px; }
+/* 81점과 두 단어를 뺀 89점을 결과 화면과 같은 열 칸 눈금으로 표시한다. */
+#mi-admin .mi-product-seo-notice-bar {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  height: 14px;
+  border-radius: 5px;
+  background: linear-gradient(to right, var(--mi-blue) 81%, color-mix(in srgb, var(--mi-blue) 30%, var(--mi-panel)) 81% 89%, var(--mi-line) 89%);
+}
+#mi-admin .mi-product-seo-notice-bar span + span { border-left: 2px solid var(--mi-panel); }
+@container (min-width: 1040px) {
+  #mi-admin .mi-product-seo-notice[data-kind="missing"] .mi-product-seo-notice-copy { flex: 1 1 0; }
+  #mi-admin .mi-product-seo-notice-example {
+    box-sizing: border-box;
+    flex: 0 0 50%;
+    padding: 4px 0 4px 28px;
+    border-top: 0;
+    border-left: 1px solid var(--mi-line);
+  }
+}
+@container (max-width: 460px) {
+  #mi-admin .mi-product-seo-notice h2 { font-size: var(--mi-font-h3); }
+  #mi-admin .mi-product-seo-notice p { font-size: 14px; }
+  #mi-admin .mi-product-seo-notice-step { grid-template-columns: 1fr; justify-items: start; }
+  #mi-admin .mi-product-seo-notice-example { grid-template-columns: 1fr; gap: 12px; }
+  #mi-admin .mi-product-seo-notice-example svg { display: none; }
+  #mi-admin .mi-product-seo-notice-product { font-size: var(--mi-font-h4); }
+}
+#mi-admin .mi-product-seo-action {
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 9px 18px;
+  border: 1px solid var(--mi-line);
+  border-radius: 10px;
+  background: var(--mi-panel);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#mi-admin .mi-product-seo-notice .mi-product-seo-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  border-color: var(--mi-blue);
+  background: var(--mi-blue);
+  color: var(--mi-panel);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--mi-blue) 16%, var(--mi-panel));
+}
+/* 설치 파일 요청: 파란 단추는 [다시 확인] 하나만 둔다 */
+#mi-admin .mi-product-seo-notice .mi-product-seo-action.is-quiet {
+  border-color: var(--mi-line);
+  background: var(--mi-panel);
+  color: var(--mi-ink);
+  text-decoration: none;
+  box-shadow: none;
+}
+#mi-admin .mi-product-seo-notice .mi-product-seo-action.is-quiet:hover { border-color: var(--mi-blue); color: var(--mi-blue); }
+#mi-admin .mi-product-seo-notice button svg { width: 17px; height: 17px; stroke: var(--mi-panel); }
+#mi-admin .mi-product-seo-notice .mi-product-seo-action:hover {
+  background: color-mix(in srgb, var(--mi-blue) 84%, var(--mi-navy));
+}
+#mi-admin .mi-product-seo-notice .mi-product-seo-action:focus-visible {
+  outline: 3px solid var(--mi-blue);
+  outline-offset: 3px;
+}
+/* 끼운 화면이 제 안에서 굴러가므로, 이 화면이 열린 동안 바깥 아래 여백은 두지 않는다. */
+.mi-main:has(.mi-view.is-active .mi-product-seo-slot[data-ready]:not([hidden])) { padding-bottom: 0 !important; }

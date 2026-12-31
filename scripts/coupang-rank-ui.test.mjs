@@ -306,6 +306,7 @@ function screenHarness({ role = "", hash = "#mi-admin-coupang-rank-tracking", ac
     deactivateWorkOperation() {},
     mountPersonalCalendar() {},
     unmountPersonalCalendar() {},
+    syncProductSeo() {},
     refreshOperationHomeStatus() {},
     maybeLoadOperationHistory() {},
     maybeLoadAdminKpiTarget() {},
@@ -579,7 +580,8 @@ test("휴대폰 폭(900px 이하)에서 카드 운영줄·현재/최고 알약�
 
 test("잠긴 함수 해시가 그대로다(check-protected-rank-features 의 함수 항목)", () => {
   const lock = JSON.parse(read("scripts/protected-rank-features.lock.json"));
-  assert.ok(lock.functions.length >= 20);
+  // 관리자 옛 SEO 함수 4개를 화면과 함께 지운 뒤의 수(2026-12-31)
+  assert.ok(lock.functions.length >= 19);
   for (const entry of lock.functions) {
     const hash = crypto.createHash("sha256").update(functionBlock(read(entry.file), entry.name)).digest("hex");
     assert.equal(hash, entry.sha256, `${entry.id}: ${entry.file}#${entry.name}`);

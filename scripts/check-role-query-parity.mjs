@@ -163,11 +163,8 @@ const adminSessionRestore = functionBlock(adminSource, "restoreAdminLogin");
 const clientSessionRestore = functionBlock(clientSource, "restoreClientLogin");
 const clientReportSync = functionBlock(clientSource, "syncReportCenterReports");
 const clientUnlock = functionBlock(clientSource, "unlockWithCode");
-const adminSeoEvaluation = functionBlock(adminSource, "buildSeoEvaluation");
 const clientSeoEvaluation = functionBlock(clientSource, "buildSeoEvaluation");
-const adminSeoRender = functionBlock(adminSource, "renderSeoEvaluation");
 const clientSeoRender = functionBlock(clientSource, "renderSeoEvaluation");
-const adminSeoEntry = functionBlock(adminSource, "initSeoCheck");
 const clientSeoEntry = functionBlock(clientSource, "runSeoCheck");
 const adminSetScreen = functionBlock(adminSource, "setScreen");
 const clientSetScreen = functionBlock(clientSource, "setScreen");
@@ -179,7 +176,6 @@ const ownerToolDiscardIndex = adminOwnerToolLoad.indexOf("discardOwnerTool()");
 const sharedPageMarkers = [
   "async function fetchKeywordData",
   "async function runKeywordLookup",
-  "async function runSeoCheck",
   "function makeRelatedKeywords",
   "function initRankCheck",
   "function initRankTracking",
@@ -220,10 +216,7 @@ const checks = {
     && includesAll(clientSource, sharedPageMarkers),
   releasedToolSelectorsWired: includesAll(adminSource, [
     "[data-admin-keyword-search]",
-    "[data-seo-run]",
-    "[data-seo-keyword]",
-    "[data-seo-url]",
-    "[data-seo-review-count]",
+    "[data-product-seo-root]",
     "[data-rank-card]",
     "[data-place-rank-card]",
     "[data-keyword-related]",
@@ -239,24 +232,18 @@ const checks = {
   ]),
   relatedKeywordViewsConnected: adminSource.includes('href="#mi-admin-related-keywords" data-mi-admin-screen="related-keywords"')
     && clientSource.includes('href="#mi-related-keywords" data-mi-screen="related-keywords"'),
-  seoEvaluationRoleParity: normalizedBlock(adminSource, "buildSeoEvaluation")
-    && normalizedBlock(adminSource, "buildSeoEvaluation") === normalizedBlock(clientSource, "buildSeoEvaluation")
-    && normalizedBlock(adminSource, "renderSeoEvaluation") === normalizedBlock(clientSource, "renderSeoEvaluation")
-    && includesAll(adminSeoEvaluation, ["window.MomentSeoEvaluation", "rankResult.exactItem", "peerCategories", "peerTitles", "productInfoVerified", "reviewCount: input.reviewCount", 'auditSource: "naver_shopping_official_result"'])
+  // 옛 'SEO 확인' 계산은 광고주 화면에만 있다. 관리자 화면은 확장이 그리는 '상품 SEO' 자리다(대표 승인 2026-12-31).
+  seoEvaluationClientOnly: !functionBlock(adminSource, "buildSeoEvaluation")
+    && !functionBlock(adminSource, "renderSeoEvaluation")
+    && includesAll(clientSeoEntry, ["buildSeoEvaluation(", "renderSeoEvaluation("])
     && includesAll(clientSeoEvaluation, ["window.MomentSeoEvaluation", "rankResult.exactItem", "peerCategories", "peerTitles", "productInfoVerified", "reviewCount: input.reviewCount", 'auditSource: "naver_shopping_official_result"'])
-    && !adminSeoEvaluation.includes("productKindLabel")
     && !clientSeoEvaluation.includes("productKindLabel")
-    && !includesAll(adminSeoEvaluation, ["auditPayload"])
     && !includesAll(clientSeoEvaluation, ["auditPayload"])
-    && !includesAll(adminSeoEvaluation, ["signals."])
     && !includesAll(clientSeoEvaluation, ["signals."])
-    && includesAll(adminSeoRender, ["양호", "보완", "우선 보완", "순위 "])
     && includesAll(clientSeoRender, ["양호", "보완", "우선 보완", "순위 "])
-    && !includesAll(adminSeoRender, ["API 참고"])
     && !includesAll(clientSeoRender, ["API 참고"])
-    && !includesAll(adminSeoRender, ["자동 확인 불가"])
     && !includesAll(clientSeoRender, ["자동 확인 불가"]),
-  seoManualReviewOnly: [adminSource, clientSource].every((source) =>
+  seoManualReviewOnly: [clientSource].every((source) =>
     !source.includes("[data-seo-traffic-count]")
     && !source.includes("[data-seo-order-count]")
     && !source.includes("최근 30일 유입수")
@@ -280,7 +267,6 @@ const checks = {
       "naver-rank-tracking",
       "naver-place-rank-tracking",
     ].every((screen) => clientScreens.includes(screen))
-    && includesAll(adminSeoEntry, ["runSeoCheck", "fetchSeoRank", "buildSeoEvaluation", "renderSeoEvaluation"])
     && includesAll(clientSeoEntry, ["fetchSeoRank", "buildSeoEvaluation", "renderSeoEvaluation"])
     && includesAll(adminActivateSession, [
       'session.role !== "owner" && session.role !== "team"',
@@ -571,7 +557,7 @@ const checks = {
     && serverIndex.includes(`url.pathname === "${endpoint}"`)
     && serverIndex.includes(`dispatch("${handler}", request)`)),
   rolePagesInitializeAllTools: adminSource.includes("initRankCheck(keywordInput);")
-    && adminSource.includes("initSeoCheck(keywordInput);")
+    && functionBlock(adminSource, "setScreen").includes("syncProductSeo();")
     && adminSource.includes("initRankTracking(keywordInput);")
     && adminSource.includes("initPlaceRankTracking(keywordInput);")
     && clientSource.includes('seoButton.addEventListener("click"')

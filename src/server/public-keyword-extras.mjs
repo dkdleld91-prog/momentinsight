@@ -59,6 +59,14 @@ export function bidsByKeyword(payload, keywords) {
   return out;
 }
 
+// 서버 기록에는 어느 칸이 어떤 이유로 비었는지만 남긴다. 오류 문구에는 낱말·주소가 섞일 수 있어 아는 이름만 쓴다.
+const CONTENT_PARTS = ["blog", "recent", "cafe", "kin"];
+function failureName(error) {
+  if (error?.name === "TimeoutError" || error?.name === "AbortError") return "timeout";
+  const message = String(error?.message || "");
+  return /^(?:http_\d{3}|invalid_response|response_too_large)$/u.test(message) ? message : error?.code === "NAVER_API_NOT_CONFIGURED" ? "not_configured" : "network";
+}
+
 function stripTags(value) {
   return String(value || "").replace(/<[^>]*>/gu, "").replace(/&quot;/gu, '"').replace(/&#39;/gu, "'").replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&amp;/gu, "&").replace(/\s+/gu, " ").trim().slice(0, 120);
 }
@@ -73,7 +81,7 @@ function recentCount(items, nowMs) {
   }).length;
 }
 
-export function createPublicKeywordExtras({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now, consume = async () => {} } = {}) {
+export function createPublicKeywordExtras({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now, consume = async () => {}, warn = console.warn } = {}) {
   const cache = new Map();
   let cooldownUntil = 0;
 
@@ -83,6 +91,11 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
     cache.set(key, { value, expiresAt });
     return value;
   }
+  // 기록이 실패해도 받은 자료는 그대로 나간다.
+  function note(parts) {
+    try { warn(`public_keyword_content_incomplete ${parts.join(" ")}`); } catch { /* 기록만 포기한다 */ }
+  }
+
   // 다 받은 것만 담는다. 받지 못했거나(null) 일부만 받은 것(whole 이 false)은 다음 조회에서 다시 받는다.
   async function cached(key, load, whole = () => true, expiresAt) {
     const hit = cache.get(key);
@@ -168,21 +181,25 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
       await consume("content-6h", "", PUBLIC_CONTENT_LIMIT.windowSeconds, PUBLIC_CONTENT_LIMIT.count);
     } catch (error) {
       if (error instanceof PublicRelatedLimitError && error.code === "rate_limited") return { limited: true };
+      note(["limit=unavailable"]);
       throw error;
     }
     const search = async (resource, params) => {
       const { response, params: sent } = await fetchHubSearch(config, resource, new URLSearchParams({ query: keyword, ...params }),
         { fetchImpl, nowMs: at, signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) });
-      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error("source_unavailable"); }
-      const payload = await readBoundedJson(response, 1024 * 1024);
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`http_${response.status}`); }
+      const payload = await readBoundedJson(response, 1024 * 1024, { requireJsonType: false });
       const total = numberOrNull(payload?.total);
       if (total === null || !Array.isArray(payload.items)) throw new Error("invalid_response");
       return { total, capped: searchTotalCapped(total, at), items: payload.items, sort: sent.get("sort") === "date" ? "date" : "sim" };
     };
-    const [blog, recent, cafe, kin] = (await Promise.allSettled([
+    const settled = await Promise.allSettled([
       search("blog", { display: "1" }), search("blog", { display: "100", sort: "date" }),
       search("cafearticle", { display: "1" }), search("kin", { display: String(QUESTION_LIMIT), sort: "date" }),
-    ])).map((settled) => settled.status === "fulfilled" ? settled.value : null);
+    ]);
+    const failed = settled.flatMap((entry, index) => entry.status === "rejected" ? [`${CONTENT_PARTS[index]}=${failureName(entry.reason)}`] : []);
+    if (failed.length) note(failed);
+    const [blog, recent, cafe, kin] = settled.map((entry) => entry.status === "fulfilled" ? entry.value : null);
     if (!blog && !cafe && !kin) throw new Error("source_unavailable");
     return {
       blog: blog ? { total: blog.total, capped: blog.capped,

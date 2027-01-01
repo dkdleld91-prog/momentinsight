@@ -12,7 +12,7 @@ const item = (keyword, pc = 100, mobile = 900) => ({ relKeyword: keyword, monthl
 const exact = { keyword: "캠핑의자", volume: 48200, volumeLabel: "48,200", clicks: 168.7, ctr: 0.35, competition: "높음", adDepth: 10 };
 
 // 검색광고(입찰가·예상·키워드 도구)와 검색 API 를 흉내 낸다. fail 에 적은 것만 500 을 준다.
-function fixture({ fail = [], total = 1234, consume = async () => {}, now = AT, bid = 1480 } = {}) {
+function fixture({ fail = [], searchType = "application/json", searchBody, bidType, thrown, warn = () => {}, total = 1234, consume = async () => {}, now = AT, bid = 1480 } = {}) {
   const calls = [];
   const state = { calls, now };
   state.fetchImpl = async (raw, options = {}) => {
@@ -21,6 +21,8 @@ function fixture({ fail = [], total = 1234, consume = async () => {}, now = AT, 
     const name = /blog/u.test(url.pathname) ? (url.searchParams.get("display") === "1" ? "blog" : "recent") : /cafe/u.test(url.pathname) ? "cafe" : /kin/u.test(url.pathname) ? "kin"
       : url.pathname.includes("average-position-bid") ? "bids" : url.pathname.includes("performance-bulk") ? "bulk" : url.pathname.includes("performance") ? "expected" : "rows";
     calls.push({ name, url, body });
+    if (thrown && ["blog", "recent", "cafe", "kin"].includes(name)) throw thrown;
+    if (name === "bids" && bidType) return new Response(JSON.stringify({ estimate: [] }), { headers: { "content-type": bidType } });
     if (fail.includes(name)) return Response.json({ secret: "hidden" }, { status: 500 });
     if (name === "bids") return Response.json({ device: "MOBILE", estimate: body.items.map((entry) => ({ keyword: entry.key, position: entry.position, bid: bid && bid - (entry.position - 1) * 100 })) });
     if (name === "expected") return Response.json({ estimate: [{ bid: body.bids[0], clicks: 212, impressions: 9000, cost: 313760 }] });
@@ -28,12 +30,47 @@ function fixture({ fail = [], total = 1234, consume = async () => {}, now = AT, 
     if (name === "rows") return Response.json({ keywordList: [item("엉뚱한말"), ...url.searchParams.get("hintKeywords").split(",").filter((word) => word !== "없는말").map((word) => item(word))] });
     const items = name === "recent" ? [{ postdate: "20261230" }, { postdate: "20261202" }, { postdate: "20261001" }]
       : name === "kin" ? [{ title: "<b>캠핑</b> 의자 &quot;추천&quot; &amp; 질문", link: "https://kin.naver.com/qna/detail.naver?docId=1" }, { title: "가짜", link: "https://evil.example/x" }] : [];
-    return Response.json({ total, items });
+    const answer = new Response(searchBody ?? JSON.stringify({ total, items }), { headers: { "content-type": searchType || "x" } });
+    if (!searchType) answer.headers.delete("content-type"); // 글 본문이면 Response 가 text/plain 을 스스로 붙인다
+    return answer;
   };
-  state.load = createPublicKeywordExtras({ env, fetchImpl: state.fetchImpl, now: () => state.now, consume });
+  state.load = createPublicKeywordExtras({ env, fetchImpl: state.fetchImpl, now: () => state.now, consume, warn });
   state.count = (name) => calls.filter((call) => call.name === name).length;
   return state;
 }
+
+// 2027-01-01 운영에서 글 수만 늘 비었다. 같은 API 를 종류 표시(content-type)를 따지지 않고 읽는 로그인 화면에서는 나왔다.
+test("글 수는 응답의 종류 표시가 무엇이든 본문이 JSON 이면 읽는다", async () => {
+  for (const searchType of ["text/json;charset=UTF-8", "text/plain", "application/octet-stream", ""]) {
+    const out = await fixture({ searchType }).load(["캠핑의자"], exact);
+    assert.deepEqual([out.content?.blog?.total, out.content?.cafe?.total, out.content?.kin?.total, out.missing], [1234, 1234, 1234, []], searchType);
+  }
+});
+
+test("글 수를 받지 못하면 어디서 왜 막혔는지 고정된 이름만 남긴다(낱말·주소·열쇠·본문은 남기지 않는다)", async () => {
+  const lines = [];
+  const warn = (...args) => lines.push(args.join(" "));
+  const html = await fixture({ searchBody: "<html>secret-body</html>", warn }).load(["비밀낱말"], exact);
+  assert.deepEqual([html.content, html.missing], [null, ["content"]]);
+  await fixture({ fail: ["cafe"], warn }).load(["비밀낱말"], exact);
+  assert.deepEqual(lines, [
+    "public_keyword_content_incomplete blog=invalid_response recent=invalid_response cafe=invalid_response kin=invalid_response",
+    "public_keyword_content_incomplete cafe=http_500",
+  ]);
+  await fixture({ warn }).load(["비밀낱말"], exact);
+  assert.equal(lines.length, 2, "다 받았으면 남기지 않는다");
+  await fixture({ warn, thrown: new Error("http_500 https://example.test/?query=비밀낱말 hub-secret") }).load(["비밀낱말"], exact);
+  assert.equal(lines[2], "public_keyword_content_incomplete blog=network recent=network cafe=network kin=network");
+  await fixture({ warn, consume: async (scope) => { if (scope === "content-6h") throw new PublicRelatedLimitError("rate_unavailable"); } }).load(["비밀낱말"], exact);
+  assert.equal(lines[3], "public_keyword_content_incomplete limit=unavailable");
+  const kept = await fixture({ fail: ["cafe"], warn: () => { throw new Error("log"); } }).load(["비밀낱말"], exact);
+  assert.equal(kept.content.blog.total, 1234, "기록이 실패해도 받은 글 수는 나간다");
+});
+
+test("검색광고 응답은 지금처럼 종류 표시가 application/json 일 때만 믿는다", async () => {
+  const out = await fixture({ bidType: "text/html" }).load(["캠핑의자"], exact);
+  assert.deepEqual([out.bids, out.missing, out.content.blog.total], [null, ["bids"], 1234]);
+});
 
 test("한 낱말: 1·3·5위 입찰가, 1위 기준 한 달 예상, 글 수와 질문", async () => {
   const f = fixture();

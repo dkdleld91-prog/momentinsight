@@ -8,11 +8,12 @@ export function relatedKeywordKey(value) {
   return normalizeRelatedKeyword(value).replace(/\s+/gu, "").toLowerCase();
 }
 
-export async function readBoundedJson(response, maxBytes = MAX_BYTES) {
+// requireJsonType = false: 본문은 JSON 인데 종류 표시가 application/json 이 아닌 곳(네이버 검색 API)에 쓴다. 본문이 JSON 이 아니면 똑같이 거절한다.
+export async function readBoundedJson(response, maxBytes = MAX_BYTES, { requireJsonType = true } = {}) {
   const length = Number(response.headers.get("content-length"));
   if (Number.isFinite(length) && length > maxBytes) throw new Error("response_too_large");
   const type = String(response.headers.get("content-type") || "");
-  if (!/application\/(?:[a-z0-9.+-]+\+)?json\b/iu.test(type)) throw new Error("invalid_response");
+  if (requireJsonType && !/application\/(?:[a-z0-9.+-]+\+)?json\b/iu.test(type)) throw new Error("invalid_response");
   if (!response.body) throw new Error("invalid_response");
   const reader = response.body.getReader();
   const chunks = [];

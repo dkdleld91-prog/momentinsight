@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { countRecentPostdates } from "./handlers/keyword-research.mjs";
 import { PUBLIC_CONTENT_LIMIT, PUBLIC_EXTRA_LIMIT, bidsByKeyword, createPublicKeywordExtras } from "./public-keyword-extras.mjs";
 import { createPublicKeywordLookupHandler } from "./public-keyword-lookup.mjs";
 import { PublicRelatedLimitError } from "./public-related-keywords.mjs";
@@ -93,6 +94,32 @@ test("다섯 낱말: 검색광고는 네 번만 부르고, 원자료에 없는 �
   assert.deepEqual(f.calls.find((call) => call.name === "bulk").body.items[0], { keyword: "접이식의자", bid: 1480, device: "MOBILE", keywordplus: false });
   assert.equal(f.calls.find((call) => call.name === "bids").body.items.length, 15);
   assert.deepEqual(out.compare.map((row) => [row.bid3, row.bid5]), Array(5).fill([1280, 1080]));
+  // 견줌표의 '모바일 비중'에 쓰는 PC·모바일 검색수: 키워드 도구가 준 값 그대로, 원자료에 없는 낱말과 값이 없는 조회어는 비운다
+  assert.deepEqual(out.compare.map((row) => [row.pcVolume, row.mobileVolume]), [[null, null], [100, 900], [null, null], [100, 900], [100, 900]]);
+});
+
+test("견줌 줄은 10 미만 기기의 상한 글도 함께 준다(①과 ③의 모바일 비중이 같은 셈이 되게)", async () => {
+  const f = fixture();
+  const fetchImpl = f.fetchImpl;
+  // 키워드 도구가 PC 검색수를 '< 10' 으로 준 낱말
+  const load = createPublicKeywordExtras({ env, now: () => AT, fetchImpl: async (raw, options) => new URL(raw).pathname.endsWith("/keywordstool")
+    ? Response.json({ keywordList: [item("접이식의자", "< 10", 100)] }) : fetchImpl(raw, options) });
+  const out = await load(["캠핑 의자", "접이식 의자"], { ...exact, pcVolume: null, mobileVolume: 100, pcVolumeLabel: "< 10", mobileVolumeLabel: "100" });
+  assert.deepEqual(out.compare.map((row) => [row.pcVolume, row.pcVolumeLabel, row.mobileVolume, row.mobileVolumeLabel]), [[null, "< 10", 100, "100"], [null, "< 10", 100, "100"]]);
+});
+
+test("붙들어 둔 글 수라도 '최근 30일'은 보낼 때마다 그때 기준으로 센다(한국 오전 9시를 넘기면 회원 화면과 함께 바뀐다)", async () => {
+  // 글 날짜: 2026-12-30 · 2026-12-02 · 2026-10-01
+  const f = fixture({ now: Date.parse("2027-01-01T08:00:00+09:00") });
+  const early = await f.load(["캠핑의자"], exact);
+  assert.equal(early.content.blog.recent30d, 2);
+  assert.equal(countRecentPostdates([{ postdate: "20261230" }, { postdate: "20261202" }, { postdate: "20261001" }], f.now), 2);
+  f.now = Date.parse("2027-01-01T09:01:00+09:00");
+  const late = await f.load(["캠핑의자"], exact);
+  assert.equal(late.content.blog.recent30d, 1, "붙든 값(2)을 그대로 보내지 않는다");
+  assert.equal(countRecentPostdates([{ postdate: "20261230" }, { postdate: "20261202" }, { postdate: "20261001" }], f.now), 1);
+  assert.equal(f.count("recent"), 1, "네이버는 다시 부르지 않는다");
+  assert.deepEqual(Object.keys(late.content.blog).sort(), ["capped", "recent30d", "recentOf", "recentSort", "total"], "글 날짜 목록은 밖으로 나가지 않는다");
 });
 
 test("이름 없는 입찰가 줄은 낱말이 하나일 때만 믿는다", () => {
@@ -229,10 +256,14 @@ test("답이 여러 개 달린 같은 질문은 한 번만 보여 준다(부르�
   assert.equal(f.calls.find((call) => call.name === "kin").url.searchParams.get("display"), "10");
 });
 
-test("최근 30일은 한국 날짜로 오늘까지 30일이다", async () => {
-  const load = (now) => createPublicKeywordExtras({ env, now: () => now, fetchImpl: async (raw) => Response.json({ total: 5, estimate: [], items: String(raw).includes("blog") ? [{ postdate: "20261231" }, { postdate: "20261202" }, { postdate: "20261201" }] : [] }) })(["가"], exact);
-  assert.equal((await load(Date.parse("2026-12-31T08:00:00+09:00"))).content.blog.recent30d, 2);
-  assert.equal((await load(Date.parse("2026-12-31T23:59:00+09:00"))).content.blog.recent30d, 2);
+test("최근 30일은 회원 화면과 같은 셈이다(어느 시각에 조회해도 두 화면의 숫자가 같다)", async () => {
+  const items = [{ postdate: "20261231" }, { postdate: "20261202" }, { postdate: "20261201" }, { postdate: "20261130" }, { postdate: "엉뚱한값" }];
+  const load = (now) => createPublicKeywordExtras({ env, now: () => now, fetchImpl: async (raw) => Response.json({ total: 5, estimate: [], items: String(raw).includes("blog") ? items : [] }) })(["가"], exact);
+  for (const [at, count] of [["2026-12-31T00:30:00+09:00", 3], ["2026-12-31T08:00:00+09:00", 3], ["2026-12-31T09:00:00+09:00", 3], ["2026-12-31T09:01:00+09:00", 2], ["2026-12-31T23:59:00+09:00", 2]]) {
+    const now = Date.parse(at);
+    assert.equal((await load(now)).content.blog.recent30d, count, at);
+    assert.equal(countRecentPostdates(items, now), count, `회원 화면의 셈 ${at}`);
+  }
 });
 
 test("남은 시간이 없으면 한도도 쓰지 않고 바로 답한다", async () => {

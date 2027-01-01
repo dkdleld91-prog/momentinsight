@@ -8,7 +8,6 @@ const metrics = [
   ['competition', '경쟁 정도', '높음', '광고 경쟁의 세기를 높음·중간·낮음으로 나눈 값입니다. 검색 상위 노출의 난이도가 아닙니다.', '광고 경쟁의 세기'],
   ['adDepth', '광고 노출 깊이', '10', '이 말을 검색했을 때 한 달 평균 함께 보인 광고의 수입니다.', '한 달 평균 함께 보인 광고 수'],
 ];
-const labels = Object.fromEntries(metrics.map(([key, name]) => [key, name]));
 const lessons = [
   metrics[0],
   ['bid1', '1위 예상 입찰가', '1,480원', '모바일 검색광고의 노출 순위별 예상 입찰가입니다. 클릭 한 번 기준이며, 실제 노출 순위와 클릭당 비용은 달라질 수 있습니다.', '모바일 클릭당 예상 금액'],
@@ -22,95 +21,65 @@ const questions = [
   ['검색수가 많은 키워드가 좋은 키워드인가요?', '꼭 그렇지는 않습니다. 검색수가 많은 말은 광고 경쟁도 센 경우가 많습니다. 검색수가 적어도 사려는 뜻이 분명한 세부 키워드가 나을 수 있어 연관 키워드를 함께 보는 것이 좋습니다.'],
   ['띄어쓰기에 따라 결과가 다른가요?', "키워드 도구는 띄어쓰기를 뺀 말로 조회합니다. '캠핑 의자'와 '캠핑의자'는 같은 결과가 나옵니다."],
 ];
-const columns = [
-  ['keyword', '키워드'], ['volume', '검색수'], ['pcVolume', 'PC'], ['mobileVolume', '모바일'],
-  ['clicks', labels.clicks], ['ctr', labels.ctr], ['competition', '경쟁'],
-];
 
-function deviceShare() {
-  return `<div class="mo-kw-share">
-    <dt>PC · 모바일 비중</dt>
-    <dd><svg width="100%" height="7" aria-hidden="true"><rect width="100%" height="7"/><rect id="mo-kw-pc" width="0" height="7"/></svg>
-      <span id="mo-kw-pc-label">PC –</span><span id="mo-kw-mobile-label">모바일 –</span></dd>
+function sectionHeading(index, id, title, description) {
+  return `<div class="mo-kw-section-head">
+    <span aria-hidden="true">${index}</span>
+    <div><h2 id="mo-kw-${id}-title">${title}</h2><p>${description}</p></div>
   </div>`;
 }
 
-// 이름만으로 오해하기 쉬운 셋은 누르면 풀이가 나온다.
-const meanings = {
-  clicks: '광고 1개가 지난 한 달 PC·모바일에서 받은 평균 클릭입니다. 모든 광고의 합계가 아닙니다.',
-  competition: '광고 경쟁의 세기입니다. 검색 상위 노출의 난이도가 아닙니다.',
-  adDepth: '검색했을 때 한 달 평균 함께 보인 광고의 수입니다.',
-};
-function metricLabel(key, name) {
-  if (!meanings[key]) return name;
-  return `<details class="mo-kw-meaning" name="mo-kw-meaning">
-    <summary id="mo-kw-${key}-label">${name}${icon('info')}</summary>
-    <span>${meanings[key]}</span>
-  </details>`;
+function memberTools() {
+  const tool = label => `<button type="button" class="mo-btn" data-member-tool aria-describedby="mo-kw-members">${label}<i aria-hidden="true"></i></button>`;
+  return `<div class="mo-kw-member-tools">
+    <span class="mo-sr" id="mo-kw-members">회원 기능</span>
+    <div class="mo-kw-tools mo-kw-notes">
+      ${tool('조사 노트에 저장')}
+      ${tool('데이터 캡처')}
+      <span id="mo-kw-note">무료로 가입하면 저장할 수 있습니다 · 검색량이 함께 기록됩니다</span>
+      <span id="mo-kw-join" role="status" aria-live="polite" hidden><span id="mo-kw-join-text">무료로 가입하면 쓸 수 있습니다</span> <a href="/client?signup=1">무료 가입</a></span>
+    </div>
+    <div class="mo-kw-tools" id="mo-kw-save" hidden>
+      ${tool('요약 이미지(PNG)')}
+      ${tool('표(CSV) 저장')}
+    </div>
+  </div>`;
 }
 
-function bidEstimates() {
-  return `<section id="mo-kw-bids" class="mo-card mo-pad mo-kw-bids" aria-label="광고를 건다면 얼마인가" hidden>
-    <p id="mo-kw-no-bids" class="mo-muted" hidden>이 키워드는 예상 입찰가가 없습니다</p>
-    <div class="mo-kw-ranks" id="mo-kw-ranks">
-      <div class="mo-kw-heading">
-        <h2 id="mo-kw-bid-title"><span id="mo-kw-bid-word"></span>노출 순위별 예상 입찰가</h2>
-        <span class="mo-muted">모바일 파워링크 · 클릭당</span>
-      </div>
-      <table aria-labelledby="mo-kw-bid-title">
-        <tbody>${[1, 3, 5].map(rank => `<tr>
-          <th scope="row">${rank}위<span class="mo-sr"> 노출 입찰가</span></th>
-          <td aria-hidden="true"><svg width="100%" height="10"><rect id="mo-kw-bar${rank}" width="0" height="10" rx="3"/></svg></td>
-          <td id="mo-kw-rank${rank}">–</td>
-        </tr>`).join('')}</tbody>
-      </table>
+function summary() {
+  return `<section class="mo-card mo-pad mo-kw-summary" id="mo-kw-summary" hidden>
+    <div class="mo-kw-summary-head">
+      <h2 id="mo-kw-summary-title" tabindex="-1">핵심 요약</h2>
+      <p>아래 블록이 근거입니다 · 줄을 누르면 이동</p>
     </div>
-    <div class="mo-kw-expected" id="mo-kw-expected" hidden>
-      <div class="mo-kw-heading">
-        <h2>1위 노출 시 한 달 예상</h2>
-        <span class="mo-muted">모바일 · 네이버 예상치</span>
-      </div>
-      <dl>
-        <div><dt>예상 클릭</dt><dd id="mo-kw-expected-clicks">–</dd></div>
-        <div><dt>한 달 예상 비용</dt><dd id="mo-kw-expected-cost">–</dd></div>
-        <div><dt>예상 클릭당 비용</dt><dd id="mo-kw-expected-each">–</dd></div>
-      </dl>
-    </div>
+    <a href="#mo-kw-bids"><i>얼마</i><span id="mo-kw-summary-cost"></span></a>
+    <a href="#mo-kw-compare" id="mo-kw-alt" hidden><i>대안</i><span id="mo-kw-summary-alt"></span></a>
   </section>`;
 }
 
-function comparison() {
-  return `<section class="mo-card mo-pad mo-kw-compare" id="mo-kw-compare" hidden>
-    <div class="mo-kw-heading">
-      <h2 id="mo-kw-compare-title" tabindex="-1">후보 키워드 비교</h2>
-      <span class="mo-muted">입찰가·예상 클릭·비용은 모바일 파워링크의 네이버 예상치(클릭·비용은 1위일 때)</span>
-      <button class="mo-btn" id="mo-kw-compare-copy" type="button">${icon('copy')}<span aria-live="polite">표 복사</span></button>
-    </div>
-    <table aria-labelledby="mo-kw-compare-title">
-      <thead><tr>
-        <th scope="col">키워드</th><th scope="col">${labels.volume}</th>
-        <th scope="col" data-detail="clicks">${labels.clicks}</th><th scope="col" data-detail="competition">경쟁</th>
-        <th scope="col" data-detail="bid1">1위 예상 입찰가</th><th scope="col" data-detail="bid3">3위</th><th scope="col" data-detail="bid5">5위</th><th scope="col" data-detail="expectedClicks">한 달 예상 클릭</th>
-        <th scope="col">한 달 예상 비용</th>
-      </tr></thead>
-      <tbody id="mo-kw-compare-rows"></tbody>
-    </table>
-    <p id="mo-kw-compare-note" class="mo-muted" hidden>입찰가의 '–' 는 네이버가 예상치를 주지 않는 자리입니다.</p>
-  </section>`;
-}
-
-function contentOverview() {
-  return `<section class="mo-card mo-pad mo-kw-content" id="mo-kw-content" hidden>
-    <h2 id="mo-kw-content-title">이 키워드로 콘텐츠가 얼마나 있나</h2>
-    <dl id="mo-kw-counts">
-      <div><dt>블로그</dt><dd id="mo-kw-blog">–</dd></div>
-      <div id="mo-kw-recent" hidden><dt>블로그</dt><dd></dd></div>
-      <div><dt>카페</dt><dd id="mo-kw-cafe">–</dd></div>
-      <div><dt>지식iN</dt><dd id="mo-kw-kin">–</dd></div>
-    </dl>
-    <div id="mo-kw-questions" hidden>
-      <h3 id="mo-kw-questions-title">최근 질문</h3>
-      <ul id="mo-kw-questions-list"></ul>
+function market() {
+  return `<section aria-labelledby="mo-kw-market-title">
+    ${sectionHeading(1, 'market', '얼마나 검색하고, 얼마나 드나', '검색광고 키워드도구 · 월 검색수 · 1위 입찰가 · 한 달 예상 비용 · 광고 노출 깊이 · 모바일 비중')}
+    <div class="mo-card mo-pad mo-kw-market">
+      <div class="mo-kw-overview">
+        <div class="mo-kw-eyebrow">
+          <span class="mo-kw-badge">KEYWORD MARKET</span>
+          <span class="mo-kw-pill" id="mo-kw-chip">조회 전</span>
+        </div>
+        <h3 id="mo-kw-title">키워드 시장 분석</h3>
+        <p id="mo-kw-path">키워드를 입력하면 월 검색수와 클릭 지표를 표시합니다.</p>
+        <div class="mo-kw-value">
+          <strong id="mo-kw-volume">조회 후 표시</strong>
+          <span id="mo-kw-market-status">분석 대기</span>
+        </div>
+        <div class="mo-kw-market-basis">검색광고 키워드도구 · 최근 30일 · PC·모바일 합산</div>
+      </div>
+      <div class="mo-kw-tiles" id="mo-kw-kpis" hidden>
+        <div><span>1위 노출 입찰가</span><b id="mo-kw-bid1">—</b><em>모바일 · 클릭당 · 검색광고 추정치</em></div>
+        <div><span>한 달 예상 비용</span><b id="mo-kw-cost">—</b><em id="mo-kw-cost-note">1위 노출 기준 · 검색광고 추정치</em></div>
+        <div><span id="mo-kw-adDepth-label">광고 노출 깊이</span><b id="mo-kw-adDepth">—</b><em>검색 결과 상단에 붙는 광고 수 · 검색광고</em></div>
+        <div><span>모바일 검색 비중</span><b id="mo-kw-mobile-share">—</b><em id="mo-kw-mobile-note">최근 30일 · 검색광고 검색수 기준</em></div>
+      </div>
     </div>
   </section>`;
 }
@@ -122,105 +91,158 @@ function searchTrends() {
   </div>`;
 }
 
-function results() {
-  return `<div id="mo-kw-results" class="mo-stack" hidden aria-busy="true" inert>
-    <p id="mo-kw-partial" class="mo-kw-partial" tabindex="-1" hidden>
-      <span id="mo-kw-missing-text"></span>
-      <button type="button" class="mo-link" id="mo-kw-again">횟수 쓰지 않고 다시 받기${icon('refresh')}</button>
-    </p>
-    ${comparison()}
-    <section class="mo-card mo-pad mo-kw-summary">
-      <div class="mo-kw-heading">
-        <span class="mo-chip" id="mo-kw-first" hidden>첫 키워드</span>
-        <h2 id="mo-kw-title" tabindex="-1"></h2>
-        <time class="mo-muted" id="mo-kw-date" hidden></time>
-      </div>
-      <p id="mo-kw-related-only" class="mo-muted" hidden>이 키워드의 검색광고 요약 지표가 없습니다.</p>
-      <dl class="mo-kw-metrics" id="mo-kw-metrics">
-        ${metrics.map(([key, name], i) => `<div><dt>${metricLabel(key, name)}</dt><dd id="mo-kw-${key}">–</dd></div>${i === 0 ? deviceShare() : ''}`).join('')}
-      </dl>
-      ${searchTrends()}
-    </section>
-    ${bidEstimates()}
-    <div class="mo-kw-data" id="mo-kw-data">
-      <section class="mo-card mo-pad mo-kw-table">
-        <div class="mo-kw-table-top">
-          <div>
-            <h2><span id="mo-kw-related-word"></span><span class="mo-kw-keep">연관 키워드 <span id="mo-kw-count"></span></span></h2>
-            <p class="mo-muted" id="mo-kw-hint">새 키워드를 조회하면 1번 씁니다.</p>
-          </div>
-          <label class="mo-kw-input">${icon('search')}<input id="mo-kw-filter" type="search" class="mo-field" aria-label="키워드 필터" placeholder="키워드 필터"></label>
-          <div class="mo-kw-actions">
-            <button class="mo-btn" id="mo-kw-copy" type="button">${icon('copy')}<span aria-live="polite">표 복사</span></button>
-            <button class="mo-btn" id="mo-kw-csv" type="button" aria-label="CSV 내려받기" title="CSV 내려받기">CSV</button>
-          </div>
+function bidEstimates() {
+  return `<section id="mo-kw-bids" tabindex="-1" aria-labelledby="mo-kw-bids-title">
+    ${sectionHeading(2, 'bids', '광고를 건다면 얼마인가', '검색광고 입찰가·예상 실적 API · 같은 계정 키로 호출')}
+    <div class="mo-card mo-pad mo-kw-ads">
+      <div class="mo-kw-panel">
+        <h3>노출 순위별 예상 입찰가 <span class="mo-kw-badge" id="mo-kw-research-state">조회 후 표시</span></h3>
+        <p class="mo-kw-why">1위에 붙으려면 클릭당 이 정도 · 모바일 기준.</p>
+        <div class="mo-kw-ranks" id="mo-kw-ranks" hidden>
+          ${[1, 3, 5].map(rank => `<div><span>${rank}위</span><b id="mo-kw-rank${rank}">—</b></div>`).join('')}
         </div>
-        <label id="mo-kw-manual" hidden>자동 복사를 사용할 수 없습니다. 아래 내용을 복사해 주세요.
-          <textarea class="mo-field" id="mo-kw-tsv" rows="3" readonly></textarea>
-        </label>
-        <table aria-describedby="mo-kw-hint">
-          <caption class="mo-sr">연관 키워드의 한 달 검색광고 지표</caption>
+        <p id="mo-kw-no-bids" class="mo-kw-note">조회 후 표시</p>
+        <div class="mo-kw-tiles">
+          <div><span>광고 평균 클릭</span><b id="mo-kw-clicks">—</b><em>광고 1개가 한 달에 받는 평균 클릭 · 검색 클릭 아님</em></div>
+          <div><span>광고 클릭률</span><b id="mo-kw-ctr">—</b><em>광고 노출 대비 클릭 비율</em></div>
+        </div>
+      </div>
+      <div class="mo-kw-panel">
+        <h3>1위 노출 시 한 달 예상</h3>
+        <p class="mo-kw-why">행사 예산의 기준 숫자 · 실제 성과는 소재에 따라 다름.</p>
+        <div class="mo-kw-tiles">
+          <div><span>예상 클릭</span><b id="mo-kw-expected-clicks">—</b></div>
+          <div><span>예상 비용</span><b id="mo-kw-expected-cost">—</b></div>
+        </div>
+        <p id="mo-kw-bid-note" class="mo-kw-note"></p>
+      </div>
+    </div>
+  </section>`;
+}
+
+function comparison() {
+  return `<section id="mo-kw-compare" tabindex="-1" aria-labelledby="mo-kw-compare-title">
+    ${sectionHeading(3, 'compare', '후보 키워드 비교', '쉼표로 나눠 입력한 키워드를 같은 기준으로 · 최대 5개')}
+    <div class="mo-card mo-pad">
+      <div class="mo-scroll" tabindex="0" role="region" aria-label="후보 키워드 비교표">
+        <table class="mo-kw-compare" aria-labelledby="mo-kw-compare-title" aria-describedby="mo-kw-compare-note">
+          <thead><tr>${['키워드', '월 검색수', '모바일 비중', '광고 평균 클릭', '광고 클릭률', '경쟁 정도', '1위 입찰가'].map(label =>
+            `<th scope="col">${label}</th>`).join('')}</tr></thead>
+          <tbody id="mo-kw-compare-rows"></tbody>
+          <tfoot id="mo-kw-single" hidden><tr><td colspan="7">쉼표로 키워드를 더 입력하면 여기서 나란히 비교됩니다 · 최대 5개</td></tr></tfoot>
+        </table>
+        <p class="mo-kw-compare-note" id="mo-kw-compare-empty">조회하면 입력한 키워드를 나란히 비교합니다 · 쉼표로 최대 5개</p>
+      </div>
+      <p class="mo-kw-compare-note" id="mo-kw-compare-note">모두 네이버 검색광고 기준 · 광고 평균 클릭·광고 클릭률은 광고 클릭(검색 클릭 아님) · 모바일 비중은 최근 30일 검색수 기준</p>
+    </div>
+  </section>`;
+}
+
+function relatedKeywords() {
+  const columns = [
+    ['keyword', '키워드'], ['volume', '월 검색수'], ['pcVolume', 'PC'],
+    ['mobileVolume', '모바일'], ['clicks', '광고 평균 클릭'], ['ctr', '광고 클릭률'],
+  ];
+  return `<section aria-labelledby="mo-kw-related-title">
+    ${sectionHeading(4, 'related', '연관 키워드', '검색광고 키워드도구 · 정렬 · CSV')}
+    <div class="mo-card mo-pad mo-kw-related">
+      <div class="mo-kw-related-head">
+        <h3>연관 키워드 미리보기</h3>
+        <button class="mo-btn" type="button" id="mo-kw-expand" aria-controls="mo-kw-rows" aria-expanded="false" hidden>전체 보기 ↓</button>
+      </div>
+      <div class="mo-kw-tools" id="mo-kw-sorts" hidden>
+        <button type="button" class="mo-btn" data-sort="volume" aria-pressed="true">검색수순</button>
+        <button type="button" class="mo-btn" data-sort="keyword" aria-pressed="false">가나다순</button>
+        <button type="button" class="mo-btn" data-sort="clicks" aria-pressed="false">클릭순</button>
+        <button type="button" class="mo-btn" id="mo-kw-csv">CSV 내보내기</button>
+        <button type="button" class="mo-btn" data-member-tool="연관 키워드 조회" aria-describedby="mo-kw-members">경쟁도 · 필터로 보기<i aria-hidden="true"></i></button>
+      </div>
+      <div class="mo-scroll" tabindex="0" role="region" aria-label="연관 키워드 표">
+        <table class="mo-kw-table" aria-labelledby="mo-kw-related-title">
           <thead><tr>${columns.map(([key, label]) =>
-            `<th scope="col" data-column="${key}"><button type="button" aria-label="${label} 정렬">${label}${icon('down')}</button></th>`).join('')}
+            `<th scope="col" data-column="${key}">${key === 'pcVolume' || key === 'mobileVolume' ? label :
+              `<button type="button" data-sort="${key}" aria-label="${label} 정렬">${label}</button>`}</th>`).join('')}
           </tr></thead>
           <tbody id="mo-kw-rows"></tbody>
         </table>
-        <p class="mo-muted" id="mo-kw-no-rows" hidden></p>
-        <button type="button" class="mo-link" id="mo-kw-expand" aria-controls="mo-kw-rows" aria-expanded="false" hidden><span></span>${icon('chevron')}</button>
-      </section>
-      <div class="mo-kw-side">
-        <section class="mo-card mo-pad mo-kw-chart" id="mo-kw-chart">
-          <div class="mo-kw-chart-top">
-            <h2>검색수와 ${labels.ctr}</h2>
-            <div class="mo-kw-legend">경쟁
-              <span class="mo-kw-low">낮음</span><span class="mo-kw-mid">중간</span><span class="mo-kw-high">높음</span>
-            </div>
-          </div>
-          <div class="mo-kw-plot">
-            <span class="mo-sr" id="mo-kw-plot-help">좌우 화살표로 검색수 순서대로 이동하고 Enter로 해당 키워드를 확인하세요.</span>
-            <svg id="mo-kw-plot" width="100%" height="100%" aria-label="월 검색수와 ${labels.ctr}에 따른 키워드, 가로축 로그 눈금" aria-describedby="mo-kw-plot-help" role="group"></svg>
-          </div>
-          <div class="mo-kw-axis mo-muted"><span id="mo-kw-missing"></span>월 검색수</div>
-          <div id="mo-kw-tip-row">
-            <div id="mo-kw-tip" hidden>
-              <strong id="mo-kw-tip-word"></strong><span id="mo-kw-tip-text"></span>
-              <button id="mo-kw-jump" type="button" hidden>표에서 보기${icon('arrow')}</button>
-            </div>
-          </div>
-        </section>
-        ${contentOverview()}
+      </div>
+      <p class="mo-muted" id="mo-kw-no-rows" hidden>연관 키워드가 없습니다.</p>
+    </div>
+  </section>`;
+}
+
+function contentOverview() {
+  return `<section id="mo-kw-content" aria-labelledby="mo-kw-content-title">
+    ${sectionHeading(5, 'content', '이 키워드로 콘텐츠가 얼마나 있나', '네이버 검색 API 블로그·카페·지식iN · 글 총량과 최근 30일')}
+    <div class="mo-card mo-pad mo-kw-content">
+      <div class="mo-kw-panel">
+        <h3>블로그</h3><p class="mo-kw-why">글이 많을수록 체험단 포화.</p>
+        <b id="mo-kw-blog">—</b><p class="mo-kw-note" id="mo-kw-recent">글 총량 · 최근 30일 발행</p>
+      </div>
+      <div class="mo-kw-panel">
+        <h3>카페</h3><p class="mo-kw-why">동호회·커뮤니티 언급.</p>
+        <b id="mo-kw-cafe">—</b><p class="mo-kw-note">언급 글 총량</p>
+      </div>
+      <div class="mo-kw-panel">
+        <h3>지식iN</h3><p class="mo-kw-why">소비자가 실제로 묻는 말.</p>
+        <b id="mo-kw-kin">—</b><ul id="mo-kw-questions-list" aria-label="최근 질문"></ul>
       </div>
     </div>
+  </section>`;
+}
+
+function results() {
+  return `<div id="mo-kw-results" aria-busy="false">
+    <p id="mo-kw-partial" class="mo-kw-partial" tabindex="-1" aria-live="polite" hidden>
+      <span id="mo-kw-missing-text"></span>
+      <button type="button" class="mo-link" id="mo-kw-again">횟수 쓰지 않고 다시 받기${icon('refresh')}</button>
+    </p>
+    ${summary()}
+    ${market()}
+    ${searchTrends()}
+    ${bidEstimates()}
+    ${comparison()}
+    ${relatedKeywords()}
+    ${contentOverview()}
+    <p class="mo-card mo-kw-cta" id="mo-kw-cta" hidden><span>무료로 가입하면 <span>결과 저장 ·</span> <span>내려받기 ·</span> <span>경쟁도 필터 ·</span> <span>하루 5번 조회</span></span> <a class="mo-btn mo-primary" href="/client?signup=1">무료 가입</a></p>
   </div>`;
 }
 
 export function keywordPage() {
   // 도구라는 것을 검색 로봇에 알리는 표식(네이버 가이드 structured-data-software 의 필수 두 칸 + 주소). 화면에는 보이지 않고 노출을 보장하지도 않는다.
   return `<noscript>이 화면은 자바스크립트가 켜져 있어야 움직입니다.</noscript>
+  <div class="mo-kw-page">
+  <header class="mo-kw-head">
+    <p>얼마나 검색하고 광고비는 얼마인지, 그리고 옆 키워드까지 한 번에.</p>
+    <span class="mo-card">개별 조회 · 비교 최대 5개</span>
+  </header>
   <form id="mo-kw-form" role="search" class="mo-card mo-pad" action="/keyword" method="get" itemscope itemtype="https://schema.org/SoftwareApplication">
     <meta itemprop="name" content="모먼트 인사이트 키워드 조회"><meta itemprop="applicationCategory" content="BusinessApplication"><link itemprop="url" href="https://insight.momentlabs.co.kr/keyword">
-    <div class="mo-kw-source">
-      <span class="mo-muted">네이버 검색광고 키워드 도구 · 최근 한 달 기준</span>
+    <div class="mo-kw-form-head">
+      <h2>키워드 조회</h2>
+      <span class="mo-kw-pill" id="mo-kw-help">쉼표로 최대 5개 · 1번으로 셈</span>
       <div id="mo-kw-quota" aria-live="polite">
         <span aria-hidden="true"><i></i><i></i><i></i></span>
         <strong id="mo-kw-left">오늘 3번 남음</strong>
         <a id="mo-kw-more" href="/client?signup=1" hidden>무료 가입하면 하루 5번</a>
       </div>
+      <p>네이버 검색광고 기준의 월 검색수·광고 지표와 연관 키워드를 확인합니다.</p>
     </div>
     <div class="mo-kw-search">
-      <label class="mo-kw-input">${icon('search')}<input class="mo-field" id="mo-kw-query" type="search" name="q" autocomplete="off" aria-label="네이버 키워드" aria-describedby="mo-kw-help mo-kw-length" placeholder="캠핑 의자, 접이식 의자"></label>
-      <button class="mo-btn" id="mo-kw-submit" type="submit">조회</button>
+      <input class="mo-field" id="mo-kw-query" type="search" name="q" autocomplete="off" aria-label="키워드 입력" aria-describedby="mo-kw-help mo-kw-length" placeholder="키워드 입력 · 쉼표로 최대 5개 비교">
+      <button class="mo-btn mo-primary" id="mo-kw-submit" type="submit">조회</button>
     </div>
     <p id="mo-kw-length" role="alert" hidden></p>
     <div class="mo-kw-examples">
       <span class="mo-muted">예시 · 누르면 1번 씁니다</span>
       ${examples.map(word => `<button type="button" data-word="${word}" aria-label="${word} 조회">${word}</button>`).join('')}
-      <p id="mo-kw-help">쉼표로 구분 · 5개를 넣어도 <strong>조회 1번</strong></p>
     </div>
+    ${memberTools()}
+    <p id="mo-kw-status" aria-live="polite">키워드를 입력하면(쉼표로 최대 5개) 검색광고 기준 월 검색수와 광고 지표를 확인합니다.</p>
   </form>
   <div class="mo-sr" role="status" aria-live="polite" aria-atomic="true" id="mo-kw-live"></div>
   ${results()}
-  <section class="mo-card mo-pad" id="mo-kw-message" hidden>
+  <section class="mo-card mo-pad" id="mo-kw-message" aria-live="polite" hidden>
     <div><h2 id="mo-kw-state" tabindex="-1"></h2><p class="mo-muted" id="mo-kw-why"></p></div>
     <div class="mo-kw-actions">
       <button type="button" class="mo-btn" id="mo-kw-action"></button>
@@ -228,14 +250,7 @@ export function keywordPage() {
       <a class="mo-btn" id="mo-kw-contact" href="https://pf.kakao.com/_ixoLxfX" target="_blank" rel="noopener noreferrer">도입 문의${icon('external')}</a>
     </div>
   </section>
-  <section class="mo-card mo-pad" id="mo-kw-intro">
-    <h2>이런 숫자를 봅니다 <span class="mo-muted">예시 숫자</span></h2>
-    <p class="mo-kw-features">키워드 5개 비교 · 연관 키워드 50개 · 콘텐츠 현황</p>
-    <div class="mo-kw-lessons">
-      ${lessons.map(([, title, value, , short]) =>
-        `<div class="mo-kw-lesson"><h3>${title}</h3><strong>${value}</strong><p>${short}</p></div>`).join('')}
-    </div>
-  </section>
+  </div>
   <details class="mo-card mo-kw-read" id="mo-kw-read">
     <summary id="mo-kw-explain">숫자 읽는 법${icon('chevron')}</summary>
     <div id="mo-kw-guide">

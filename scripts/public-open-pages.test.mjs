@@ -103,14 +103,21 @@ test("예시 화면은 예시라고 밝히고, 예시 자료에는 가짜 이름
   assert.doesNotMatch(JSON.stringify(sample), /[\w.-]+@[\w-]+\.|\d{2,3}-\d{3,4}-\d{4}/u);
 });
 
-test("키워드 화면은 서버와 약속한 이유 이름을 읽고, 네이버 검색수로 보이는 예시 숫자에 낱말을 붙이지 않는다", () => {
+test("키워드 화면은 서버와 약속한 이유 이름을 읽고, 조회 전에는 회원 화면처럼 빈 틀만 보인다(예시 숫자 없음)", () => {
   const script = read("public/mi-open-keyword.js");
   assert.match(script, /\.reason\b/u);
   for (const reason of ["daily_limit", "rate_limited", "closed", "source_unavailable"]) assert.ok(script.includes(reason), reason);
   assert.ok(script.includes("/api/public/keyword-lookup?"));
   const html = byPath.get("/keyword");
-  assert.ok(html.includes("예시 숫자"));
-  assert.doesNotMatch(html, /캠핑 의자 예시/u);
+  // 조회 전: 네이버 숫자로 보일 수 있는 예시 숫자를 두지 않고 '조회 후 표시'만 적는다.
+  assert.ok(html.includes("조회 후 표시"));
+  assert.doesNotMatch(html, /예시 숫자|캠핑 의자 예시/u);
+  // 회원 화면과 같은 다섯 묶음이 같은 차례로 있다.
+  const order = ["얼마나 검색하고, 얼마나 드나", "광고를 건다면 얼마인가", "후보 키워드 비교", "연관 키워드</h2>", "이 키워드로 콘텐츠가 얼마나 있나"].map((title) => html.indexOf(title));
+  assert.ok(order.every((at) => at > 0), "묶음 제목");
+  assert.deepEqual(order, [...order].sort((x, y) => x - y));
+  // 네이버 데이터랩 값은 비회원에게 어떤 꼴로도 두지 않는다(빈 묶음·잠긴 묶음 포함).
+  assert.doesNotMatch(html, /12개월 추이|요일별|연령별|시즌 캘린더/u);
   assert.ok(html.includes("하루 3번"));
 });
 

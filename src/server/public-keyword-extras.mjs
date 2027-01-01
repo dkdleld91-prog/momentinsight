@@ -72,10 +72,10 @@ function stripTags(value) {
   return String(value || "").replace(/<[^>]*>/gu, "").replace(/&quot;/gu, '"').replace(/&#39;/gu, "'").replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&amp;/gu, "&").replace(/\s+/gu, " ").trim().slice(0, 120);
 }
 
-// 네이버가 주는 날짜(postdate)는 한국 날짜다. 오늘을 넣어 30일치를 센다.
+// 회원 화면(handlers/keyword-research.mjs 의 countRecentPostdates)과 같은 셈이다: 지금에서 24시간 × 30 앞까지, 날짜(postdate)는 그날 0시(UTC)로 본다.
+// 한국 날짜로 꼭 30일을 세던 것을 바꿨다(2027-01-02) — 같은 키워드를 두 화면에서 나란히 볼 때 자정 ~ 오전 9시에 하루치가 달라 보였다.
 function recentCount(items, nowMs) {
-  const today = Math.floor((nowMs + KST_MS) / DAY_MS) * DAY_MS;
-  const cutoff = today - (RECENT_DAYS - 1) * DAY_MS;
+  const cutoff = nowMs - RECENT_DAYS * DAY_MS;
   return items.filter((item) => {
     const text = String(item?.postdate || "");
     return /^\d{8}$/u.test(text) && Date.UTC(Number(text.slice(0, 4)), Number(text.slice(4, 6)) - 1, Number(text.slice(6, 8))) >= cutoff;
@@ -204,13 +204,22 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
     if (!blog && !cafe && !kin) throw new Error("source_unavailable");
     return {
       blog: blog ? { total: blog.total, capped: blog.capped,
-        recent30d: recent ? recentCount(recent.items, at) : null, recentOf: recent ? recent.items.length : null, recentSort: recent ? recent.sort : null } : null,
+        // 글의 날짜만 붙든다. '최근 30일' 개수는 보낼 때마다 그때 기준으로 센다(아래 datedContent).
+        recentDates: recent ? recent.items.map((item) => String(item?.postdate || "")) : null, recentOf: recent ? recent.items.length : null, recentSort: recent ? recent.sort : null } : null,
       cafe: cafe ? { total: cafe.total, capped: cafe.capped } : null,
       kin: kin ? { total: kin.total, capped: kin.capped, questionsSort: kin.sort,
         questions: kin.items.map((item) => ({ title: stripTags(item?.title), link: String(item?.link || "") }))
           .filter((item, index, all) => item.title && item.link.startsWith(KIN_ORIGIN) && all.findIndex((other) => other.title === item.title && other.link.startsWith(KIN_ORIGIN)) === index)
           .slice(0, QUESTION_LIMIT) } : null,
     };
+  }
+
+  // 글 수는 한국 날짜가 바뀔 때까지 붙들지만, '최근 30일' 개수는 지금 기준으로 다시 센다.
+  // 회원 화면과 같은 셈(UTC 0시 = 한국 오전 9시에 하루가 넘어간다)이라, 붙든 값을 그대로 보내면 오전 9시 앞뒤로 두 화면의 숫자가 갈린다.
+  function datedContent(content) {
+    if (!content.blog) return content;
+    const { recentDates, ...blog } = content.blog;
+    return { ...content, blog: { ...blog, recent30d: recentDates ? recentCount(recentDates.map((postdate) => ({ postdate })), now()) : null } };
   }
 
   // words[0] = 조회어, 나머지 = 견줄 낱말(최대 4). exact = 조회어 자신의 줄(없으면 null). budgetMs = 화면이 기다려 주는 남은 시간.
@@ -243,7 +252,11 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
       const line = (word, row) => {
         const estimate = bids?.byKey[relatedKeywordKey(word)];
         return {
-          keyword: word, volume: row?.volume ?? null, volumeLabel: row?.volumeLabel ?? null, clicks: row?.clicks ?? null, ctr: row?.ctr ?? null,
+          keyword: word, volume: row?.volume ?? null, volumeLabel: row?.volumeLabel ?? null,
+          // 견줌표의 '모바일 비중'(회원 화면과 같은 칸)에 쓴다. 검색광고 키워드 도구가 준 PC·모바일 검색수 그대로다.
+          // 10 미만은 숫자가 아니라 상한 글('< 10')로 온다. ①과 같은 셈이 되도록 그 글도 함께 보낸다.
+          pcVolume: row?.pcVolume ?? null, mobileVolume: row?.mobileVolume ?? null,
+          pcVolumeLabel: row?.pcVolumeLabel ?? null, mobileVolumeLabel: row?.mobileVolumeLabel ?? null, clicks: row?.clicks ?? null, ctr: row?.ctr ?? null,
           competition: row?.competition ?? null, bid1: estimate?.bid1 ?? null, bid3: estimate?.bid3 ?? null, bid5: estimate?.bid5 ?? null, expectedClicks: estimate?.clicks ?? null, expectedCost: estimate?.cost ?? null,
         };
       };
@@ -251,7 +264,7 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
         bids: bids?.first ?? null,
         // [] = 견줄 낱말을 넣지 않음, null = 넣었지만 아무것도 받지 못함. 검색수나 입찰가 한쪽만 왔으면 온 것만 채운다.
         compare: !others.length ? [] : rows || bids ? [line(words[0], exact), ...others.map((word, index) => line(word, rows?.[index]))] : null,
-        content: content && !content.limited ? content : null,
+        content: content && !content.limited ? datedContent(content) : null,
         missing: [
           !bids ? "bids" : wholeBids(bids) ? "" : "expected",
           rows ? "" : "compare",

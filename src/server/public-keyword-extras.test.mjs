@@ -12,7 +12,7 @@ const item = (keyword, pc = 100, mobile = 900) => ({ relKeyword: keyword, monthl
 const exact = { keyword: "캠핑의자", volume: 48200, volumeLabel: "48,200", clicks: 168.7, ctr: 0.35, competition: "높음", adDepth: 10 };
 
 // 검색광고(입찰가·예상·키워드 도구)와 검색 API 를 흉내 낸다. fail 에 적은 것만 500 을 준다.
-function fixture({ fail = [], searchType = "application/json", searchBody, bidType, thrown, warn = () => {}, total = 1234, consume = async () => {}, now = AT, bid = 1480 } = {}) {
+function fixture({ fail = [], searchType = "application/json", searchBody, bidType, thrown, kinItems, warn = () => {}, total = 1234, consume = async () => {}, now = AT, bid = 1480 } = {}) {
   const calls = [];
   const state = { calls, now };
   state.fetchImpl = async (raw, options = {}) => {
@@ -29,7 +29,7 @@ function fixture({ fail = [], searchType = "application/json", searchBody, bidTy
     if (name === "bulk") return Response.json({ items: [{ keyword: "안물은말", clicks: 1, cost: 1 }, ...body.items.map((entry, index) => ({ ...entry, clicks: 10 + index, cost: 5000 + index }))] });
     if (name === "rows") return Response.json({ keywordList: [item("엉뚱한말"), ...url.searchParams.get("hintKeywords").split(",").filter((word) => word !== "없는말").map((word) => item(word))] });
     const items = name === "recent" ? [{ postdate: "20261230" }, { postdate: "20261202" }, { postdate: "20261001" }]
-      : name === "kin" ? [{ title: "<b>캠핑</b> 의자 &quot;추천&quot; &amp; 질문", link: "https://kin.naver.com/qna/detail.naver?docId=1" }, { title: "가짜", link: "https://evil.example/x" }] : [];
+      : name === "kin" && kinItems ? kinItems : name === "kin" ? [{ title: "<b>캠핑</b> 의자 &quot;추천&quot; &amp; 질문", link: "https://kin.naver.com/qna/detail.naver?docId=1" }, { title: "가짜", link: "https://evil.example/x" }] : [];
     const answer = new Response(searchBody ?? JSON.stringify({ total, items }), { headers: { "content-type": searchType || "x" } });
     if (!searchType) answer.headers.delete("content-type"); // 글 본문이면 Response 가 text/plain 을 스스로 붙인다
     return answer;
@@ -218,6 +218,15 @@ test("다른 금액·다른 낱말의 예상은 붙이지 않고, 띄어쓰기�
   const f = fixture();
   await f.load(["아버지가 방에"], exact); await f.load(["아버지 가방에"], exact);
   assert.deepEqual(f.calls.filter((call) => call.name === "blog").map((call) => call.url.searchParams.get("query")), ["아버지가 방에", "아버지 가방에"]);
+});
+
+test("답이 여러 개 달린 같은 질문은 한 번만 보여 준다(부르는 횟수는 그대로)", async () => {
+  const link = (id) => `https://kin.naver.com/qna/detail.naver?docId=${id}`;
+  const f = fixture({ kinItems: [{ title: "같은 <b>질문</b>", link: "https://evil.example/x" }, { title: "같은 <b>질문</b>", link: link("1&answerNo=6") }, { title: "같은 질문", link: link("1&answerNo=5") }, { title: "다른 질문", link: link(2) }, { title: "셋째", link: link(3) }] });
+  const out = await f.load(["캠핑의자"], exact);
+  assert.deepEqual(out.content.kin.questions, [{ title: "같은 질문", link: link("1&answerNo=6") }, { title: "다른 질문", link: link(2) }]);
+  assert.equal(f.count("kin"), 1);
+  assert.equal(f.calls.find((call) => call.name === "kin").url.searchParams.get("display"), "10");
 });
 
 test("최근 30일은 한국 날짜로 오늘까지 30일이다", async () => {

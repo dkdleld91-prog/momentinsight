@@ -146,7 +146,7 @@ function results() {
       <section class="mo-card mo-pad mo-kw-table">
         <div class="mo-kw-table-top">
           <div>
-            <h2><span id="mo-kw-related-word"></span>연관 키워드 <span id="mo-kw-count"></span></h2>
+            <h2><span id="mo-kw-related-word"></span><span class="mo-kw-keep">연관 키워드 <span id="mo-kw-count"></span></span></h2>
             <p class="mo-muted" id="mo-kw-hint">새 키워드를 조회하면 1번 씁니다.</p>
           </div>
           <label class="mo-kw-input">${icon('search')}<input id="mo-kw-filter" type="search" class="mo-field" aria-label="키워드 필터" placeholder="키워드 필터"></label>

@@ -426,7 +426,8 @@ body[data-page="news"] .mo-main { gap:16px; padding-top:20px }
 .mo-kw-data { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:16px }
 .mo-kw-side { display:contents }
 .mo-kw-table-top { margin-bottom:14px }
-.mo-kw-table-top .mo-kw-input { width:200px; margin-left:auto }
+.mo-kw-table-top .mo-kw-input { width:160px; margin-left:auto }
+.mo-kw-keep { white-space:nowrap }
 .mo-kw-table-top p { margin-top:4px; font-size:13px }
 .mo-kw-table-top .mo-btn { width:auto; padding-inline:10px; min-height:44px; flex:none; font-size:13px }
 .mo-kw-table-top .mo-btn:disabled { color:var(--muted) }

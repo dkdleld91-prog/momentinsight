@@ -223,12 +223,13 @@
   function recentPosts(blog) {
     if (!blog) return '';
     const { recentSort, recentOf, recent30d } = blog;
-    if (!Number.isFinite(recent30d) || (recentSort === 'date' && recent30d === recentOf)) return '';
+    if (!Number.isFinite(recent30d)) return '';
     const count = number.format(recent30d);
     if (recentSort === 'sim') {
       return Number.isFinite(recentOf) && recentOf > 0 ? count + '개' : '';
     }
-    return '최근 30일 ' + count + '건';
+    // 한 번에 100건까지만 받는다. 받은 100건이 모두 30일 안이면 실제로는 더 많을 수 있다(로그인 화면과 같은 말).
+    return '최근 30일 ' + count + (recent30d >= 100 && recent30d === recentOf ? '건 이상' : '건');
   }
 
   function isKin(link) {

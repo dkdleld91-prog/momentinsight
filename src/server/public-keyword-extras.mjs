@@ -24,6 +24,7 @@ const MAX_CACHE_SIZE = 256;
 const COOLDOWN_MS = 60_000;
 const RECENT_DAYS = 30;
 const QUESTION_LIMIT = 2;
+const QUESTION_FETCH = 10; // 답이 여러 개 달린 질문은 같은 제목으로 여러 줄 온다. 한 번에 넉넉히 받아 겹친 것을 뺀다(부르는 횟수는 그대로).
 const KIN_ORIGIN = "https://kin.naver.com/";
 // 글 수는 조회 한 번에 검색 API 를 네 번 부른다. 2027-01-25 부터 하루 5,000건이라 로그인 없는 조회가 쓰는 몫을
 // 6시간에 100번(하루 최대 1,600건)으로 묶는다. 넘으면 글 수 칸만 비운다.
@@ -195,7 +196,7 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
     };
     const settled = await Promise.allSettled([
       search("blog", { display: "1" }), search("blog", { display: "100", sort: "date" }),
-      search("cafearticle", { display: "1" }), search("kin", { display: String(QUESTION_LIMIT), sort: "date" }),
+      search("cafearticle", { display: "1" }), search("kin", { display: String(QUESTION_FETCH), sort: "date" }),
     ]);
     const failed = settled.flatMap((entry, index) => entry.status === "rejected" ? [`${CONTENT_PARTS[index]}=${failureName(entry.reason)}`] : []);
     if (failed.length) note(failed);
@@ -206,8 +207,9 @@ export function createPublicKeywordExtras({ env = process.env, fetchImpl = globa
         recent30d: recent ? recentCount(recent.items, at) : null, recentOf: recent ? recent.items.length : null, recentSort: recent ? recent.sort : null } : null,
       cafe: cafe ? { total: cafe.total, capped: cafe.capped } : null,
       kin: kin ? { total: kin.total, capped: kin.capped, questionsSort: kin.sort,
-        questions: kin.items.slice(0, QUESTION_LIMIT).map((item) => ({ title: stripTags(item?.title), link: String(item?.link || "") }))
-          .filter((item) => item.title && item.link.startsWith(KIN_ORIGIN)) } : null,
+        questions: kin.items.map((item) => ({ title: stripTags(item?.title), link: String(item?.link || "") }))
+          .filter((item, index, all) => item.title && item.link.startsWith(KIN_ORIGIN) && all.findIndex((other) => other.title === item.title && other.link.startsWith(KIN_ORIGIN)) === index)
+          .slice(0, QUESTION_LIMIT) } : null,
     };
   }
 

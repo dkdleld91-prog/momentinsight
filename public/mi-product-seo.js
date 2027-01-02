@@ -4,10 +4,12 @@
  * 상품 페이지를 읽고 점수를 내는 일은 모두 이 크롬에 깔린 확장('모먼트 상품 SEO 확인')이 한다.
  * 이 파일은 그 확장의 화면을 끼울 자리를 내주고, 확장이 없거나 끊겼을 때만 안내를 보인다.
  * 상품 정보·점수·광고 자료는 이 페이지로 넘어오지 않는다. 주고받는 것은 아래 신호뿐이다.
+ * 순위는 쇼핑 순위 화면이 이미 불러 둔 것(MiRankBoard.seriesOf)을 그대로 넘긴다. 새로 부르거나 재지 않는다.
  *
  *   이 페이지 → 확장     open     화면을 끼워 달라(자리: [data-product-seo-slot])
  *   확장 → 이 페이지     here     확장이 이 페이지에 붙었다(화면보다 늦게 붙었을 때 다시 부르라는 뜻)
  *   이 페이지 → 끼운 틀  layout   글이 놓일 왼쪽 자리와 폭 · 떠 있으면 답해 달라
+ *   이 페이지 → 끼운 틀  ranks    상품번호마다의 30일 순위 · A4 에 적을 이름(바뀌었을 때만)
  *   끼운 틀 → 이 페이지  alive    화면이 떠 있다(version · fresh 막 다 그렸다)
  *   끼운 틀 → 이 페이지  updating 확장이 새 판으로 다시 켜진다(이 틀은 곧 닫힌다)
  */
@@ -19,6 +21,7 @@
   var LAYOUT = "mi-product-seo:layout";
   var ALIVE = "mi-product-seo:alive";
   var UPDATING = "mi-product-seo:updating";
+  var RANKS = "mi-product-seo:ranks";
   // 확장이 이 페이지에 붙는 때가 화면보다 늦을 수 있어, 이만큼 되풀이해 부른 뒤에야 '없다'고 말한다.
   var CALL_EVERY_MS = 250;
   var CALLS = 8;
@@ -79,6 +82,8 @@
     var waiting = false; // 답을 기다리는 중(이미 기다리고 있으면 기한을 다시 늘리지 않는다)
     var here = false; // 다른 화면을 보는 사이 확장이 붙었다
     var gone = false;
+    var home = ""; // 떠 있는 틀의 주소(떠 있다고 알린 뒤에야 안다)
+    var told = ""; // 마지막으로 넘긴 순위와 이름
 
     function frame() {
       return slot ? slot.querySelector("iframe") : null;
@@ -216,6 +221,19 @@
       target.contentWindow.postMessage({ type: LAYOUT, left: Math.round(box.left - edge.left), width: Math.round(box.width) }, "*");
     }
 
+    // 순위는 떠 있다고 알려 온 그 확장에만, 앞에 넘긴 것과 달라졌을 때만 넘긴다.
+    function tellRanks() {
+      var target = frame();
+      var board = window.MiRankBoard;
+      if (gone || state !== "open" || !home || !target || !board || !board.seriesOf) return;
+      var ranks = board.seriesOf();
+      var message = { type: RANKS, today: ranks ? ranks.today : "", products: ranks ? ranks.products : {}, sender: board.senderOf() };
+      var text = JSON.stringify(message);
+      if (text === told) return;
+      told = text;
+      target.contentWindow.postMessage(message, home);
+    }
+
     function watched() {
       return !document.hidden && Boolean(host.offsetParent);
     }
@@ -280,7 +298,9 @@
       if (event.data.type === ALIVE) {
         stop();
         state = "open";
+        home = event.origin;
         if (event.data.fresh) {
+          told = "";
           // 막 뜬 틀은 아직 자리를 모른다. 자리를 알리고, 그 답이 오면 보인다.
           ask();
           return;
@@ -288,6 +308,7 @@
         clear();
         slot.hidden = false;
         slot.setAttribute("data-ready", "");
+        tellRanks();
         timer = window.setTimeout(ask, PULSE_MS);
       } else if (event.data.type === UPDATING) {
         stop();
@@ -325,6 +346,8 @@
     window.addEventListener("resize", check);
     window.addEventListener("blur", entered);
     document.addEventListener("visibilitychange", visible);
+    window.addEventListener("mi-rank-drawn", tellRanks);
+    window.addEventListener("mi-share-name", tellRanks);
 
     return {
       show: function () {
@@ -338,6 +361,9 @@
         window.removeEventListener("resize", check);
         window.removeEventListener("blur", entered);
         document.removeEventListener("visibilitychange", visible);
+        if (window.MiRankBoard && window.MiRankBoard.forget) window.MiRankBoard.forget();
+        window.removeEventListener("mi-rank-drawn", tellRanks);
+        window.removeEventListener("mi-share-name", tellRanks);
         host.replaceChildren();
       }
     };

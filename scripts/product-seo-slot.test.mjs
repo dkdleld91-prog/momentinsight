@@ -265,3 +265,32 @@ test("자리는 관리자 화면에만 있고, 이 파일은 상품 자료를 �
   assert.doesNotMatch(client, /product-seo/);
   assert.doesNotMatch(source, /fetch\(|XMLHttpRequest|localStorage|sessionStorage|innerHTML|naver\.com|https?:\/\/(?!www\.w3\.org\/2000\/svg|pf\.kakao\.com\/)/);
 });
+
+test("순위는 떠 있다고 알려 온 확장에만, 바뀌었을 때만 넘긴다", () => {
+  const page = stage();
+  const posts = [];
+  let ranks = { today: "2027-01-02", products: { 1234567890: [{ keyword: "컵", values: [1] }] } };
+  page.window.MiRankBoard = { seriesOf: () => ranks, senderOf: () => "예시 대행사" };
+  page.screen.show();
+  const frame = page.frame().contentWindow;
+  const before = frame.postMessage;
+  frame.postMessage = (data, origin) => { posts.push([data.type, origin, data]); before(data); };
+  page.fire("window", "mi-rank-drawn");
+  assert.equal(posts.length, 0, "뜨기 전에는 넘기지 않는다");
+  page.ready();
+  const told = () => posts.filter(([type]) => type === "mi-product-seo:ranks");
+  assert.equal(told().length, 1);
+  assert.equal(told()[0][1], "chrome-extension://any", "받는 곳을 그 확장으로 정한다");
+  assert.deepEqual(JSON.parse(JSON.stringify(told()[0][2])), { type: "mi-product-seo:ranks", ...ranks, sender: "예시 대행사" });
+  page.fire("window", "mi-rank-drawn");
+  assert.equal(told().length, 1, "같은 것을 되풀이해 넘기지 않는다");
+  ranks = null;
+  page.fire("window", "mi-rank-drawn");
+  assert.deepEqual(JSON.parse(JSON.stringify(told()[1][2].products)), {});
+  page.ready();
+  assert.equal(told().length, 3, "틀이 새로 뜨면 다시 넘긴다");
+  page.screen.destroy();
+  ranks = { today: "2027-01-02", products: {} };
+  page.fire("window", "mi-rank-drawn");
+  assert.equal(told().length, 3);
+});
